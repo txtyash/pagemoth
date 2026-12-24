@@ -45,7 +45,7 @@ The [releases page](https://github.com/txtyash/pagemoth/releases) has, for each 
 | --- | --- |
 | Debian, Ubuntu (22.04 or newer) | `pagemoth-*-linux-x86_64.deb` or `-aarch64.deb` |
 | Other Linux (glibc 2.35 or newer) | `pagemoth-*-linux-*.tar.gz` |
-| macOS 11 or newer | `pagemoth-*-macos-arm64.dmg` (Apple silicon) or `-x86_64.dmg` |
+| macOS 11 or newer, Apple silicon | `pagemoth-*-macos-arm64.dmg` |
 | Windows 10 1903 or newer | `pagemoth-*-windows-x86_64.zip` |
 
 `SHA256SUMS` lists their checksums. The binaries are not signed with a paid developer

@@ -63,14 +63,8 @@ jobs:
       - run: scripts/verify.sh
 
   macos:
-    name: macOS ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: arm64, runner: macos-15 }
-          - { arch: x86_64, runner: macos-15-intel }
-    runs-on: ${{ matrix.runner }}
+    name: macOS arm64
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -80,7 +74,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: deps/prefix
-          key: deps-${{ matrix.runner }}-${{ hashFiles('scripts/build-deps.sh') }}
+          key: deps-macos-15-${{ hashFiles('scripts/build-deps.sh') }}
       - run: scripts/build-deps.sh
       - run: make -j4 BUNDLED=1 WERROR=1
       - run: make BUNDLED=1 WERROR=1 check
@@ -88,7 +82,7 @@ jobs:
       - run: scripts/package.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: pagemoth-macos-${{ matrix.arch }}
+          name: pagemoth-macos-arm64
           path: dist/*
           if-no-files-found: error
 
