@@ -148,6 +148,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < nfiles; i++) free(files[i]);
 	free(files);
 	make_window();
+	if (script_active()) SDL_GL_SetSwapInterval(0); /* nobody is watching for tearing */
 	measure_window();
 	app_refresh_theme();
 	app.dark = (app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK) ? 1 : 0;

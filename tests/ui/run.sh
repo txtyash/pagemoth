@@ -14,7 +14,7 @@ out=$PWD/build/ui
 export LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp:print_suppressions=0"
 python=$(command -v python3 || command -v python)
 # macOS has no timeout(1) of its own; the script driver stops after a minute anyway.
-limit=$(command -v timeout >/dev/null 2>&1 && echo "timeout 180")
+limit=$(command -v timeout >/dev/null 2>&1 && echo "timeout 630")
 wrap=
 if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(uname)" = Linux ]; then
 	wrap='xvfb-run -a -s "-screen 0 1280x1024x24"'

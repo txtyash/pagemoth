@@ -25,6 +25,7 @@
 static FILE *script;
 static int line_no, failures, settled, frames;
 static double resume, started;
+static double vclock = 1; /* see script_clock() */
 static char shot_path[PATH_CAP];
 static struct { SDL_Event e[8]; int n, next; } queue;
 
@@ -59,7 +60,7 @@ static void mouse(Uint32 type, float x, float y, bool touch)
 		e.button.which = touch ? SDL_TOUCH_MOUSEID : 1;
 		e.button.button = SDL_BUTTON_LEFT;
 		e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-		e.button.timestamp = SDL_GetTicksNS();
+		e.button.timestamp = (Uint64)(vclock * 1e9); /* double clicks go by the same clock */
 		e.button.x = x * k; e.button.y = y * k;
 	}
 	later(e);
@@ -177,8 +178,6 @@ static void run(char *s)
 /* Time passes by frames, not by the wall clock, so that what fades or waits does
  * the same on a slow machine as on a fast one. It stands still while the workers
  * are busy, and runs faster through a sleep. */
-static double vclock = 1;
-
 double script_clock(void) { return vclock; }
 
 /* Once per frame, after drawing. busy: something on screen is still changing. */
@@ -189,14 +188,14 @@ void script_step(bool busy)
 	if (!work_pending()) vclock += app.now < resume ? 1 / 20. : 1 / 60.;
 	/* giving up is the one thing that goes by the wall clock */
 	if (!started) started = SDL_GetTicks();
-	if (SDL_GetTicks() - started > 170000) { fail("timed out", ""); app.quit = true; return; }
+	if (SDL_GetTicks() - started > 600000) { fail("timed out", ""); app.quit = true; return; }
 	if (queue.next < queue.n) { SDL_PushEvent(&queue.e[queue.next++]); settled = 0; return; }
 	queue.n = queue.next = 0;
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
 	settled = !busy && app_idle() && !work_pending() ? settled + 1 : 0;
-	if (settled < 12) return;
-	settled = 8;
+	if (settled < 4) return;
+	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */
 	char line[PATH_CAP + 64];
 	if (!fgets(line, sizeof line, script)) { fclose(script); script = NULL; app.quit = true; return; }
