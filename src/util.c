@@ -7,6 +7,17 @@ void *xcalloc(size_t n, size_t size) { void *p = calloc(n ? n : 1, size ? size :
 void *xrealloc(void *p, size_t size) { p = realloc(p, size ? size : 1); if (!p) oom(); return p; }
 char *xstrdup(const char *s) { size_t n = strlen(s) + 1; char *p = xrealloc(NULL, n); memcpy(p, s, n); return p; }
 
+char *xstrndup(const char *s, size_t max)
+{
+	size_t n = 0;
+	while (n < max && s[n]) n++;
+	while (s[n] && n && ((uint8_t)s[n] & 0xc0) == 0x80) n--;
+	char *p = xrealloc(NULL, n + 1);
+	memcpy(p, s, n);
+	p[n] = 0;
+	return p;
+}
+
 int utf8_decode(const char *str, uint32_t *cp)
 {
 	const uint8_t *s = (const uint8_t *)str;
@@ -65,7 +76,7 @@ bool parse_color(const char *s, Color *out)
 
 void path_tilde(const char *path, char *out, size_t cap)
 {
-	const char *home = getenv("HOME");
+	const char *home = plat_home();
 	size_t n = home ? strlen(home) : 0;
 	if (n > 1 && !strncmp(path, home, n) && (path[n] == '/' || !path[n])) SDL_snprintf(out, cap, "~%s", path + n);
 	else SDL_snprintf(out, cap, "%s", path);
@@ -73,7 +84,7 @@ void path_tilde(const char *path, char *out, size_t cap)
 
 void path_expand(const char *path, char *out, size_t cap)
 {
-	const char *home = getenv("HOME");
+	const char *home = plat_home();
 	if (path[0] == '~' && (path[1] == '/' || !path[1]) && home) SDL_snprintf(out, cap, "%s%s", home, path + 1);
 	else SDL_snprintf(out, cap, "%s", path);
 }

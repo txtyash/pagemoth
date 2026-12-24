@@ -5,7 +5,7 @@
 
 Config cfg = {
 	.theme = THEME_AUTO, .default_fit = FIT_WIDTH,
-	.keep_images = true, .animations = true, .kinetic = true, .watch = true,
+	.keep_images = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
 	.scroll_speed = 1, .ui_scale = 1,
 	.paper = 0xffffffff, .dark_bg = 0x1a1b1eff, .dark_fg = 0xdcdad5ff, .accent = 0xe2583eff,
 };
@@ -58,6 +58,14 @@ static bool set(const char *k, char *v)
 		else return false;
 		return true;
 	}
+	if (!strcmp(k, "toolbar")) {
+		if (!strcmp(v, "auto")) cfg.toolbar = TOOLBAR_AUTO;
+		else if (!strcmp(v, "always")) cfg.toolbar = TOOLBAR_ALWAYS;
+		else if (!strcmp(v, "never")) cfg.toolbar = TOOLBAR_NEVER;
+		else return false;
+		return true;
+	}
+	if (!strcmp(k, "transparency")) return to_bool(v, &cfg.transparency);
 	if (!strcmp(k, "keep_images")) return to_bool(v, &cfg.keep_images);
 	if (!strcmp(k, "animations")) return to_bool(v, &cfg.animations);
 	if (!strcmp(k, "kinetic")) return to_bool(v, &cfg.kinetic);
@@ -79,7 +87,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

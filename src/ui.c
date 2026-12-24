@@ -1,5 +1,6 @@
-/* Everything drawn over the page. Nothing here is permanent: each element
- * fades in when it has something to say and gets out of the way again. */
+/* Everything drawn over the page, all of it anchored to the top and made of the
+ * same glass. Nothing here is permanent: each element fades in when it has
+ * something to say and gets out of the way again. */
 #include "pagemoth.h"
 #include <math.h>
 #include <stdlib.h>
@@ -26,16 +27,9 @@ void ui_theme(float t)
 	theme.accent = cfg.accent;
 }
 
-static void panel(Rect r, float radius, float a)
-{
-	gfx_shadow((Rect){r.x0, r.y0 + 6 * u, r.x1, r.y1 + 6 * u}, radius, 22 * u, with_alpha(0x000000ff, (app.dark > .5f ? .5f : .2f) * a));
-	gfx_rect(r, radius, with_alpha(theme.panel, a));
-	gfx_border(r, radius, MAX(1, u), with_alpha(theme.border, a));
-}
-
 /* ---- eased values ---- */
 
-static float a_pill, a_tabs, a_toast, a_find, a_help, a_search, a_link, a_bar, sel_y, scroll_y, help_y, help_to;
+static float a_pill, a_tabs, a_toast, a_find, a_help, a_search, a_link, a_bar, a_tool, sel_y, scroll_y, scroll_to, help_y, help_to;
 
 static bool ease(float *v, float to, double dt, float rate, float eps)
 {
@@ -43,6 +37,28 @@ static bool ease(float *v, float to, double dt, float rate, float eps)
 	if (!cfg.animations || fabsf(*v - to) < eps) { *v = to; return true; }
 	*v += (to - *v) * (float)(1 - exp(-dt * rate));
 	return true;
+}
+
+/* ---- what the buttons do ---- */
+
+static void act_command(int i) { cmd_run(&commands[i], 0, 0); }
+static void act_fit(int unused)
+{
+	(void)unused;
+	Doc *d = cur_doc();
+	if (d) cmd_run(cmd_find(d->fit == FIT_WIDTH ? "fit-page" : d->fit == FIT_PAGE ? "fit-text" : "fit-width"), 0, 0);
+}
+static void act_tab(int i) { app_focus(i); }
+static void act_close_tab(int i) { app_close_tab(i); }
+static void act_search_step(int dir) { app_search_step(dir); }
+static void act_search_close(int keep) { app_search_done(keep); }
+static void act_cancel(int unused) { (void)unused; app_cancel_mode(); }
+static void act_password(int unused) { (void)unused; ui_find(FIND_PASSWORD); }
+
+static void command_button(const char *name, Rect r, int icon, const char *label, bool on, float a, const char *command)
+{
+	const Command *c = cmd_find(command);
+	w_button(name, r, icon, label, on, a, act_command, (int)(c - commands));
 }
 
 /* ---- finder ---- */
@@ -66,7 +82,11 @@ static struct {
 static char **disk; static int ndisk, cdisk; static bool disk_done, disk_fresh;
 
 #define ROW (36 * u)
-#define HEAD (46 * u)
+#define HEAD (50 * u)
+#define EDGE (10 * u)     /* the gap between the glass and the window */
+#define BAR_H (44 * u)
+#define TABS_H (34 * u)
+#define BTN (36 * u)
 #define MAX_SHOWN 1000
 
 static void item_free(Item *i) { free(i->main); free(i->sub); free(i->right); free(i->match); free(i->match2); }
@@ -145,6 +165,7 @@ static void fill(void)
 	if (fd.in_dir) { plat_scan(*fd.dir ? fd.dir : "/", 1, dir_item, NULL); return; }
 	switch (fd.kind) {
 	case FIND_FILES: {
+		hist_sort();
 		for (int i = 0; i < nhist; i++) if (plat_stat(hist[i].path, NULL, NULL, NULL)) add_file(hist[i].path, &hist[i]);
 		known = xrealloc(known, (size_t)MAX(nhist, 1) * sizeof *known);
 		nknown = nhist;
@@ -182,9 +203,13 @@ static int by_score(const void *a, const void *b)
 	return fd.items[x].score != fd.items[y].score ? (fd.items[x].score < fd.items[y].score ? 1 : -1) : x - y;
 }
 
+static char kept[PATH_CAP];
+static void remember_selection(void) { SDL_strlcpy(kept, fd.sel < fd.nshown ? fd.items[fd.shown[fd.sel]].match : "", sizeof kept); }
+
 static void filter(bool keep_sel)
 {
-	int keep = keep_sel && fd.sel < fd.nshown ? fd.shown[fd.sel] : -1;
+	/* By name, not index: the list may have been rebuilt around the selection. */
+	const char *keep = keep_sel ? kept : "";
 	fd.stale = 0;
 	const char *q = fd.in.buf;
 	if (fd.in_dir) { const char *s = strrchr(q, '/'); q = s ? s + 1 : q; }
@@ -211,19 +236,21 @@ static void filter(bool keep_sel)
 		fuzzy_match(q, it->on_title ? it->match2 : it->match, it->pos, &it->npos);
 	}
 	fd.sel = 0;
-	if (keep_sel) for (int i = 0; i < fd.nshown; i++) if (fd.shown[i] == keep) fd.sel = i;
+	for (int i = 0; *keep && i < fd.nshown; i++) if (!strcmp(fd.items[fd.shown[i]].match, keep)) fd.sel = i;
 	app.dirty = true;
 }
 
 /* A query that starts like a path browses that folder instead. */
 static void changed(void)
 {
-	bool path = fd.kind == FIND_FILES && (fd.in.buf[0] == '/' || !strncmp(fd.in.buf, "~/", 2));
+	if (fd.in.buf[0] && fd.in.buf[1] == ':') /* C:\Users\... as Windows writes it */
+		for (char *c = fd.in.buf; *c; c++) if (*c == '\\') *c = '/';
+	bool path = fd.kind == FIND_FILES && (plat_is_absolute(fd.in.buf) || !strncmp(fd.in.buf, "~/", 2));
 	if (path) {
 		char dir[PATH_CAP];
 		path_expand(fd.in.buf, dir, sizeof dir);
 		char *s = strrchr(dir, '/');
-		if (s) s[s == dir ? 1 : 0] = 0;
+		if (s) s[s == dir || s[-1] == ':' ? 1 : 0] = 0;
 		if (!fd.in_dir || strcmp(dir, fd.dir)) { fd.in_dir = true; SDL_strlcpy(fd.dir, dir, sizeof fd.dir); fill(); }
 	} else if (fd.in_dir) {
 		fd.in_dir = false;
@@ -240,7 +267,7 @@ void ui_find(int kind)
 	fd.kind = kind;
 	fd.in_dir = false;
 	field_set(&fd.in, "");
-	if (kind == FIND_FILES) { app_note_positions(); disk_fresh = true; scan_start(); }
+	if (kind == FIND_FILES) { app_note_positions(); if (scan_start()) disk_fresh = true; }
 	fill();
 	fd.nshown = 0;
 	filter(false);
@@ -278,8 +305,8 @@ void ui_find_files(char **files, int n, bool done)
 	if (!ui_find_is(FIND_FILES) || fd.in_dir) return;
 	/* The first scan fills the list as it goes. Later ones leave the old list
 	 * on screen until the new one is whole. */
-	if (before) { if (done) { fill(); filter(true); } }
-	else { add_disk(had); if (fd.stale == 0) fd.stale = app.now; if (done) filter(true); }
+	if (before) { if (done) { remember_selection(); fill(); filter(true); } }
+	else { if (done) remember_selection(); add_disk(had); if (fd.stale == 0) fd.stale = app.now; if (done) filter(true); }
 }
 
 static void accept(void)
@@ -320,12 +347,12 @@ static void accept(void)
 		if (it) { int i = it->id; ui_find_close(); app_focus(i); }
 		return;
 	case FIND_TOC:
-		if (it && d) {
+		if (it && d && d->placed && it->id < d->ntoc) {
 			TocItem t = d->toc[it->id];
 			ui_find_close();
 			const Page *p = &d->pages[t.page];
 			view_push_jump(d);
-			view_goto_y(d, p->ly + (d->rot ? 0 : CLAMP(t.y - p->oy, 0, p->h)));
+			view_goto_y(d, view_anchor_y(d, t.page, d->rot ? 0 : CLAMP(t.y - p->oy, 0, p->h)));
 			app.pill_until = app.now + 1.4;
 		}
 		return;
@@ -350,13 +377,50 @@ static void accept(void)
 
 static int rows_visible(void)
 {
-	int fit = (int)((vh * .8f - HEAD) / ROW);
+	int fit = (int)((vh - 2 * EDGE - HEAD - 40 * u) / ROW);
 	return CLAMP(MIN(fd.nshown, fit), 0, 12);
+}
+
+static bool forgettable(int row)
+{
+	const Item *it = &fd.items[fd.shown[row]];
+	return (fd.kind == FIND_FILES && !fd.in_dir && it->id) || (fd.kind == FIND_TABS && app.ndocs > 1);
+}
+
+/* Drops a row: a file from the history, or an open tab. */
+static void forget(int row)
+{
+	if (row < 0 || row >= fd.nshown || !forgettable(row)) return;
+	const Item *it = &fd.items[fd.shown[row]];
+	if (fd.kind == FIND_FILES) {
+		char p[PATH_CAP];
+		path_expand(it->match, p, sizeof p);
+		hist_remove(p);
+		hist_save();
+	} else {
+		app_close_tab(it->id);
+		if (!ui_find_is(FIND_TABS)) return;
+	}
+	fill(); filter(false);
+	fd.sel = CLAMP(row, 0, MAX(0, fd.nshown - 1));
+}
+
+static void act_forget(int row) { forget(row); }
+static void act_find_close(int unused) { (void)unused; ui_find_close(); }
+static void act_unlock(int unused) { (void)unused; accept(); }
+
+void ui_find_drag(float dy)
+{
+	int n = rows_visible();
+	float max = MAX(0, fd.nshown * ROW - n * ROW);
+	scroll_to = scroll_y = CLAMP(scroll_y - dy, 0, max);
+	if (n) fd.sel = CLAMP(fd.sel, (int)ceilf(scroll_y / ROW), (int)((scroll_y + n * ROW) / ROW) - 1);
+	app.dirty = true;
 }
 
 bool ui_find_key(const SDL_KeyboardEvent *k)
 {
-	bool ctrl = k->mod & SDL_KMOD_CTRL, shift = k->mod & SDL_KMOD_SHIFT;
+	bool ctrl = k->mod & MOD_PRIMARY, shift = k->mod & SDL_KMOD_SHIFT;
 	int page = MAX(1, rows_visible() - 1), move = 0;
 	app.dirty = true;
 	switch (k->key) {
@@ -377,20 +441,7 @@ bool ui_find_key(const SDL_KeyboardEvent *k)
 		break;
 	case SDLK_X:
 		if (!ctrl || !fd.nshown) break;
-		if (fd.kind == FIND_FILES && !fd.in_dir && fd.items[fd.shown[fd.sel]].id) { /* forget this file */
-			char p[PATH_CAP];
-			path_expand(fd.items[fd.shown[fd.sel]].match, p, sizeof p);
-			int at = fd.sel;
-			hist_remove(p);
-			hist_save();
-			fill(); filter(false);
-			fd.sel = CLAMP(at, 0, MAX(0, fd.nshown - 1));
-		} else if (fd.kind == FIND_TABS && app.ndocs > 1) {
-			int at = fd.sel;
-			app_close_tab(fd.items[fd.shown[fd.sel]].id);
-			fill(); filter(false);
-			fd.sel = CLAMP(at, 0, MAX(0, fd.nshown - 1));
-		}
+		forget(fd.sel);
 		return true;
 	default: break;
 	}
@@ -410,7 +461,7 @@ void ui_find_text(const char *s) { if (field_text(&fd.in, s)) changed(); }
 static Rect find_box(void)
 {
 	float w = MIN(700 * u, vw - 24 * u), h = HEAD + (fd.kind == FIND_PASSWORD ? 0 : rows_visible() * ROW + (rows_visible() ? 8 * u : 0));
-	float x = floorf((vw - w) / 2), y = floorf(MAX(vh * .1f, 8 * u));
+	float x = floorf((vw - w) / 2), y = floorf(EDGE);
 	return (Rect){x, y, x + w, y + h};
 }
 
@@ -499,32 +550,44 @@ static void draw_find(void)
 	Rect b = find_box();
 	float dy = (1 - a) * -10 * u;
 	b.y0 += dy; b.y1 += dy;
-	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .35f : .16f) * a));
-	panel(b, 12 * u, a);
+	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
+	w_glass(b, 22 * u, a, GLASS_SHEET);
 	static const char *const hints[] = {"Find a file", "Find a tab", "Find a section", "Command or page number", "Password"};
 	float size = 15 * u, base = floorf(b.y0 + HEAD / 2 + size * .36f);
+	bool live = app.mode == MODE_FINDER;
+	Rect close = {b.x1 - BTN - 7 * u, b.y0 + (HEAD - BTN) / 2, b.x1 - 7 * u, b.y0 + (HEAD + BTN) / 2};
+	w_button("close", close, ICON_CLOSE, NULL, false, live ? a : 0, act_find_close, 0);
+	float right = close.x0 - 6 * u;
+	if (fd.kind == FIND_PASSWORD) {
+		Rect go = {right - 84 * u, close.y0, right, close.y1};
+		w_button("unlock", go, -1, "Unlock", true, live ? a : 0, act_unlock, 0);
+		right = go.x0 - 8 * u;
+	}
 	char count[64] = "";
 	if (fd.kind != FIND_PASSWORD) SDL_snprintf(count, sizeof count, "%d%s", fd.nfound, fd.kind == FIND_FILES && !disk_done && !fd.in_dir ? " \xe2\x80\xa6" : "");
 	float cw = gfx_text_width(FONT_REGULAR, 12 * u, count);
-	gfx_text(FONT_REGULAR, 12 * u, b.x1 - 16 * u - cw, base, with_alpha(theme.faint, a), count);
-	draw_field(&fd.in, b.x0 + 16 * u, base, b.x1 - b.x0 - 48 * u - cw, size, fd.kind == FIND_PASSWORD, a, hints[fd.kind]);
+	gfx_text(FONT_REGULAR, 12 * u, right - cw, base, with_alpha(theme.faint, a), count);
+	draw_field(&fd.in, b.x0 + 20 * u, base, right - cw - 12 * u - b.x0 - 20 * u, size, fd.kind == FIND_PASSWORD, a, hints[fd.kind]);
 	int n = rows_visible();
 	if (!n) return;
-	gfx_rect((Rect){b.x0 + u, b.y0 + HEAD - u, b.x1 - u, b.y0 + HEAD}, 0, with_alpha(theme.border, a));
+	gfx_rect((Rect){b.x0 + 14 * u, b.y0 + HEAD - u, b.x1 - 14 * u, b.y0 + HEAD}, 0, with_alpha(theme.border, a));
 	Rect list = {b.x0, b.y0 + HEAD, b.x1, b.y0 + HEAD + n * ROW + 4 * u};
 	gfx_clip(&list);
 	float top = list.y0 + 4 * u;
-	gfx_rect((Rect){b.x0 + 6 * u, top + sel_y - scroll_y, b.x1 - 6 * u, top + sel_y - scroll_y + ROW}, 7 * u, with_alpha(theme.text, .09f * a));
+	gfx_rect((Rect){b.x0 + 8 * u, top + sel_y - scroll_y, b.x1 - 8 * u, top + sel_y - scroll_y + ROW}, 12 * u, with_alpha(theme.text, .09f * a));
 	int first = MAX(0, (int)(scroll_y / ROW));
 	for (int i = first; i < fd.nshown && i <= first + n; i++) {
 		float y = floorf(top + i * ROW - scroll_y);
+		/* a finger cannot select a row without opening it: show every cross */
+		bool cross = (i == fd.sel || app.touch_input) && forgettable(i) && y >= list.y0 && y + ROW <= list.y1;
 		gfx_clip(&list);
-		draw_row(&fd.items[fd.shown[i]], (Rect){b.x0 + 6 * u, y, b.x1 - 6 * u, y + ROW}, i == fd.sel, a);
+		draw_row(&fd.items[fd.shown[i]], (Rect){b.x0 + 8 * u, y, b.x1 - (cross ? 40 : 8) * u, y + ROW}, i == fd.sel, a);
+		if (cross) w_button("forget", (Rect){b.x1 - 44 * u, y + 2 * u, b.x1 - 12 * u, y + ROW - 2 * u}, ICON_CLOSE, NULL, false, live ? a : 0, act_forget, i);
 	}
 	gfx_clip(NULL);
 	if (fd.nshown > n) { /* how far down the list we are */
 		float track = n * ROW, h = MAX(track * n / fd.nshown, 16 * u), y = top + (track - h) * scroll_y / ((fd.nshown - n) * ROW);
-		gfx_rect((Rect){b.x1 - 4.5f * u, y, b.x1 - 2 * u, y + h}, 2 * u, with_alpha(theme.faint, .6f * a));
+		gfx_rect((Rect){b.x1 - 6 * u, y, b.x1 - 3.5f * u, y + h}, 2 * u, with_alpha(theme.faint, .6f * a));
 	}
 }
 
@@ -590,8 +653,7 @@ static void draw_hints(const Doc *d)
 		Rect at = view_to_px(d, hints[i].in, hints[i].link.r);
 		float x = CLAMP(at.x0 - 4 * u, 2 * u, vw - w - 2 * u), y = CLAMP(at.y0 - h * .55f, 2 * u, vh - h - 2 * u);
 		Rect r = {x, y, x + w, y + h};
-		gfx_shadow((Rect){r.x0, r.y0 + u, r.x1, r.y1 + u}, 4 * u, 5 * u, 0x00000050);
-		gfx_rect(r, 4 * u, theme.accent);
+		w_glass(r, 7 * u, 1, GLASS_ACCENT);
 		static const int first[] = {0};
 		gfx_text_hl(FONT_BOLD, size, x + 4 * u, floorf(y + h / 2 + size * .37f), 0xffffffff, 0xffffff80, up, first, n ? 1 : 0);
 	}
@@ -644,17 +706,17 @@ static void draw_help(void)
 	for (int g = 0; g < ngroups; g++) { /* shortest column takes the next group */
 		int n = 0, c = 0;
 		for (int i = 0; i < ncommands; i++) n += commands[i].group == g && has_key(&commands[i]);
-		for (int i = 1; i < cols; i++) if (y[i] < y[c] - 1) c = i;
+		for (int i = 1; i < cols; i++) if (y[i] < y[c] - 1) c = i; /* NOLINT(clang-analyzer-core.UndefinedBinaryOperatorResult): cols <= 3 */
 		col_of[g] = c; at[g] = y[c];
 		y[c] += n * line + 46 * u;
 	}
 	help_h = MAX(y[0], MAX(y[1], y[2])) - 14 * u;
-	help_view = MIN(help_h, vh - 60 * u - pad);
+	help_view = MIN(help_h, vh - 2 * EDGE - 2 * pad);
 	float w = cols * colw + pad * 2 - 16 * u;
-	Rect b = {floorf((vw - w) / 2), floorf((vh - help_view - pad * 2) / 2 + (1 - a) * 10 * u), 0, 0};
+	Rect b = {floorf((vw - w) / 2), floorf(EDGE - (1 - a) * 10 * u), 0, 0};
 	b.x1 = b.x0 + w; b.y1 = b.y0 + help_view + pad * 2;
-	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .35f : .16f) * a));
-	panel(b, 12 * u, a);
+	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
+	w_glass(b, 22 * u, a, GLASS_SHEET);
 	Rect clip = {b.x0, b.y0 + pad * .6f, b.x1, b.y1 - pad * .6f};
 	gfx_clip(&clip);
 	for (int g = 0; g < ngroups; g++) {
@@ -675,9 +737,77 @@ static void draw_help(void)
 		float track = b.y1 - b.y0 - 24 * u, h = track * help_view / help_h, yy = b.y0 + 12 * u + (track - h) * help_y / (help_h - help_view);
 		gfx_rect((Rect){b.x1 - 6 * u, yy, b.x1 - 3 * u, yy + h}, 2 * u, with_alpha(theme.faint, .7f * a));
 	}
+	w_button("close", (Rect){b.x1 - BTN - 8 * u, b.y0 + 8 * u, b.x1 - 8 * u, b.y0 + 8 * u + BTN}, ICON_CLOSE, NULL, false,
+		app.mode == MODE_HELP ? a : 0, act_cancel, 0);
 }
 
-/* ---- small things ---- */
+/* ---- the toolbar ---- */
+
+float ui_inset(void)
+{
+	return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi;
+}
+
+enum { B_OPEN, B_CONTENTS, B_BACK, B_PREV, B_PAGE, B_NEXT, B_ZOOM_OUT, B_ZOOM, B_ZOOM_IN, B_FIT, B_SEARCH, B_THEME, B_FULLSCREEN, B_MORE, B_COUNT };
+
+static void draw_toolbar(Doc *d, float y, float a)
+{
+	/* Higher ranks are dropped first when the window is narrow. */
+	static const struct { int icon; const char *name, *command; int rank, group; } items[B_COUNT] = {
+		{ICON_OPEN, "open", "open", 1, 0}, {ICON_CONTENTS, "contents", "contents", 4, 0}, {ICON_BACK, "back", "back", 5, 0},
+		{ICON_PREV, "previous-page", "previous-page", 2, 1}, {-1, "page", "commands", 1, 1}, {ICON_NEXT, "next-page", "next-page", 2, 1},
+		{ICON_MINUS, "zoom-out", "zoom-out", 3, 2}, {-1, "zoom", "zoom-reset", 6, 2}, {ICON_PLUS, "zoom-in", "zoom-in", 3, 2},
+		{ICON_FIT, "fit", "fit-width", 5, 2},
+		{ICON_SEARCH, "search", "search", 1, 3}, {ICON_THEME, "theme", "invert", 6, 3}, {ICON_FULLSCREEN, "fullscreen", "fullscreen", 6, 3},
+		{ICON_MORE, "more", "commands", 1, 3}};
+	char page[48], zoom[16];
+	int at = view_page(d);
+	SDL_snprintf(page, sizeof page, "%d / %d", at + 1, d->npages);
+	SDL_snprintf(zoom, sizeof zoom, "%d%%", (int)(d->ts / view_zoom100() * 100 + .5));
+	float width[B_COUNT];
+	bool show[B_COUNT];
+	for (int i = 0; i < B_COUNT; i++) { width[i] = BTN; show[i] = true; }
+	width[B_PAGE] = gfx_text_width(FONT_BOLD, 13 * u, page) + 22 * u;
+	width[B_ZOOM] = 56 * u;
+	show[B_CONTENTS] = d->ntoc > 0;
+	show[B_BACK] = d->ijump > 0;
+	float gap = 8 * u, pad = 4 * u, total;
+	for (int rank = 6;; rank--) {
+		int group = -1;
+		total = 0;
+		for (int i = 0; i < B_COUNT; i++) if (show[i]) {
+			if (items[i].group != group) { total += pad * 2 + (group >= 0 ? gap : 0); group = items[i].group; }
+			total += width[i];
+		}
+		if (total <= vw - 2 * EDGE || rank < 2) break;
+		for (int i = 0; i < B_COUNT; i++) if (items[i].rank == rank) show[i] = false;
+	}
+	float x = floorf((vw - total) / 2);
+	/* One capsule of glass for each group, then the buttons in it. */
+	float gx = x;
+	for (int group = 0; group < 4; group++) {
+		float w = 0;
+		for (int i = 0; i < B_COUNT; i++) if (show[i] && items[i].group == group) w += width[i];
+		if (w == 0) continue;
+		Rect r = {floorf(gx), y, floorf(gx + w + pad * 2), y + BAR_H};
+		w_glass(r, BAR_H / 2, a, GLASS_BAR);
+		if (a > .5f) w_block(r);
+		gx += w + pad * 2 + gap;
+	}
+	int group = -1;
+	for (int i = 0; i < B_COUNT; i++) {
+		if (!show[i]) continue;
+		if (items[i].group != group) { x += group >= 0 ? pad * 2 + gap : pad; group = items[i].group; }
+		Rect r = {floorf(x), y + (BAR_H - BTN) / 2, floorf(x + width[i]), y + (BAR_H + BTN) / 2};
+		if (i == B_PAGE) command_button(items[i].name, r, -1, page, false, a, items[i].command);
+		else if (i == B_ZOOM) command_button(items[i].name, r, -1, zoom, false, a, items[i].command);
+		else if (i == B_FIT) w_button(items[i].name, r, items[i].icon, NULL, false, a, act_fit, 0);
+		else command_button(items[i].name, r, items[i].icon, NULL, i == B_FULLSCREEN && app.fullscreen, a, items[i].command);
+		x += width[i];
+	}
+}
+
+/* ---- tabs ---- */
 
 static Rect tab_rects[64]; static int ntab_rects;
 
@@ -688,50 +818,68 @@ int ui_tab_at(float x, float y)
 	return -1;
 }
 
-static void draw_tabs(void)
+static void draw_tabs(float y)
 {
 	ntab_rects = 0;
 	if (a_tabs < .01f || app.ndocs < 2) return;
-	float size = 12 * u, h = 26 * u, a = a_tabs, total = 8 * u, room = MIN(vw - 24 * u, 1100 * u);
+	float size = 12 * u, h = TABS_H - 6 * u, a = a_tabs, total = 6 * u, room = MIN(vw - 2 * EDGE, 1100 * u);
 	int n = MIN(app.ndocs, COUNT(tab_rects));
-	float each = CLAMP(room / n, 44 * u, 200 * u), w[64];
-	for (int i = 0; i < n; i++) { w[i] = MIN(gfx_text_width(FONT_BOLD, size, path_base(app.docs[i]->path)) + 22 * u, each); total += w[i]; }
-	float x = floorf((vw - total) / 2), y = floorf(8 * u - (1 - a) * 12 * u);
-	if (total > vw - 8 * u) { /* more tabs than fit: keep the current one in view */
+	float each = CLAMP(room / n, 64 * u, 220 * u), w[64];
+	for (int i = 0; i < n; i++) { w[i] = MIN(gfx_text_width(FONT_BOLD, size, path_base(app.docs[i]->path)) + 44 * u, each); total += w[i]; }
+	float x = floorf((vw - total) / 2);
+	if (total > vw - 2 * EDGE) { /* more tabs than fit: keep the current one in view */
 		float cur = 0;
 		for (int i = 0; i < app.cur && i < n; i++) cur += w[i];
-		x = floorf(CLAMP(vw / 2.f - cur, vw - total - 4 * u, 4 * u));
+		x = floorf(CLAMP(vw / 2.f - cur, vw - total - EDGE, EDGE));
 	}
-	panel((Rect){x, y, x + total, y + h + 8 * u}, 10 * u, a);
-	x += 4 * u; y += 4 * u;
+	Rect back = {x, y, x + total, y + TABS_H};
+	w_glass(back, TABS_H / 2, a, GLASS_BAR);
+	if (a > .5f) w_block(back);
+	x += 3 * u; y += 3 * u;
 	for (int i = 0; i < n; i++) {
 		Rect r = {x, y, x + w[i], y + h};
 		bool cur = i == app.cur, hot = app.mouse_in && rect_has(r, app.mouse_x, app.mouse_y);
-		if (cur || hot) gfx_rect(r, 7 * u, with_alpha(theme.text, (cur ? .11f : .05f) * a));
-		gfx_text_fit(cur ? FONT_BOLD : FONT_REGULAR, size, x + 10 * u, floorf(y + h / 2 + size * .36f), w[i] - 18 * u, false,
+		char name[24];
+		SDL_snprintf(name, sizeof name, "tab-%d", i + 1);
+		w_button(name, r, -1, NULL, cur, a, act_tab, i);
+		gfx_text_fit(cur ? FONT_BOLD : FONT_REGULAR, size, x + 12 * u, floorf(y + h / 2 + size * .36f), w[i] - 40 * u, false,
 			with_alpha(cur ? theme.text : theme.dim, a), path_base(app.docs[i]->path));
+		if (cur || hot) {
+			SDL_snprintf(name, sizeof name, "close-tab-%d", i + 1);
+			Rect c = {r.x1 - h, r.y0, r.x1, r.y1};
+			w_button(name, rect_grow(c, -4 * u), -1, NULL, false, a, act_close_tab, i);
+			w_icon(ICON_CLOSE, (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 13 * u, with_alpha(theme.dim, a));
+		}
 		tab_rects[ntab_rects++] = r;
 		x += w[i];
 	}
 }
 
+/* ---- the scrollbar, page number and other small things ---- */
+
 Rect ui_scrollbar(const Doc *d)
 {
-	double view = vh / d->ts, total = MAX(d->total_h, view), max = view_max_y(d);
-	float h = (float)MAX(vh * view / total, 32 * dpi), y = max > 0 ? (float)((vh - h) * CLAMP(d->y / max, 0, 1)) : 0;
+	double view = vh / d->ts, min = view_min_y(d), max = view_max_y(d), span = max - min;
+	double total = MAX(span + view, view);
+	float h = (float)MAX(vh * view / total, 32 * dpi), y = span > 0 ? (float)((vh - h) * CLAMP((d->y - min) / span, 0, 1)) : 0;
 	return (Rect){(float)vw - 10 * dpi, y, (float)vw, y + h};
 }
 
-static float chip(float right, float bottom, const char *s, int font, Color text, Color back, float a)
+/* A small capsule, right-aligned; returns where the next one ends. With a
+ * name it is also a button. */
+static float chip(float right, float top, const char *s, int font, int kind, float a, const char *name, Action fn)
 {
-	float size = 12 * u, w = gfx_text_width(font, size, s) + 18 * u, h = 25 * u;
-	Rect r = {floorf(right - w), floorf(bottom - h), floorf(right), floorf(bottom)};
-	gfx_shadow((Rect){r.x0, r.y0 + 2 * u, r.x1, r.y1 + 2 * u}, h / 2, 9 * u, with_alpha(0x000000ff, .22f * a));
-	gfx_rect(r, h / 2, with_alpha(back, a));
-	gfx_border(r, h / 2, MAX(1, u), with_alpha(theme.border, a));
-	gfx_text(font, size, r.x0 + 9 * u, floorf(r.y0 + h / 2 + size * .36f), with_alpha(text, a), s);
-	return r.x0 - 6 * u;
+	float size = 12 * u, w = gfx_text_width(font, size, s) + 24 * u, h = 30 * u;
+	Rect r = {floorf(right - w), floorf(top), floorf(right), floorf(top + h)};
+	w_glass(r, h / 2, a, kind);
+	if (name) w_button(name, r, -1, NULL, false, a, fn, 0);
+	else if (a > .5f) w_block(r);
+	gfx_text(font, size, r.x0 + 12 * u, floorf(r.y0 + h / 2 + size * .36f),
+		with_alpha(kind == GLASS_ACCENT ? 0xffffffff : theme.text, a), s);
+	return r.x0 - 8 * u;
 }
+
+static void act_copy(int unused) { (void)unused; cmd_run(cmd_find("copy"), 0, 0); }
 
 static int hit_number(const Doc *d)
 {
@@ -748,47 +896,62 @@ static void hit_label(const Doc *d, char *s, size_t cap)
 	else SDL_snprintf(s, cap, "%d of %d%s", hit_number(d), d->hits_total, more);
 }
 
-static void draw_status(Doc *d)
+static void draw_scrollbar(const Doc *d)
 {
-	float right = vw - 14 * u, bottom = vh - 12 * u;
+	if (a_bar < .01f) return;
+	Rect bar = ui_scrollbar(d);
+	bool wide = app.drag_scrollbar || (app.mouse_in && app.mouse_x > vw - 14 * u);
+	float w = (wide ? 6 : 3) * u;
+	gfx_rect((Rect){vw - w - 2 * u, bar.y0 + 2 * u, vw - 2 * u, bar.y1 - 2 * u}, w / 2, with_alpha(app.dark > .5f ? 0xffffffff : 0x000000ff, (wide ? .5f : .32f) * a_bar));
+}
+
+static void draw_status(Doc *d, float top)
+{
+	float right = vw - EDGE;
 	char s[128];
-	if (a_bar > .01f) {
-		Rect bar = ui_scrollbar(d);
-		bool wide = app.drag_scrollbar || (app.mouse_in && app.mouse_x > vw - 14 * u);
-		float w = (wide ? 6 : 3) * u;
-		gfx_rect((Rect){vw - w - 2 * u, bar.y0 + 2 * u, vw - 2 * u, bar.y1 - 2 * u}, w / 2, with_alpha(app.dark > .5f ? 0xffffffff : 0x000000ff, (wide ? .5f : .32f) * a_bar));
-	}
-	if (a_pill > .01f) {
+	/* While the toolbar is away, a capsule says where we are. */
+	float a = a_pill * (1 - a_tool);
+	if (a > .01f) {
 		int page = view_page(d);
 		if (d->spread && d->rows[d->pages[page].row + 1] - page == 2) SDL_snprintf(s, sizeof s, "%d\xe2\x80\x93%d / %d", page + 1, page + 2, d->npages);
 		else SDL_snprintf(s, sizeof s, "%d / %d", page + 1, d->npages);
-		right = chip(right, bottom, s, FONT_REGULAR, theme.text, theme.panel, a_pill);
-		if ((d->hits_total || d->searching) && app.mode != MODE_SEARCH) {
-			hit_label(d, s, sizeof s);
-			right = chip(right, bottom, s, FONT_REGULAR, theme.text, theme.panel, a_pill);
-		}
+		right = chip(right, top, s, FONT_REGULAR, GLASS_BAR, a, NULL, NULL);
 	}
-	if (app.mode == MODE_VISUAL) right = chip(right, bottom, app.visual_line ? "SELECT LINES" : "SELECT", FONT_BOLD, 0xffffffff, theme.accent, 1);
-	if (app.mode == MODE_HINTS) right = chip(right, bottom, "FOLLOW", FONT_BOLD, 0xffffffff, theme.accent, 1);
+	if ((d->hits_total || d->searching) && app.mode != MODE_SEARCH && a_pill > .01f) {
+		hit_label(d, s, sizeof s);
+		right = chip(right, top, s, FONT_REGULAR, GLASS_BAR, a_pill, NULL, NULL);
+	}
+	if (d->has_sel && (app.mode == MODE_NORMAL || app.mode == MODE_VISUAL))
+		right = chip(right, top, "Copy", FONT_BOLD, GLASS_BAR, 1, "copy", act_copy);
+	if (app.mode == MODE_VISUAL) right = chip(right, top, d->sel_lines ? "SELECT LINES  \xc3\x97" : "SELECT  \xc3\x97", FONT_BOLD, GLASS_ACCENT, 1, "end-mode", act_cancel);
+	if (app.mode == MODE_HINTS) right = chip(right, top, "FOLLOW  \xc3\x97", FONT_BOLD, GLASS_ACCENT, 1, "end-mode", act_cancel);
 	if (app.pending[0] || app.count) {
 		if (app.count) SDL_snprintf(s, sizeof s, "%d%s", app.count, app.pending); else SDL_strlcpy(s, app.pending, sizeof s);
-		chip(right, bottom, s, FONT_BOLD, theme.accent, theme.panel, 1);
+		chip(right, top, s, FONT_BOLD, GLASS_BAR, 1, NULL, NULL);
 	}
 }
 
 static void draw_search(Doc *d)
 {
 	if (a_search < .01f) return;
-	float a = a_search, w = MIN(440 * u, vw - 24 * u), h = 40 * u, size = 14 * u;
-	float x = floorf((vw - w) / 2), y = floorf(vh - h - 14 * u + (1 - a) * 12 * u), base = floorf(y + h / 2 + size * .36f);
+	float a = a_search, w = MIN(520 * u, vw - 2 * EDGE), h = BAR_H, size = 14 * u;
+	float x = floorf((vw - w) / 2), y = floorf(EDGE - (1 - a) * 12 * u), base = floorf(y + h / 2 + size * .36f);
 	char s[64];
-	panel((Rect){x, y, x + w, y + h}, 11 * u, a);
+	Rect r = {x, y, x + w, y + h};
+	w_glass(r, h / 2, a, GLASS_BAR);
+	if (a > .5f) w_block(r);
+	float live = app.mode == MODE_SEARCH ? a : 0, by = y + (h - BTN) / 2, bx = x + w - 4 * u - BTN;
+	w_button("search-close", (Rect){bx, by, bx + BTN, by + BTN}, ICON_CLOSE, NULL, false, live, act_search_close, 0);
+	bx -= BTN;
+	w_button("search-next", (Rect){bx, by, bx + BTN, by + BTN}, ICON_DOWN, NULL, false, live, act_search_step, 1);
+	bx -= BTN;
+	w_button("search-previous", (Rect){bx, by, bx + BTN, by + BTN}, ICON_UP, NULL, false, live, act_search_step, -1);
 	hit_label(d, s, sizeof s);
-	float cw = gfx_text_width(FONT_REGULAR, 12 * u, s);
+	float cw = search_field.len ? gfx_text_width(FONT_REGULAR, 12 * u, s) : 0;
 	bool none = !d->hits_total && !d->searching && *app.query && search_field.len;
-	gfx_text(FONT_REGULAR, 12 * u, x + w - 14 * u - cw, base, with_alpha(none ? theme.accent : theme.dim, a), search_field.len ? s : "");
-	float fx = gfx_text(FONT_BOLD, size, x + 14 * u, base, with_alpha(theme.accent, a), app.search_back ? "?" : "/") + 7 * u;
-	draw_field(&search_field, fx, base, x + w - 28 * u - cw - fx, size, false, a, app.search_back ? "Search backwards" : "Search");
+	if (search_field.len) gfx_text(FONT_REGULAR, 12 * u, bx - 8 * u - cw, base, with_alpha(none ? theme.accent : theme.dim, a), s);
+	float fx = gfx_text(FONT_BOLD, size, x + 20 * u, base, with_alpha(theme.accent, a), app.search_back ? "?" : "/") + 7 * u;
+	draw_field(&search_field, fx, base, bx - 16 * u - cw - fx, size, false, a, app.search_back ? "Search backwards" : "Search");
 }
 
 static void centered(const char *s, int font, float size, float y, Color c)
@@ -798,14 +961,33 @@ static void centered(const char *s, int font, float size, float y, Color c)
 	else gfx_text(font, size, floorf((vw - w) / 2), y, c, s);
 }
 
+/* Glass buttons side by side under a message. */
+static void offer(float y, const char *first, const char *first_cmd, Action first_fn, const char *second, const char *second_cmd)
+{
+	float w = 150 * u, gap = 12 * u, h = 40 * u, x = floorf(vw / 2.f - (second ? w + gap / 2 : w / 2));
+	Rect a = {x, y, x + w, y + h};
+	w_glass(a, h / 2, 1, GLASS_BAR);
+	if (first_fn) w_button("primary", a, -1, first, false, 1, first_fn, 0);
+	else command_button("primary", a, -1, first, false, 1, first_cmd);
+	if (!second) return;
+	Rect b = {x + w + gap, y, x + 2 * w + gap, y + h};
+	w_glass(b, h / 2, 1, GLASS_BAR);
+	command_button("secondary", b, -1, second, false, 1, second_cmd);
+}
+
 static void draw_message(const Doc *d, double now, bool *busy)
 {
 	static const Doc *who; static double since;
 	float mid = floorf(vh * .45f);
 	char s[600];
 	if (!d) {
-		centered("pagemoth", FONT_BOLD, 26 * u, mid, with_alpha(theme.dim, .8f));
-		centered("o  open a file      F1  all keys      q  quit", FONT_REGULAR, 13 * u, mid + 34 * u, theme.dim);
+		if (app.mode == MODE_FINDER) return;
+		/* something for the glass to bend */
+		gfx_shadow((Rect){vw * .28f, mid - 40 * u, vw * .46f, mid + 90 * u}, 60 * u, 90 * u, with_alpha(theme.accent, .45f));
+		gfx_shadow((Rect){vw * .54f, mid + 20 * u, vw * .72f, mid + 120 * u}, 50 * u, 90 * u, 0x4a7dff55);
+		gfx_backdrop(14 * u, 3);
+		centered("pagemoth", FONT_BOLD, 30 * u, mid, theme.text);
+		offer(mid + 34 * u, "Open a file", "open", NULL, "All keys", "help");
 		return;
 	}
 	if (d->state == DOC_OPENING) {
@@ -819,17 +1001,19 @@ static void draw_message(const Doc *d, double now, bool *busy)
 		*busy = true;
 		return;
 	}
+	if (app.mode == MODE_FINDER) return;
+	gfx_backdrop(14 * u, 3);
 	if (d->state == DOC_FAILED) {
 		SDL_snprintf(s, sizeof s, "Could not open %s", path_base(d->path));
 		centered(s, FONT_BOLD, 16 * u, mid, theme.text);
 		SDL_snprintf(s, sizeof s, "It may be damaged, or not a document at all (%s)", d->error);
 		centered(s, FONT_REGULAR, 13 * u, mid + 26 * u, theme.dim);
-		centered("x  close this tab      o  open another file", FONT_REGULAR, 13 * u, mid + 60 * u, theme.dim);
+		offer(mid + 48 * u, "Close tab", "close-tab", NULL, "Open another", "open");
 	}
-	if (d->state == DOC_LOCKED && app.mode != MODE_FINDER) {
+	if (d->state == DOC_LOCKED) {
 		SDL_snprintf(s, sizeof s, "%s is protected by a password", path_base(d->path));
 		centered(s, FONT_BOLD, 16 * u, mid, theme.text);
-		centered("Press Enter to type it", FONT_REGULAR, 13 * u, mid + 26 * u, theme.dim);
+		offer(mid + 26 * u, "Enter password", NULL, act_password, "Close tab", "close-tab");
 	}
 }
 
@@ -842,26 +1026,39 @@ static void draw_caret(Doc *d)
 	gfx_border(rect_grow(r, 1.5f * u), 2.5f * u, MAX(1.5f, 1.7f * u), theme.accent);
 }
 
+static bool toolbar_wanted(void)
+{
+	const Doc *d = cur_doc();
+	if (!d || !d->placed) return false;
+	if (app.mode == MODE_SEARCH || app.mode == MODE_FINDER || app.mode == MODE_HELP) return false;
+	/* reaching for the top of the window brings it back */
+	bool reaching = app.mouse_in && app.mouse_y < (a_tool > .2f ? (app.ndocs > 1 ? 104 : 64) : 48) * u;
+	/* a finger has no F9: a tap still brings up a hidden toolbar */
+	if (cfg.toolbar == TOOLBAR_NEVER) return app.touch_input && app.now < app.bar_until;
+	return cfg.toolbar == TOOLBAR_ALWAYS || app.now < app.bar_until || reaching;
+}
+
 bool ui_step(double dt)
 {
 	double now = app.now;
 	u = dpi;
 	bool m = false;
+	bool tool = toolbar_wanted();
+	m |= ease(&a_tool, tool ? 1 : 0, dt, 16, .01f);
 	m |= ease(&a_pill, now < app.pill_until ? 1 : 0, dt, 14, .01f);
 	m |= ease(&a_bar, now < app.pill_until || app.drag_scrollbar ? 1 : 0, dt, 14, .01f);
-	m |= ease(&a_tabs, now < app.tabs_until || (app.mouse_in && app.mouse_y < 44 * u && a_tabs > .2f) ? 1 : 0, dt, 16, .01f);
+	m |= ease(&a_tabs, app.ndocs > 1 && app.mode != MODE_SEARCH && (now < app.tabs_until || tool || (cur_doc() && !cur_doc()->placed)) ? 1 : 0, dt, 16, .01f);
 	m |= ease(&a_toast, now < app.toast_until ? 1 : 0, dt, 16, .01f);
-	m |= ease(&a_link, app.hover_uri ? 1 : 0, dt, 18, .01f);
+	m |= ease(&a_link, app.hover_uri[0] ? 1 : 0, dt, 18, .01f);
 	m |= ease(&a_find, app.mode == MODE_FINDER ? 1 : 0, dt, 24, .01f);
 	m |= ease(&a_help, app.mode == MODE_HELP ? 1 : 0, dt, 22, .01f);
 	m |= ease(&a_search, app.mode == MODE_SEARCH ? 1 : 0, dt, 24, .01f);
 	m |= ease(&help_y, help_to, dt, 18, .5f);
 	if (app.mode == MODE_FINDER) {
-		if (fd.stale > 0 && now - fd.stale > .12) filter(true);
+		if (fd.stale > 0 && now - fd.stale > .12) { remember_selection(); filter(true); }
 		int n = rows_visible();
 		float to = fd.sel * ROW, view = n * ROW, max = MAX(0, fd.nshown * ROW - view);
-		if (sel_y < 0) { sel_y = to; scroll_y = CLAMP(to - view / 2, 0, max); m = true; }
-		static float scroll_to;
+		if (sel_y < 0) { sel_y = to; scroll_y = scroll_to = CLAMP(to - view / 2, 0, max); m = true; }
 		scroll_to = CLAMP(scroll_to, to - view + ROW, to);
 		scroll_to = CLAMP(scroll_to, 0, max);
 		if (a_find < .3f && fabsf(scroll_to - scroll_y) > ROW) scroll_to = scroll_y;
@@ -877,23 +1074,40 @@ void ui_draw(double now, bool *busy)
 	u = dpi;
 	Doc *d = cur_doc();
 	bool live = d && d->placed;
+	w_begin();
 	if (!live) draw_message(d, now, busy);
-	if (live) { draw_caret(d); draw_hints(d); draw_status(d); draw_search(d); }
-	if (a_link > .01f && app.hover_uri) {
-		float size = 12 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.hover_uri), vw * .7f), h = 25 * u;
-		Rect r = {10 * u, vh - 12 * u - h, 10 * u + w + 18 * u, vh - 12 * u};
-		panel(r, 8 * u, a_link);
-		gfx_text_fit(FONT_REGULAR, size, r.x0 + 9 * u, floorf(r.y0 + h / 2 + size * .36f), w + u, false, with_alpha(theme.dim, a_link), app.hover_uri);
+	if (live) draw_caret(d);
+	/* What is under the glass, blurred once for all of the small pieces. */
+	gfx_backdrop(14 * u, 2);
+	/* Each row below the edge of the window moves down as the one above arrives. */
+	float tabs_y = EDGE + a_tool * (BAR_H + 6 * u);
+	float below = EDGE + MAX(a_tool * (BAR_H + 6 * u), a_search * (BAR_H + 6 * u)) + a_tabs * (TABS_H + 6 * u);
+	if (live) {
+		draw_hints(d);
+		draw_scrollbar(d);
+		draw_status(d, below);
+		if (a_tool > .01f) draw_toolbar(d, floorf(EDGE - (1 - a_tool) * 12 * u), a_tool);
+		draw_search(d);
 	}
-	draw_tabs();
+	draw_tabs(floorf(tabs_y));
+	if (a_link > .01f && app.hover_uri[0]) {
+		float size = 12 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.hover_uri), vw * .6f), h = 30 * u;
+		Rect r = {EDGE, floorf(below), EDGE + w + 26 * u, floorf(below) + h};
+		w_glass(r, h / 2, a_link, GLASS_BAR);
+		gfx_text_fit(FONT_REGULAR, size, r.x0 + 13 * u, floorf(r.y0 + h / 2 + size * .36f), w + u, false, with_alpha(theme.text, a_link), app.hover_uri);
+	}
 	if (a_toast > .01f) {
-		float size = 13 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.toast), vw - 60 * u), h = 32 * u;
-		float x = floorf((vw - w) / 2), y = floorf(vh - h - (a_search > .01f ? 66 : 14) * u + (1 - a_toast) * 8 * u);
-		panel((Rect){x - 14 * u, y, x + w + 14 * u, y + h}, h / 2, a_toast);
+		float size = 13 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.toast), vw - 60 * u), h = 34 * u;
+		float x = floorf((vw - w) / 2), y = floorf(below + 38 * u - (1 - a_toast) * 8 * u);
+		w_glass((Rect){x - 16 * u, y, x + w + 16 * u, y + h}, h / 2, a_toast, GLASS_BAR);
 		gfx_text_fit(FONT_REGULAR, size, x, floorf(y + h / 2 + size * .36f), w + u, false, with_alpha(theme.text, a_toast), app.toast);
 	}
-	draw_find();
-	draw_help();
+	if (a_find > .01f || a_help > .01f) {
+		gfx_backdrop(20 * u, 3); /* a sheet also blurs the glass under it */
+		w_layer();
+		draw_find();
+		draw_help();
+	}
 }
 
 void ui_quit(void)

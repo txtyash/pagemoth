@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported Ubuntu, so the binaries run on newer systems.
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/linux-deps.sh
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-${{ matrix.runner }}-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - run: make -j4 BUNDLED=1 WERROR=1
+      - run: make BUNDLED=1 WERROR=1 check
+      - run: make BUNDLED=1 WERROR=1 check-ui
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pagemoth-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-linux-${{ matrix.arch }}
+          path: build/ui/*/*.bmp
+          if-no-files-found: ignore
+
+  checks:
+    name: Sanitizers, analysis, fuzzing
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/linux-deps.sh
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-ubuntu-24.04-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/verify.sh
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: command -v pkg-config || brew install pkgconf
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-${{ matrix.runner }}-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - run: make -j4 BUNDLED=1 WERROR=1
+      - run: make BUNDLED=1 WERROR=1 check
+      - run: make BUNDLED=1 WERROR=1 check-ui
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pagemoth-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make zip curl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-mesa
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-windows-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - run: make -j4 BUNDLED=1 WERROR=1
+      - run: TMPDIR="$(cygpath -m "$RUNNER_TEMP")" make BUNDLED=1 WERROR=1 check
+      # Runners have no OpenGL 3.3 driver: test a copy beside Mesa's software one.
+      - run: |
+          mkdir -p build/glsw
+          cp build/pagemoth.exe /ucrt64/bin/opengl32.dll /ucrt64/bin/libgallium_wgl.dll build/glsw/
+          GALLIUM_DRIVER=llvmpipe tests/ui/run.sh build/glsw/pagemoth.exe
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pagemoth-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  nix:
+    name: Nix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix build --print-build-logs # also runs the unit tests
+      - run: ./result/bin/pagemoth --version

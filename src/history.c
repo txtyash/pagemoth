@@ -59,21 +59,33 @@ static float num(const char *s, float lo, float hi, float def)
 	return end == s || !(v >= lo && v <= hi) ? def : (float)v;
 }
 
+/* getline is not available everywhere. */
+static bool read_line(FILE *f, char **line, size_t *cap)
+{
+	size_t n = 0;
+	for (;;) {
+		if (*cap - n < 256) *line = xrealloc(*line, *cap = *cap * 2 + 512);
+		if (!fgets(*line + n, (int)(*cap - n), f)) return n > 0;
+		n += strlen(*line + n);
+		if (n && (*line)[n - 1] == '\n') { (*line)[--n] = 0; return true; }
+		if (n + 1 < *cap) return true; /* the last line has no newline */
+	}
+}
+
 static int load(HistEntry **out, int *ww, int *wh)
 {
 	HistEntry *v = NULL; int n = 0, cap = 0;
 	FILE *f = fopen(file, "r");
 	if (!f) { *out = NULL; return 0; }
-	char *line = NULL; size_t lcap = 0; ssize_t len;
-	while ((len = getline(&line, &lcap, f)) > 0) {
-		if (line[len - 1] == '\n') line[--len] = 0;
+	char *line = NULL; size_t lcap = 0;
+	while (read_line(f, &line, &lcap)) {
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
 		if (*line == '#' || !*line) continue;
-		char *save = NULL, *tok = strtok_r(line, "\t", &save);
-		if (!tok || *tok != '/') continue;
+		char *save = NULL, *tok = SDL_strtok_r(line, "\t", &save);
+		if (!tok || !plat_is_absolute(tok)) continue;
 		HistEntry e;
 		entry_init(&e, unescape(tok));
-		while ((tok = strtok_r(NULL, "\t", &save))) {
+		while ((tok = SDL_strtok_r(NULL, "\t", &save))) {
 			char *val = strchr(tok, '=');
 			if (!val) continue;
 			*val++ = 0;
@@ -124,6 +136,9 @@ void hist_load(void)
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
 }
 
+void hist_sort(void) { if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest); }
+void hist_release(const char *path) { unlist(touched, &ntouched, path); }
+
 HistEntry *hist_find(const char *path)
 {
 	for (int i = 0; i < nhist; i++) if (!strcmp(hist[i].path, path)) return &hist[i];
@@ -167,9 +182,37 @@ static void write_entry(FILE *f, const HistEntry *e)
 	fputc('\n', f);
 }
 
+static uint64_t fnv(uint64_t h, const void *p, size_t n)
+{
+	/* every byte of what is passed in is initialised: see entry_init */
+	for (const uint8_t *b = p; n--; b++) h = (h ^ *b) * 1099511628211u; /* NOLINT(clang-analyzer-core.UndefinedBinaryOperatorResult) */
+	return h;
+}
+
+/* What this window would add to the file: an idle one need not rewrite it. */
+static uint64_t ours(void)
+{
+	uint64_t h = 14695981039346656037u;
+	for (int i = 0; i < ntouched; i++) {
+		const HistEntry *e = hist_find(touched[i]);
+		if (!e) continue;
+		h = fnv(h, e->path, strlen(e->path) + 1);
+		h = fnv(h, e->title, strlen(e->title) + 1);
+		const double v[] = {(double)e->opened, e->page, e->npages, e->yfrac, e->x, e->zoom, e->fit, e->rot, e->spread};
+		h = fnv(h, v, sizeof v);
+		h = fnv(h, e->marks, sizeof e->marks);
+	}
+	for (int i = 0; i < nremoved; i++) h = fnv(h, removed[i], strlen(removed[i]) + 1);
+	h = fnv(h, &hist_win_w, sizeof hist_win_w);
+	return fnv(h, &hist_win_h, sizeof hist_win_h);
+}
+
 void hist_save(void)
 {
+	static uint64_t saved;
 	if (!*file) return;
+	uint64_t now = ours();
+	if (now == saved) return;
 	char lock[PATH_CAP], tmp[PATH_CAP];
 	SDL_snprintf(lock, sizeof lock, "%s.lock", file);
 	SDL_snprintf(tmp, sizeof tmp, "%s.tmp", file);
@@ -201,7 +244,8 @@ void hist_save(void)
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);
 		bool ok = !ferror(f);
 		ok = !fclose(f) && ok;
-		if (!ok || rename(tmp, file)) remove(tmp);
+		if (!ok || !plat_replace(tmp, file)) remove(tmp);
+		else saved = now;
 	}
 	for (int i = 0; i < n; i++) entry_free(&disk[i]);
 	free(disk);

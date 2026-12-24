@@ -7,7 +7,8 @@
 #include <string.h>
 
 #define GL_FUNCS(X) X(Viewport) X(ClearColor) X(Clear) X(Enable) X(Disable) X(BlendFunc) X(Scissor) \
-	X(GenTextures) X(DeleteTextures) X(BindTexture) X(TexImage2D) X(TexSubImage2D) X(TexParameteri) X(PixelStorei) X(DrawArrays) X(GetString)
+	X(GenTextures) X(DeleteTextures) X(BindTexture) X(TexImage2D) X(TexSubImage2D) X(TexParameteri) X(PixelStorei) X(DrawArrays) X(GetString) \
+	X(CopyTexSubImage2D) X(ReadPixels)
 #define GL_EXTS(X) X(PFNGLCREATESHADERPROC, CreateShader) X(PFNGLSHADERSOURCEPROC, ShaderSource) \
 	X(PFNGLCOMPILESHADERPROC, CompileShader) X(PFNGLGETSHADERIVPROC, GetShaderiv) X(PFNGLGETSHADERINFOLOGPROC, GetShaderInfoLog) \
 	X(PFNGLCREATEPROGRAMPROC, CreateProgram) X(PFNGLATTACHSHADERPROC, AttachShader) X(PFNGLLINKPROGRAMPROC, LinkProgram) \
@@ -16,7 +17,10 @@
 	X(PFNGLGENBUFFERSPROC, GenBuffers) X(PFNGLBINDBUFFERPROC, BindBuffer) X(PFNGLBUFFERDATAPROC, BufferData) \
 	X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays) X(PFNGLBINDVERTEXARRAYPROC, BindVertexArray) \
 	X(PFNGLENABLEVERTEXATTRIBARRAYPROC, EnableVertexAttribArray) X(PFNGLVERTEXATTRIBPOINTERPROC, VertexAttribPointer) \
-	X(PFNGLBINDATTRIBLOCATIONPROC, BindAttribLocation)
+	X(PFNGLBINDATTRIBLOCATIONPROC, BindAttribLocation) X(PFNGLACTIVETEXTUREPROC, ActiveTexture) \
+	X(PFNGLGENFRAMEBUFFERSPROC, GenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, BindFramebuffer) \
+	X(PFNGLFRAMEBUFFERTEXTURE2DPROC, FramebufferTexture2D) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus) \
+	X(PFNGLDELETEFRAMEBUFFERSPROC, DeleteFramebuffers)
 
 static struct {
 #define F(n) __typeof__(&gl##n) n;
@@ -28,12 +32,15 @@ static struct {
 } gl;
 
 typedef struct { float x, y, u, v; uint8_t c[4]; float p[4], mode; } Vert;
-enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW };
+enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP };
+#define LEVELS 3 /* the backdrop is blurred at 1/2, 1/4 and 1/8 size */
 #define BATCH 6144
 
 static SDL_GLContext glctx;
 static GLuint prog, vbo, vao, atlas, bound;
-static GLint u_view, u_dark, u_keep, u_paper, u_bg, u_fg;
+static GLint u_view, u_dark, u_keep, u_paper, u_bg, u_fg, u_screen, u_lens;
+static struct { GLuint copy, tex[LEVELS], fbo[LEVELS]; int w, h, lw[LEVELS], lh[LEVELS]; bool ok; } back;
+static int view_w;
 static Vert batch[BATCH];
 static int nbatch, view_h, blend_mode;
 
@@ -49,18 +56,47 @@ static const char *const vs_src =
  * marks photos, which are left alone and only dimmed a little. */
 static const char *const fs_src =
 	"in vec2 v_uv; in vec4 v_col; in vec4 v_p; in float v_mode; out vec4 o;\n"
-	"uniform sampler2D u_tex; uniform float u_dark, u_keep; uniform vec3 u_paper, u_bg, u_fg;\n"
+	"uniform sampler2D u_tex, u_back; uniform float u_dark, u_keep, u_lens; uniform vec2 u_screen; uniform vec3 u_paper, u_bg, u_fg;\n"
 	"float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }\n"
 	"vec3 recolor(vec3 c, float mask) {\n"
 	"  vec3 inv = clamp(c + 1.0 - 2.0 * dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);\n"
 	"  vec3 dark = mix(c * 0.88, u_bg + inv * (u_fg - u_bg), mask);\n"
 	"  return mix(mix(c, c * u_paper, mask), dark, u_dark); }\n"
+	/* Liquid glass: the blurred page behind, bent towards the middle near the
+	 * rim as a thick lens would, lifted in saturation, tinted, and edged with
+	 * the light it catches from above. */
+	"vec4 glass(vec2 p, vec2 b, float r, vec4 tint, float opacity) {\n"
+	"  float d = box(p, b, r);\n"
+	"  vec2 q = abs(p) - b + r;\n"
+	"  vec2 n = sign(p) * (max(q.x, q.y) > 0.0 ? normalize(max(q, 0.0)) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0)));\n"
+	"  float lens = min(u_lens, min(b.x, b.y));\n"
+	"  float bend = clamp(1.0 + d / max(lens, 1.0), 0.0, 1.0); bend *= bend * bend;\n"
+	"  vec2 uv = gl_FragCoord.xy / u_screen, off = vec2(-n.x, n.y) * bend * lens * 1.6 / u_screen;\n"
+	"  vec3 c = vec3(texture(u_back, uv + off * 1.12).r, texture(u_back, uv + off).g, texture(u_back, uv + off * 0.88).b);\n"
+	"  c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.7);\n"
+	"  c = mix(clamp(c, 0.0, 1.0), tint.rgb, tint.a);\n"
+	"  float rim = clamp(1.0 + d / max(u_lens * 0.14, 1.0), 0.0, 1.0);\n"
+	"  float lit = abs(dot(n, normalize(vec2(-0.45, -0.9))));\n"
+	"  c += rim * (0.10 + 0.55 * lit * lit * lit) * (1.0 - 0.55 * u_dark) + bend * 0.05;\n"
+	/* a hairline keeps the shape readable over a white page */
+	"  c -= (1.0 - u_dark) * rim * (1.0 - lit) * 0.16;\n"
+	"  float a = clamp(0.5 - d, 0.0, 1.0) * opacity;\n"
+	"  return vec4(clamp(c, 0.0, 1.0), a); }\n"
+	/* dual Kawase blur, one step down or up the chain */
+	"vec4 down(vec2 t) { return (texture(u_tex, v_uv) * 4.0 + texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t)\n"
+	"  + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y))) / 8.0; }\n"
+	"vec4 up(vec2 t) { return (texture(u_tex, v_uv + vec2(-t.x * 2.0, 0.0)) + texture(u_tex, v_uv + vec2(t.x * 2.0, 0.0))\n"
+	"  + texture(u_tex, v_uv + vec2(0.0, -t.y * 2.0)) + texture(u_tex, v_uv + vec2(0.0, t.y * 2.0))\n"
+	"  + 2.0 * (texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t) + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y)))) / 12.0; }\n"
 	"void main() { int m = int(v_mode + 0.5); vec4 c = v_col;\n"
 	"  if (m == 0) { if (v_p.z >= 0.0) c.a *= clamp(0.5 - box(v_uv, v_p.xy, v_p.z), 0.0, 1.0); }\n"
 	"  else if (m == 1) c.a *= texture(u_tex, v_uv).r;\n"
 	"  else if (m == 2) { vec4 t = texture(u_tex, min(v_uv, v_p.xy)); c = vec4(recolor(t.rgb, max(t.a, 1.0 - u_keep)), c.a); }\n"
 	"  else if (m == 3) c = vec4(recolor(vec3(1.0), 1.0), c.a);\n"
 	"  else if (m == 4) { float d = box(v_uv, v_p.xy, v_p.z); c.a *= clamp(0.5 - d, 0.0, 1.0) * clamp(0.5 + d + v_p.w, 0.0, 1.0); }\n"
+	"  else if (m == 6) c = glass(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
+	"  else if (m == 7) c = vec4(down(v_p.xy).rgb, 1.0);\n"
+	"  else if (m == 8) c = vec4(up(v_p.xy).rgb, 1.0);\n"
 	"  else { float d = box(v_uv, v_p.xy, v_p.z) / v_p.w; float s = clamp(0.5 - 0.5 * d, 0.0, 1.0); c.a *= s * s * (3.0 - 2.0 * s); }\n"
 	"  o = vec4(c.rgb * c.a, c.a); }\n";
 
@@ -70,6 +106,8 @@ static const char *const fs_src =
 #endif
 #ifdef __APPLE__
 #define EMBED(sym, path) __asm__(".const_data\n.globl _" #sym "\n_" #sym ":\n.incbin \"" path "\"\n.globl _" #sym "_end\n_" #sym "_end:\n.byte 0\n.text\n")
+#elif defined(_WIN32)
+#define EMBED(sym, path) __asm__(".section .rdata,\"dr\"\n.globl " #sym "\n" #sym ":\n.incbin \"" path "\"\n.globl " #sym "_end\n" #sym "_end:\n.byte 0\n.text\n")
 #else
 #define EMBED(sym, path) __asm__(".pushsection .rodata\n.globl " #sym "\n" #sym ":\n.incbin \"" path "\"\n.globl " #sym "_end\n" #sym "_end:\n.byte 0\n.popsection\n")
 #endif
@@ -169,6 +207,9 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
 	u_paper = gl.GetUniformLocation(prog, "u_paper");
 	u_bg = gl.GetUniformLocation(prog, "u_bg");
 	u_fg = gl.GetUniformLocation(prog, "u_fg");
+	u_screen = gl.GetUniformLocation(prog, "u_screen");
+	u_lens = gl.GetUniformLocation(prog, "u_lens");
+	gl.Uniform1i(gl.GetUniformLocation(prog, "u_back"), 1);
 
 	gl.GenVertexArrays(1, &vao);
 	gl.BindVertexArray(vao);
@@ -200,8 +241,118 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
 	return true;
 }
 
+static GLuint target_tex(int w, int h)
+{
+	GLuint t;
+	gl.GenTextures(1, &t);
+	gl.BindTexture(GL_TEXTURE_2D, t);
+	gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	return t;
+}
+
+static void backdrop_free(void)
+{
+	if (!back.w) return;
+	gl.DeleteFramebuffers(LEVELS, back.fbo);
+	gl.DeleteTextures(LEVELS, back.tex);
+	gl.DeleteTextures(1, &back.copy);
+	back.w = back.h = 0;
+}
+
+static void backdrop_resize(int w, int h)
+{
+	if (back.w == w && back.h == h) return;
+	backdrop_free();
+	back.w = w; back.h = h;
+	back.ok = true;
+	back.copy = target_tex(w, h);
+	gl.GenFramebuffers(LEVELS, back.fbo);
+	for (int i = 0; i < LEVELS; i++) {
+		back.lw[i] = MAX(1, w >> (i + 1)); back.lh[i] = MAX(1, h >> (i + 1));
+		back.tex[i] = target_tex(back.lw[i], back.lh[i]);
+		gl.BindFramebuffer(GL_FRAMEBUFFER, back.fbo[i]);
+		gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, back.tex[i], 0);
+		back.ok &= gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	}
+	gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+	gl.BindTexture(GL_TEXTURE_2D, 0);
+	bound = 0;
+}
+
+static void blur_pass(GLuint src, int sw, int sh, int dst, int mode)
+{
+	bind(src);
+	gl.BindFramebuffer(GL_FRAMEBUFFER, back.fbo[dst]);
+	gl.Viewport(0, 0, back.lw[dst], back.lh[dst]);
+	gl.Uniform2f(u_view, (float)back.lw[dst], (float)back.lh[dst]);
+	float p[4] = {.5f / (float)sw, .5f / (float)sh, 0, 0};
+	quad((Rect){0, 0, (float)back.lw[dst], (float)back.lh[dst]}, 0, 1, 1, 0, 0xffffffff, p, mode);
+	flush();
+}
+
+void gfx_backdrop(float lens, int levels)
+{
+	flush();
+	backdrop_resize(view_w, view_h);
+	gl.Uniform1f(u_lens, lens);
+	if (!back.ok) return;
+	gl.Disable(GL_SCISSOR_TEST);
+	gl.ActiveTexture(GL_TEXTURE1);
+	gl.BindTexture(GL_TEXTURE_2D, 0); /* never sample what is being drawn into */
+	gl.ActiveTexture(GL_TEXTURE0);
+	bind(back.copy);
+	gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, view_w, view_h);
+	blur_pass(back.copy, view_w, view_h, 0, M_DOWN);
+	levels = CLAMP(levels, 1, LEVELS);
+	for (int i = 1; i < levels; i++) blur_pass(back.tex[i - 1], back.lw[i - 1], back.lh[i - 1], i, M_DOWN);
+	for (int i = levels - 1; i > 0; i--) blur_pass(back.tex[i], back.lw[i], back.lh[i], i - 1, M_UP);
+	gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+	gl.Viewport(0, 0, view_w, view_h);
+	gl.Uniform2f(u_view, (float)view_w, (float)view_h);
+	gl.ActiveTexture(GL_TEXTURE1);
+	gl.BindTexture(GL_TEXTURE_2D, back.tex[0]);
+	gl.ActiveTexture(GL_TEXTURE0);
+}
+
+void gfx_glass(Rect r, float radius, Color tint, float opacity)
+{
+	float hw = (r.x1 - r.x0) / 2, hh = (r.y1 - r.y0) / 2;
+	if (hw <= 0 || hh <= 0 || opacity <= 0) return;
+	if (!back.ok) { gfx_rect(r, radius, with_alpha(tint | 0xff, .96f * opacity)); return; }
+	float p[4] = {hw, hh, MIN(radius, MIN(hw, hh)), MIN(opacity, 1.f)};
+	quad(rect_grow(r, 1), -hw - 1, -hh - 1, hw + 1, hh + 1, tint, p, M_GLASS);
+}
+
+void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
+{
+	if (nbatch + 6 > BATCH) flush();
+	float dx = x1 - x0, dy = y1 - y0, len = hypotf(dx, dy), h = width / 2;
+	float ux = len > 0 ? dx / len : 1, uy = len > 0 ? dy / len : 0;
+	float hl = len / 2 + h, hw = h, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+	Vert a = {.c = {(uint8_t)(c >> 24), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}, .p = {hl, hw, h, 0}, .mode = M_FILL};
+	Vert q[4] = {a, a, a, a};
+	for (int i = 0; i < 4; i++) {
+		float u = (i & 1 ? 1 : -1) * (hl + 1), v = (i & 2 ? 1 : -1) * (hw + 1);
+		q[i].u = u; q[i].v = v;
+		q[i].x = cx + ux * u - uy * v; q[i].y = cy + uy * u + ux * v;
+	}
+	static const int order[6] = {0, 1, 2, 2, 1, 3};
+	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
+}
+
+void gfx_read(uint8_t *rgba)
+{
+	flush();
+	gl.ReadPixels(0, 0, view_w, view_h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+}
+
 void gfx_quit(void)
 {
+	if (glctx) backdrop_free();
 	if (fctx) for (int i = 0; i < 2; i++) fz_drop_font(fctx, fonts[i]);
 	if (glctx) SDL_GL_DestroyContext(glctx);
 	glctx = NULL;
@@ -214,8 +365,9 @@ static void uniform_rgb(GLint u, Color c)
 
 void gfx_begin(int w, int h, Color clear, float dark, bool keep, Color paper, Color bg, Color fg)
 {
-	view_h = h;
+	view_h = h; view_w = w;
 	gl.Viewport(0, 0, w, h);
+	gl.Uniform2f(u_screen, (float)w, (float)h);
 	gl.Disable(GL_SCISSOR_TEST);
 	gl.ClearColor((float)(clear >> 24) / 255, (float)(clear >> 16 & 255) / 255, (float)(clear >> 8 & 255) / 255, 1);
 	gl.Clear(GL_COLOR_BUFFER_BIT);
@@ -423,7 +575,7 @@ float gfx_text_fit(int font, float size, float x, float y, float maxw, bool keep
 	float w = dots;
 	int off = 0;
 	for (int n; (n = utf8_decode(s + off, &cp)); off += n) {
-		w += char_info(font, cp)->adv * size;
+		w += char_info(font, cp)->adv * (float)MAX(4, (int)(size * 4 + .5f)) / 4;
 		if (w > maxw) break;
 	}
 	cut[off] = 0;

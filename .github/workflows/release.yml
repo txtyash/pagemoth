@@ -1,0 +1,37 @@
+name: Release
+
+# Push a tag named v<contents of VERSION> to publish binaries for every system.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match VERSION
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pagemoth-*
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum pagemoth-* > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Pagemoth ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

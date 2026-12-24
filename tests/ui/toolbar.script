@@ -1,0 +1,52 @@
+# Everything a reader needs must be reachable with the pointer alone.
+#open docs/book.pdf
+wait
+expect page 1
+expect button next-page
+press next-page
+wait
+expect page 2
+press next-page
+wait
+expect page 3
+press previous-page
+wait
+expect page 2
+press zoom-in
+wait
+press zoom
+wait
+press fit
+wait
+press theme
+wait
+expect dark 1
+shot dark.bmp
+press theme
+wait
+expect dark 0
+press more
+wait
+expect mode finder
+shot commands.bmp
+press close
+wait
+expect mode normal
+press contents
+wait
+expect mode finder
+click 0.5 0.95
+wait
+expect mode normal
+press page
+wait
+text 9
+key Return
+wait
+expect page 9
+expect button back
+press back
+wait
+expect page 2
+shot toolbar.bmp
+quit

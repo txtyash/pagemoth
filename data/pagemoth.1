@@ -1,4 +1,4 @@
-.TH PAGEMOTH 1 "" "pagemoth 0.1.0"
+.TH PAGEMOTH 1 "" "pagemoth 0.2.0"
 .SH NAME
 pagemoth \- quiet, keyboard\-driven PDF reader
 .SH SYNOPSIS
@@ -25,6 +25,9 @@ Use another configuration file.
 .TP
 \fB\-\-theme\fR \fITHEME\fR
 One of auto, light or dark.
+.TP
+\fB\-\-script\fR \fIFILE\fR
+Drive the program from a file of test actions, for automated tests.
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Show help.
@@ -168,6 +171,9 @@ Rotate. (\fIrotate\fR)
 \fB<F11>\fR
 Fullscreen. (\fIfullscreen\fR)
 .TP
+\fB<F9>\fR
+Toolbar: when needed, always or never. (\fItoolbar\fR)
+.TP
 \fB:\fR
 Theme: follow the desktop. (\fItheme\-auto\fR)
 .TP
@@ -215,6 +221,10 @@ Type to filter; spaces separate terms. Ctrl\-J and Ctrl\-K, Ctrl\-N and Ctrl\-P,
 Start with / or \(ti/ to browse folders. Ctrl\-X forgets a file, or closes a tab in the tab list.
 .SS Command line
 After :, type a page number, part of a command, or one of q, qa, noh, e FILE.
+.SH MOUSE AND TOUCH
+The toolbar at the top appears when the pointer moves or the page is tapped.
+On a touchscreen, drag to scroll, pinch to zoom, long\-press to select text and
+use the toolbar's buttons for everything else.
 .SH FILES
 .TP
 .I \(ti/.config/pagemoth/config

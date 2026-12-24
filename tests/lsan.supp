@@ -1,0 +1,7 @@
+# Leaks inside system libraries that pagemoth cannot fix.
+leak:SDL_DBus_Init
+leak:libdbus-1
+leak:libGLX
+leak:libEGL
+leak:_dri.so
+leak:libgallium

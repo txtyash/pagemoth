@@ -1,0 +1,13 @@
+# A tab that could not be opened must not trap someone without a keyboard.
+#open docs/book.pdf docs/broken.pdf
+wait
+press tab-2
+wait
+sleep 6000
+wait
+shot failed.bmp
+expect button tab-1
+press tab-1
+wait
+expect page 1
+quit

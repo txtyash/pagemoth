@@ -1,0 +1,42 @@
+# Tabs, closing them, and the welcome screen.
+#open docs/book.pdf docs/notes.pdf
+wait
+expect tabs 2
+expect button tab-2
+press tab-2
+wait
+shot tabs.bmp
+press close-tab-2
+wait
+expect tabs 1
+cmd reopen-tab
+wait
+expect tabs 2
+cmd close-tab
+wait
+# the hovered link goes away with the last tab (this used to read freed memory)
+cmd fit-page
+wait
+move 0.5 0.89
+wait
+key X
+wait
+expect tabs 0
+expect mode finder
+shot finder.bmp
+press close
+wait
+expect mode normal
+expect button primary
+shot welcome.bmp
+press secondary
+wait
+expect mode help
+shot help.bmp
+press close
+wait
+expect mode normal
+press primary
+wait
+expect mode finder
+quit

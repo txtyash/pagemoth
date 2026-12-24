@@ -1,0 +1,40 @@
+# Damaged files, the contents list surviving a change of document, selection.
+#open docs/broken.pdf
+wait
+expect button primary
+shot broken.bmp
+press primary
+wait
+expect tabs 0
+drop docs/book.pdf
+wait
+cmd contents
+wait
+# another document arrives while the contents of the first are listed
+drop docs/notes.pdf
+wait
+expect mode normal
+key V
+wait
+expect mode visual
+expect button copy
+shot select.bmp
+press end-mode
+wait
+expect mode normal
+cmd select
+press copy
+wait
+expect mode normal
+cmd rotate
+wait
+cmd two-pages
+wait
+cmd fit-page
+wait
+shot spread.bmp
+cmd follow-link
+wait
+expect mode hints
+shot hints.bmp
+quit

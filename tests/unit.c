@@ -161,7 +161,7 @@ static void test_config(void)
 	unlink(path);
 	CHECK(cfg.theme == THEME_DARK && cfg.scroll_speed == 2.5f && cfg.dark_bg == 0x102030ff && !cfg.keep_images);
 	CHECK(cfg.nerrors == 3);
-	CHECK(cfg.nsearch == 1 && strstr(cfg.search_dirs[0], "/papers") && cfg.search_dirs[0][0] == '/');
+	CHECK(cfg.nsearch == 1 && strstr(cfg.search_dirs[0], "/papers") && plat_is_absolute(cfg.search_dirs[0]));
 	bool q = false, gg = false, h = false;
 	for (int i = 0; i < nbinds; i++) { q |= !strcmp(binds[i].keys, "q"); gg |= !strcmp(binds[i].keys, "gg"); h |= !strcmp(binds[i].keys, "H"); }
 	CHECK(!q && !gg && h && nbinds < before);

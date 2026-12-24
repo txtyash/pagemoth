@@ -64,22 +64,28 @@ static float row_height(const Doc *d, int row)
 	return tallest;
 }
 
+/* The toolbar floats over the top of the window. Pages scroll under it, but the
+ * camera treats what is below it as the view: that is where a page starts. */
+static double inset(const Doc *d) { return ui_inset() / d->ts; }
+
 /* Where the view goes to show a row: its top, or centred when fitting pages. */
-static double row_top(const Doc *d, int row)
+double view_row_top(const Doc *d, int row)
 {
 	float h = row_height(d, row), w, ph;
 	page_size(d, d->rows[row], &w, &ph);
-	double top = d->pages[d->rows[row]].ly - (h - ph) / 2;
-	return d->fit == FIT_PAGE ? top - (vh / d->ts - h) / 2 : top;
+	double top = d->pages[d->rows[row]].ly - (h - ph) / 2 - inset(d);
+	return d->fit == FIT_PAGE ? top - (vh / d->ts - inset(d) - h) / 2 : top;
 }
 
-double view_max_y(const Doc *d) { return MAX(0, d->total_h - vh / d->ts); }
+double view_min_y(const Doc *d) { return -inset(d); }
+double view_max_y(const Doc *d) { return MAX(view_min_y(d), d->total_h - vh / d->ts); }
+double view_anchor_y(const Doc *d, int page, float below) { return d->pages[page].ly + below - inset(d); }
 
 static void clamp_target(Doc *d)
 {
 	double view_height = vh / d->ts;
-	if (d->total_h <= view_height) d->ty = (d->total_h - view_height) / 2;
-	else d->ty = CLAMP(d->ty, 0, d->total_h - view_height);
+	if (d->total_h <= view_height - inset(d)) d->ty = (d->total_h - view_height - inset(d)) / 2;
+	else d->ty = CLAMP(d->ty, view_min_y(d), d->total_h - view_height);
 	double w = row_width(d, row_at(d, d->ty + view_height * .4)), room = (w - vw / d->ts) / 2;
 	if (room <= .5 / d->ts) d->tx = 0;
 	else d->tx = CLAMP(d->tx, -room, room);
@@ -89,15 +95,15 @@ static void settle(Doc *d) { d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d
 
 Pos view_pos(const Doc *d)
 {
-	int page = d->fit == FIT_PAGE ? view_page(d) : d->rows[row_at(d, d->ty + .5)];
+	int page = d->fit == FIT_PAGE ? view_page(d) : d->rows[row_at(d, d->ty + inset(d) + .5)];
 	float w, h;
 	page_size(d, page, &w, &h);
-	return (Pos){page, (float)((d->ty - d->pages[page].ly) / h)};
+	return (Pos){page, (float)((d->ty + inset(d) - d->pages[page].ly) / h)};
 }
 
 int view_page(const Doc *d)
 {
-	if (d->ty >= view_max_y(d) - .5 && d->ty > .5) return d->rows[d->nrows - 1];
+	if (d->ty >= view_max_y(d) - .5 && d->ty > view_min_y(d) + .5) return d->rows[d->nrows - 1];
 	return d->rows[row_at(d, d->ty + vh / d->ts * .4)];
 }
 
@@ -106,7 +112,7 @@ static double pos_y(const Doc *d, Pos p)
 	p.page = CLAMP(p.page, 0, d->npages - 1);
 	float w, h;
 	page_size(d, p.page, &w, &h);
-	return d->pages[p.page].ly + p.yfrac * h;
+	return view_anchor_y(d, p.page, p.yfrac * h);
 }
 
 void view_layout(Doc *d, bool keep)
@@ -144,7 +150,7 @@ static double fit_scale(const Doc *d, int fit, int row, double *cx)
 	double w = row_width(d, row), h = MAX(row_height(d, row), 1), scale;
 	*cx = 0;
 	scale = vw / w;
-	if (fit == FIT_PAGE) return MIN(scale, vh / h);
+	if (fit == FIT_PAGE) return MIN(scale, MAX(vh - ui_inset(), vh / 2.f) / h);
 	if (fit == FIT_CONTENT) {
 		double x0 = 1e9, x1 = -1e9;
 		for (int i = d->rows[row]; i < d->rows[row + 1]; i++) {
@@ -171,7 +177,7 @@ void view_fit(Doc *d, int fit)
 	d->tx = cx;
 	d->anchor_x = vw / 2.f;
 	d->anchor_y = 0;
-	if (fit == FIT_PAGE) d->ty = row_top(d, row);
+	if (fit == FIT_PAGE) d->ty = view_row_top(d, row);
 	clamp_target(d);
 	app.dirty = true;
 }
@@ -306,18 +312,18 @@ void view_goto(Doc *d, Pos p, bool record)
 
 void view_step_page(Doc *d, int n)
 {
-	int row = d->fit == FIT_PAGE ? d->pages[view_page(d)].row : row_at(d, d->ty + .5);
-	if (n < 0 && d->fit != FIT_PAGE && d->ty > d->pages[d->rows[row]].ly + 2) n++; /* first the top of this page */
+	int row = d->fit == FIT_PAGE ? d->pages[view_page(d)].row : row_at(d, d->ty + inset(d) + .5);
+	if (n < 0 && d->fit != FIT_PAGE && d->ty > view_anchor_y(d, d->rows[row], 2)) n++; /* first the top of this page */
 	int to = CLAMP(row + n, 0, d->nrows - 1);
-	view_goto_y(d, row_top(d, to));
+	view_goto_y(d, view_row_top(d, to));
 }
 
 void view_reveal(Doc *d, int page, Rect r)
 {
 	r = rotate_rect(d, page, r);
 	const Page *p = &d->pages[page];
-	double y0 = p->ly + r.y0, y1 = p->ly + r.y1, h = vh / d->ts;
-	if (y0 < d->ty + h * .12 || y1 > d->ty + h * .85) view_goto_y(d, (y0 + y1) / 2 - h * .4);
+	double y0 = p->ly + r.y0, y1 = p->ly + r.y1, h = vh / d->ts - inset(d), top = d->ty + inset(d);
+	if (y0 < top + h * .08 || y1 > top + h * .85) view_goto_y(d, (y0 + y1) / 2 - h * .4 - inset(d));
 	double x0 = p->lx + r.x0, x1 = p->lx + r.x1, half = vw / d->ts / 2;
 	if (x0 < d->tx - half) d->tx = x0 - half * .2 + half;
 	else if (x1 > d->tx + half) d->tx = x1 + half * .2 - half;
@@ -332,9 +338,9 @@ void view_rotate(Doc *d, int quarter)
 	d->rot = (d->rot + quarter) & 3;
 	if (page != at.page) at = (Pos){page, 0};
 	view_layout(d, false);
-	d->ty = pos_y(d, at);
 	double cx;
 	if (d->fit != FIT_NONE) { d->ts = limit_scale(fit_scale(d, d->fit, d->pages[at.page].row, &cx)); d->tx = cx; }
+	d->ty = pos_y(d, at);
 	clamp_target(d);
 	settle(d);
 	app.dirty = true;

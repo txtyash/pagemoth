@@ -1,0 +1,47 @@
+# A finger drags and flings the page, a tap shows and hides the toolbar.
+#open docs/book.pdf
+wait
+swipe 0.5 0.8 0.5 0.3
+wait
+expect past-page 1
+cmd first-page
+wait
+sleep 6000
+wait
+expect no-button more
+tap 0.5 0.5
+wait
+expect button more
+tap 0.5 0.5
+wait
+expect no-button more
+tap 0.5 0.5
+wait
+# a list is dragged, not chosen
+press more
+wait
+drag 0.5 0.4 0.5 0.2
+wait
+expect mode finder
+shot list.bmp
+press close
+wait
+expect mode normal
+# a tap reveals the toolbar also right after the mouse was in use
+move 0.5 0.5
+sleep 6000
+wait
+expect no-button more
+tap 0.5 0.5
+wait
+expect button more
+# with the toolbar turned off, a finger can still bring it up to turn it on again
+cmd toolbar 1
+cmd toolbar 1
+sleep 6000
+wait
+expect no-button more
+tap 0.5 0.5
+wait
+expect button more
+quit

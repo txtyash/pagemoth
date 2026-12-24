@@ -1,0 +1,217 @@
+/* --script FILE: drives the program as a user would and checks what happens.
+ * It is how the interface is tested (tests/ui) and how screenshots are made.
+ * Input goes through SDL's event queue, so it takes the same path as a real
+ * mouse and keyboard. One command per line; # starts a comment.
+ *
+ *   wait                    until nothing is loading or moving
+ *   sleep MS
+ *   key [C-][S-]NAME        NAME as SDL calls it: J, Escape, F1, Return
+ *   text STRING
+ *   cmd NAME [COUNT]        a command, as in the config file
+ *   press BUTTON            click a button by name (open, search, tab-2, ...)
+ *   move X Y | click X Y    fractions of the window
+ *   tap X Y                 with a finger
+ *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
+ *   drop FILE               as if dropped on the window
+ *   shot FILE.bmp
+ *   expect page|past-page|tabs|hits N, expect mode|button|no-button NAME,
+ *   expect dark 0|1
+ *   quit */
+#include "pagemoth.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static FILE *script;
+static int line_no, failures, settled, frames;
+static double resume, started;
+static char shot_path[PATH_CAP];
+static struct { SDL_Event e[8]; int n, next; } queue;
+
+bool script_open(const char *path)
+{
+	script = fopen(path, "r");
+	return script != NULL;
+}
+
+bool script_active(void) { return script != NULL; }
+int script_failures(void) { return failures; }
+
+static void fail(const char *what, const char *detail)
+{
+	fprintf(stderr, "script line %d: %s %s\n", line_no, what, detail);
+	failures++;
+}
+
+static void later(SDL_Event e) { if (queue.n < COUNT(queue.e)) queue.e[queue.n++] = e; }
+
+static void mouse(Uint32 type, float x, float y, bool touch)
+{
+	SDL_Event e = {0};
+	float k = 1 / (float)app.density;
+	e.type = type;
+	if (type == SDL_EVENT_MOUSE_MOTION) {
+		e.motion.windowID = SDL_GetWindowID(app.win);
+		e.motion.which = touch ? SDL_TOUCH_MOUSEID : 1;
+		e.motion.x = x * k; e.motion.y = y * k;
+	} else {
+		e.button.windowID = SDL_GetWindowID(app.win);
+		e.button.which = touch ? SDL_TOUCH_MOUSEID : 1;
+		e.button.button = SDL_BUTTON_LEFT;
+		e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+		e.button.timestamp = SDL_GetTicksNS();
+		e.button.x = x * k; e.button.y = y * k;
+	}
+	later(e);
+}
+
+static void click(float x, float y)
+{
+	mouse(SDL_EVENT_MOUSE_MOTION, x, y, false);
+	mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, false);
+	mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y, false);
+}
+
+static void key(const char *name)
+{
+	SDL_Keymod mod = 0;
+	while (name[0] && name[1] == '-' && name[2]) {
+		if (name[0] == 'C') mod |= SDL_KMOD_LCTRL; else if (name[0] == 'S') mod |= SDL_KMOD_LSHIFT; else break;
+		name += 2;
+	}
+	SDL_Scancode sc = SDL_GetScancodeFromName(name);
+	if (sc == SDL_SCANCODE_UNKNOWN) { fail("unknown key", name); return; }
+	SDL_Event e = {0};
+	e.type = SDL_EVENT_KEY_DOWN;
+	e.key.windowID = SDL_GetWindowID(app.win);
+	e.key.scancode = sc;
+	e.key.mod = mod;
+	e.key.key = SDL_GetKeyFromScancode(sc, mod, true);
+	e.key.down = true;
+	later(e);
+	e.type = SDL_EVENT_KEY_UP;
+	e.key.down = false;
+	later(e);
+}
+
+static const char *mode_name(void)
+{
+	static const char *const names[] = {"normal", "visual", "hints", "search", "finder", "help"};
+	return names[app.mode];
+}
+
+static void expect(char *args)
+{
+	char *what = strtok(args, " "), *value = strtok(NULL, " ");
+	if (!what || !value) { fail("expect what?", ""); return; }
+	Doc *d = cur_doc();
+	Rect r;
+	long got = -1, want = strtol(value, NULL, 10);
+	if (!strcmp(what, "mode")) { if (strcmp(value, mode_name())) fail("mode is", mode_name()); return; }
+	if (!strcmp(what, "button")) { if (!w_find(value, &r)) fail("no button", value); return; }
+	if (!strcmp(what, "no-button")) { if (w_find(value, &r)) fail("unexpected button", value); return; }
+	if (!strcmp(what, "page")) got = d && d->placed ? view_page(d) + 1 : 0;
+	else if (!strcmp(what, "past-page")) {
+		got = d && d->placed ? view_page(d) + 1 : 0;
+		if (got <= want) fail("has not scrolled past page", value);
+		return;
+	}
+	else if (!strcmp(what, "tabs")) got = app.ndocs;
+	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
+	else if (!strcmp(what, "dark")) got = app.dark > .5f;
+	if (got != want) {
+		char msg[96];
+		SDL_snprintf(msg, sizeof msg, "%s is %ld, expected %ld", what, got, want);
+		fail(msg, "");
+	}
+}
+
+static void run(char *s)
+{
+	char *args = s + strcspn(s, " ");
+	if (*args) *args++ = 0;
+	float v[4] = {0};
+	int nv = 0;
+	for (const char *p = args; nv < 4;) {
+		char *end;
+		double d = SDL_strtod(p, &end);
+		if (end == p) break;
+		v[nv++] = (float)d; p = end;
+	}
+	if (!strcmp(s, "wait")) settled = 0;
+	else if (!strcmp(s, "sleep")) resume = app.now + v[0] / 1000.0;
+	else if (!strcmp(s, "key")) key(args);
+	else if (!strcmp(s, "text")) {
+		static char buf[256]; /* must outlive the event */
+		SDL_strlcpy(buf, args, sizeof buf);
+		SDL_Event e = {0};
+		e.type = SDL_EVENT_TEXT_INPUT;
+		e.text.windowID = SDL_GetWindowID(app.win);
+		e.text.text = buf;
+		later(e);
+	} else if (!strcmp(s, "cmd")) {
+		char *name = strtok(args, " "), *count = strtok(NULL, " ");
+		const Command *c = name ? cmd_find(name) : NULL;
+		if (c) cmd_run(c, count ? atoi(count) : 0, 0); else fail("no such command", name ? name : "");
+	} else if (!strcmp(s, "press")) {
+		Rect r;
+		if (w_find(args, &r)) click((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2); else fail("no button", args);
+	} else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
+	else if (!strcmp(s, "click")) click(v[0] * vw, v[1] * vh);
+	else if (!strcmp(s, "tap")) {
+		mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, true); /* SDL sends this first */
+		mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, v[0] * vw, v[1] * vh, true);
+		mouse(SDL_EVENT_MOUSE_BUTTON_UP, v[0] * vw, v[1] * vh, true);
+	} else if (!strcmp(s, "drag") || !strcmp(s, "swipe")) {
+		bool touch = *s == 's';
+		mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, v[0] * vw, v[1] * vh, touch);
+		for (int i = 1; i <= 4; i++) mouse(SDL_EVENT_MOUSE_MOTION, (v[0] + (v[2] - v[0]) * i / 4) * vw, (v[1] + (v[3] - v[1]) * i / 4) * vh, touch);
+		mouse(SDL_EVENT_MOUSE_BUTTON_UP, v[2] * vw, v[3] * vh, touch);
+	} else if (!strcmp(s, "drop")) app_open(args, true);
+	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);
+	else if (!strcmp(s, "expect")) expect(args);
+	else if (!strcmp(s, "quit")) { fclose(script); script = NULL; app.quit = true; }
+	else fail("unknown command", s);
+}
+
+/* Once per frame, after drawing. busy: something on screen is still changing. */
+void script_step(bool busy)
+{
+	if (!script) return;
+	app.dirty = true; /* keep the frames coming */
+	if (!started) started = app.now;
+	if (app.now - started > 60) { fail("timed out", ""); app.quit = true; return; }
+	if (queue.next < queue.n) { SDL_PushEvent(&queue.e[queue.next++]); settled = 0; return; }
+	queue.n = queue.next = 0;
+	if (app.now < resume) return;
+	/* a few quiet frames: events handled, workers idle, fades finished */
+	settled = !busy && app_idle() && !work_pending() ? settled + 1 : 0;
+	if (settled < 12) return;
+	settled = 8;
+	if (*shot_path) return; /* taken by script_frame first */
+	char line[PATH_CAP + 64];
+	if (!fgets(line, sizeof line, script)) { fclose(script); script = NULL; app.quit = true; return; }
+	line_no++;
+	line[strcspn(line, "\r\n")] = 0;
+	char *s = line + strspn(line, " \t");
+	if (*s && *s != '#') run(s);
+}
+
+/* Called with a finished frame still in the back buffer. */
+void script_frame(void)
+{
+	if (!*shot_path) return;
+	SDL_Surface *s = SDL_CreateSurface(vw, vh, SDL_PIXELFORMAT_RGBA32);
+	uint8_t *px = xrealloc(NULL, (size_t)vw * (size_t)vh * 4);
+	gfx_read(px);
+	for (int y = 0; s && y < vh; y++) {
+		uint8_t *row = (uint8_t *)s->pixels + (size_t)y * (size_t)s->pitch;
+		memcpy(row, px + (size_t)(vh - 1 - y) * (size_t)vw * 4, (size_t)vw * 4);
+		for (int x = 0; x < vw; x++) row[x * 4 + 3] = 255;
+	}
+	if (!s || !SDL_SaveBMP(s, shot_path)) fail("cannot save", shot_path);
+	SDL_DestroySurface(s);
+	free(px);
+	shot_path[0] = 0;
+	frames++;
+}

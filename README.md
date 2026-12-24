@@ -1,13 +1,17 @@
 # Pagemoth
 
-A quiet PDF reader for people who live on the keyboard. The page gets the whole
-window. Tabs, page numbers, search and the finder appear when they have
-something to say and fade away again.
+A quiet PDF reader for people who live on the keyboard, and fine without one.
+The page gets the whole window. A glass toolbar, tabs, search and the finder
+appear at the top when they are wanted and fade away again.
 
 ![Pagemoth showing a light page, a dark page with its photo left alone, and the file finder](docs/screenshot.png)
 
-- **No Qt, no GTK.** SDL3 opens the window (native Wayland and X11), MuPDF renders
-  pages, and a small OpenGL renderer draws them.
+- **Linux, macOS and Windows.** SDL3 opens the window (native Wayland and X11), MuPDF
+  renders pages, and a small OpenGL renderer draws them. No Qt, no GTK.
+- **Liquid Glass.** Toolbar, panels and buttons are glass that blurs and bends the page
+  behind it, in light and dark.
+- **Mouse and touch.** Every command has a button or is in the command list. On a
+  touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the toolbar.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
   waits for them. Holding `j` glides at constant speed, touchpads follow your
   fingers and coast, and zooming stays anchored to the pointer.
@@ -23,7 +27,7 @@ It also reads EPUB, CBZ and XPS.
 
 ## Status
 
-This is an early release (0.1). It has been stress-tested, but not yet used widely, so
+This is an early release (0.2). It has been stress-tested, but not yet used widely, so
 [bug reports](https://github.com/txtyash/pagemoth/issues) are very welcome. Pagemoth is a
 reader, not an editor. It does not yet have:
 
@@ -32,6 +36,23 @@ reader, not an editor. It does not yet have:
 - SyncTeX
 
 ## Installing
+
+### Ready-made binaries
+
+The [releases page](https://github.com/txtyash/pagemoth/releases) has, for each version:
+
+| System | File |
+| --- | --- |
+| Debian, Ubuntu (22.04 or newer) | `pagemoth-*-linux-x86_64.deb` or `-aarch64.deb` |
+| Other Linux (glibc 2.35 or newer) | `pagemoth-*-linux-*.tar.gz` |
+| macOS 11 or newer | `pagemoth-*-macos-arm64.dmg` (Apple silicon) or `-x86_64.dmg` |
+| Windows 10 1903 or newer | `pagemoth-*-windows-x86_64.zip` |
+
+`SHA256SUMS` lists their checksums. The binaries are not signed with a paid developer
+certificate, so the first time:
+
+- macOS: open Pagemoth, then allow it under System Settings → Privacy & Security.
+- Windows: in the SmartScreen notice choose More info → Run anyway.
 
 ### NixOS and Nix
 
@@ -66,18 +87,25 @@ programs.pagemoth = {
 };
 ```
 
-### Other systems
+### From source, on Linux
 
-You need a C compiler, make, pkg-config, SDL3 and MuPDF with their headers.
+With SDL3 and MuPDF development packages from your system:
 
     git clone https://github.com/txtyash/pagemoth && cd pagemoth
     ./install.sh              # to ~/.local, with a desktop entry
     ./install.sh --default    # and make it the default PDF reader
     ./install.sh --uninstall
 
-Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0. It is developed and tested on Linux. The
-code is meant to be portable, but macOS is untested, and Windows would need its own
-version of `src/platform.c`.
+Or with pinned copies of both, linked statically, as the releases are built:
+
+    scripts/linux-deps.sh     # compiler and headers (Debian, Ubuntu)
+    scripts/build-deps.sh
+    make BUNDLED=1
+
+`scripts/build-deps.sh && make BUNDLED=1` also works on macOS (with the Xcode tools,
+CMake and pkgconf) and in an MSYS2 UCRT64 shell on Windows.
+
+Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 
 ## Using it
 
@@ -100,13 +128,17 @@ version of `src/platform.c`.
 | `+ - zz` | zoom in, out, 100% |
 | `i I D r` | dark pages, photo colours, two pages, rotate |
 | `gt gT x X` | next and previous tab, close, reopen |
+| `F9`, `F11` | keep or hide the toolbar, fullscreen |
 | `F1` | all keys |
 
 In the finder, type to filter, move with `Ctrl-j` and `Ctrl-k`, start with `~/` or `/`
 to browse folders, and press `Ctrl-x` to forget a file.
 
+On macOS, `Cmd` works wherever `Ctrl` is listed.
+
 Settings live in `~/.config/pagemoth/config`. `data/config.example` explains each one.
-History is in `~/.local/state/pagemoth/history`.
+History is in `~/.local/state/pagemoth/history`. On Windows these are
+`%APPDATA%\pagemoth\config` and `%LOCALAPPDATA%\pagemoth\history`.
 
 ### If the theme does not follow the desktop
 
@@ -124,8 +156,9 @@ window gains focus.
 | --- | --- |
 | `src/doc.c` | documents, worker threads, rendering, search |
 | `src/view.c` | layout, camera, tiles |
-| `src/app.c` | commands, keys, mouse, tabs |
+| `src/app.c` | commands, keys, mouse, touch, tabs |
 | `src/ui.c` | everything drawn over the page |
+| `src/widgets.c` | buttons, icons and the glass style |
 | `src/gfx.c` | the OpenGL renderer and text |
 | `src/select.c` | text selection and motions |
 | `src/platform.c` | everything specific to the operating system |

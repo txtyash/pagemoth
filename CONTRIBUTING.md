@@ -8,17 +8,21 @@ Please include:
 
 - what you did, what happened and what you expected
 - the output of `pagemoth --version`
-- your distribution, compositor or desktop, and graphics driver
+- your system (on Linux: distribution, compositor or desktop) and graphics driver
 - the PDF, if you can share it publicly. Many bugs only show up in one file.
 
 `pagemoth --foreground file.pdf` keeps it attached to the terminal, which helps with crashes.
 
 ## Working on the code
 
-    nix develop     # or install SDL3, MuPDF, make and a C compiler yourself
-    make
-    make check
+    nix develop     # or: scripts/linux-deps.sh && scripts/build-deps.sh
+    make            # without Nix or system libraries: make BUNDLED=1
+    make check      # unit tests
+    make check-ui   # drives the program on a virtual display, see tests/ui
     ./build/pagemoth --foreground file.pdf
+
+`scripts/verify.sh` runs everything CI runs on Linux. Please run it before opening a
+pull request. `CLAUDE.md` holds the project rules, for people and coding agents alike.
 
 A few things that keep the code simple:
 
@@ -28,7 +32,9 @@ A few things that keep the code simple:
 - Commands and default keys live in two tables in `src/app.c`. The help screen is built
   from them. Update `data/pagemoth.1` when you change them.
 - Anything specific to an operating system belongs in `src/platform.c`.
-- New interface elements should fade away when they are not needed. The page comes first.
+- New interface elements sit at the top, use the glass style in `src/widgets.c`, and fade
+  away when they are not needed. The page comes first.
+- Everything works from the keyboard, and also with a mouse or a finger.
 
 For larger changes, open an issue first so nobody's time is wasted.
 

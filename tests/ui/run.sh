@@ -1,0 +1,54 @@
+#!/bin/sh
+# Runs every tests/ui/*.script against the real program. Each script gets a
+# fresh home directory. On Linux without a display it uses xvfb-run.
+#
+#   tests/ui/run.sh build/pagemoth [script...]
+#
+# Screenshots land in build/ui/<script>/ for people to look at.
+set -u
+cd "$(dirname "$0")/../.."
+app=$PWD/$1
+shift
+[ $# -gt 0 ] || set -- tests/ui/*.script
+out=$PWD/build/ui
+export LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp:print_suppressions=0"
+python=$(command -v python3 || command -v python)
+# macOS has no timeout(1) of its own; the script driver stops after a minute anyway.
+limit=$(command -v timeout >/dev/null 2>&1 && echo "timeout 120")
+wrap=
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "$(uname)" = Linux ]; then
+	wrap='xvfb-run -a -s "-screen 0 1280x1024x24"'
+fi
+
+# A home of the script's own, so the user's settings and history stay out of it.
+isolate() {
+	export HOME="$1" XDG_STATE_HOME="$1/state" XDG_CONFIG_HOME="$1/config"
+	case $(uname -s) in
+		MINGW* | MSYS*)
+			export HOME="$(cygpath -m "$1")"
+			export USERPROFILE="$HOME" APPDATA="$HOME/config" LOCALAPPDATA="$HOME/state"
+			export XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config"
+			;;
+	esac
+}
+
+failed=0
+for script; do
+	name=$(basename "$script" .script)
+	dir=$out/$name
+	rm -rf "$dir"
+	mkdir -p "$dir/home"
+	"$python" -I tests/ui/make_pdf.py "$dir/docs"
+	cp "$script" "$dir/test.script"
+	files=$(sed -n 's/^#open //p' "$script" | tr -d '\r')
+	# shellcheck disable=SC2086
+	if (cd "$dir" && isolate "$dir/home" &&
+		eval "$limit $wrap \"\$app\" --theme light --script test.script $files") >"$dir/log" 2>&1; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name (status $?)"
+		sed 's/^/     /' "$dir/log"
+		failed=1
+	fi
+done
+exit $failed

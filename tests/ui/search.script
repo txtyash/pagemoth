@@ -1,0 +1,28 @@
+# Search from the button, step through matches and leave, all without keys.
+#open docs/book.pdf
+wait
+press search
+wait
+expect mode search
+text scheduler
+wait
+expect hits 187
+shot search.bmp
+press search-next
+wait
+press search-previous
+wait
+press search-close
+wait
+expect mode normal
+expect hits 0
+# a query with no match, then the keyboard route
+key /
+wait
+text zzzz
+wait
+expect hits 0
+key Escape
+wait
+expect mode normal
+quit

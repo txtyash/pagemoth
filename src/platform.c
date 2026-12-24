@@ -1,19 +1,209 @@
-/* The few places that talk to the operating system directly (POSIX). */
+/* The few places that talk to the operating system directly: POSIX (Linux,
+ * the BSDs, macOS) first, Windows second. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include "pagemoth.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#endif
+
+#if defined _WIN32 || defined __APPLE__
+/* exe [first] options -- files */
+static const char **own_args(const char *exe, const char *first, char **opts, int nopts, char **files, int nfiles)
+{
+	const char **a = xcalloc((size_t)(nopts + nfiles) + 4, sizeof *a);
+	int n = 0;
+	a[n++] = exe;
+	if (first) a[n++] = first;
+	for (int i = 0; i < nopts; i++) a[n++] = opts[i];
+	a[n++] = "--";
+	for (int i = 0; i < nfiles; i++) a[n++] = files[i];
+	return a;
+}
+
+static bool own_path(char *out, size_t cap);
+
+/* Without a usable fork: start one more copy of ourselves for each extra file. */
+int plat_split(char **files, int n, char **opts, int nopts)
+{
+	char exe[PATH_CAP];
+	if (!own_path(exe, sizeof exe)) return 0;
+	for (int i = 1; i < n; i++) {
+		const char **args = own_args(exe, NULL, opts, nopts, &files[i], 1);
+		SDL_Process *p = SDL_CreateProcess(args, false);
+		if (p) SDL_DestroyProcess(p);
+		free(args);
+	}
+	return 0;
+}
+#endif
+
+static bool skip_dir(const char *n)
+{
+	static const char *const names[] = {"node_modules", "target", "__pycache__", "vendor", "build", "dist", "venv", "result", "snap", "lost+found"};
+	if (n[0] == '.') return true;
+#ifdef __APPLE__
+	if (!strcmp(n, "Library")) return true; /* caches and app containers */
+#endif
+	for (int i = 0; i < COUNT(names); i++) if (!strcmp(n, names[i])) return true;
+	return false;
+}
+
+#ifdef _WIN32
+
+/* ---- Windows ----
+ *
+ * The executable's manifest selects the UTF-8 code page, so the "A" functions,
+ * fopen, getenv and argv all take UTF-8. Paths are kept with forward slashes,
+ * which Windows accepts and the rest of the program expects. */
+
+static void slashes(char *p) { for (; *p; p++) if (*p == '\\') *p = '/'; }
+
+const char *plat_home(void)
+{
+	static char home[PATH_CAP];
+	if (!*home) {
+		const char *h = getenv("HOME");
+		if (!h || !*h) h = getenv("USERPROFILE");
+		if (!h) return NULL;
+		SDL_strlcpy(home, h, sizeof home);
+		slashes(home);
+	}
+	return home;
+}
+
+bool plat_is_absolute(const char *p)
+{
+	return p[0] == '/' || (((p[0] | 32) >= 'a' && (p[0] | 32) <= 'z') && p[1] == ':' && p[2] == '/');
+}
+
+void plat_init(void)
+{
+	/* A GUI program has no console of its own: borrow the one that started it
+	 * so --help, --version and errors are visible. */
+	if (GetStdHandle(STD_OUTPUT_HANDLE) == NULL && AttachConsole(ATTACH_PARENT_PROCESS)) {
+		freopen("CONOUT$", "w", stdout);
+		freopen("CONOUT$", "w", stderr);
+	}
+}
+
+void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap)
+{
+	(void)fallback;
+	const char *base = getenv(xdg_var);
+	if (!base || !plat_is_absolute(base)) base = getenv(strcmp(xdg_var, "XDG_STATE_HOME") ? "APPDATA" : "LOCALAPPDATA");
+	SDL_snprintf(out, cap, "%s/" APP_NAME, base ? base : ".");
+	slashes(out);
+}
+
+bool plat_mkdirs(const char *path)
+{
+	char tmp[PATH_CAP];
+	SDL_strlcpy(tmp, path, sizeof tmp);
+	for (char *p = tmp + 1; *p; p++)
+		if (*p == '/') { *p = 0; CreateDirectoryA(tmp, NULL); *p = '/'; }
+	return CreateDirectoryA(tmp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
+bool plat_realpath(const char *path, char out[PATH_CAP])
+{
+	DWORD n = GetFullPathNameA(path, PATH_CAP, out, NULL);
+	if (!n || n >= PATH_CAP || GetFileAttributesA(out) == INVALID_FILE_ATTRIBUTES) return false;
+	slashes(out);
+	return true;
+}
+
+bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
+{
+	WIN32_FILE_ATTRIBUTE_DATA a;
+	if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a)) return false;
+	uint64_t t = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+	if (mtime_ns) *mtime_ns = (int64_t)(t * 100);
+	if (size) *size = (int64_t)((uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow);
+	if (is_dir) *is_dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+	return true;
+}
+
+bool plat_replace(const char *from, const char *to)
+{
+	return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+}
+
+/* Lock handles are kept in a tiny table so they fit the int the callers use. */
+static HANDLE locks[4];
+
+int plat_lock(const char *path)
+{
+	for (int i = 0; i < COUNT(locks); i++) if (!locks[i]) {
+		HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (h == INVALID_HANDLE_VALUE) return -1;
+		OVERLAPPED o = {0};
+		if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &o)) { CloseHandle(h); return -1; }
+		locks[i] = h;
+		return i;
+	}
+	return -1;
+}
+
+void plat_unlock(int i) { if (i >= 0) { CloseHandle(locks[i]); locks[i] = NULL; } }
+
+static bool own_path(char *out, size_t cap) { DWORD n = GetModuleFileNameA(NULL, out, (DWORD)cap); return n && n < cap; }
+
+bool plat_detach(char **opts, int nopts, char **files, int nfiles) { (void)opts; (void)nopts; (void)files; (void)nfiles; return false; }
+
+void plat_ready(const char *error)
+{
+	if (!error) return;
+	fprintf(stderr, "pagemoth: %s\n", error);
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Pagemoth", error, NULL);
+}
+
+bool plat_guess_dark(bool *dark) { (void)dark; return false; } /* SDL reads the system setting */
+
+static bool scan(char *path, size_t len, int depth, ScanFn fn, void *user)
+{
+	if (len + 3 > PATH_CAP) return true;
+	memcpy(path + len, "/*", 3);
+	WIN32_FIND_DATAA e;
+	HANDLE dir = FindFirstFileA(path, &e);
+	path[len] = 0;
+	if (dir == INVALID_HANDLE_VALUE) return true;
+	bool go = true;
+	do {
+		size_t n = strlen(e.cFileName);
+		if (e.cFileName[0] == '.' || e.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) || len + n + 2 > PATH_CAP) continue;
+		path[len] = '/';
+		memcpy(path + len + 1, e.cFileName, n + 1);
+		bool is_dir = e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+		/* never follow junctions while descending: they can loop */
+		/* (cloud folders such as OneDrive are reparse points too, but not links) */
+		if (is_dir && e.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(e.dwReserved0) && depth > 1) continue;
+		go = fn(user, path, is_dir);
+		if (go && is_dir && depth > 1 && !skip_dir(e.cFileName)) go = scan(path, len + 1 + n, depth - 1, fn, user);
+	} while (go && FindNextFileA(dir, &e));
+	path[len] = 0;
+	FindClose(dir);
+	return go;
+}
+
+#else
 
 void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap)
 {
@@ -64,20 +254,44 @@ int plat_lock(const char *path)
 
 void plat_unlock(int fd) { if (fd >= 0) close(fd); }
 
-int plat_split(int n)
+const char *plat_home(void) { return getenv("HOME"); }
+bool plat_is_absolute(const char *path) { return path[0] == '/'; }
+bool plat_replace(const char *from, const char *to) { return rename(from, to) == 0; }
+
+#ifdef __APPLE__
+static bool own_path(char *out, size_t cap) { uint32_t n = (uint32_t)cap; return !_NSGetExecutablePath(out, &n); }
+#else
+int plat_split(char **files, int n, char **opts, int nopts)
 {
+	(void)files; (void)opts; (void)nopts;
 	fflush(NULL);
 	for (int i = 1; i < n; i++) if (fork() == 0) return i;
 	return 0;
 }
+#endif
 
 /* The parent waits just long enough to learn whether a window came up, so
  * failures still reach the terminal, then exits and frees the shell. */
 static int ready_fd = -1;
+#define READY_ENV "PAGEMOTH_READY_FD"
 
-bool plat_detach(void)
+void plat_init(void)
+{
+	/* the far side of a relaunching plat_detach() */
+	const char *fd = getenv(READY_ENV);
+	if (!fd) return;
+	ready_fd = atoi(fd);
+	if (ready_fd < 3 || fcntl(ready_fd, F_SETFD, FD_CLOEXEC)) ready_fd = -1;
+	unsetenv(READY_ENV);
+}
+
+bool plat_detach(char **opts, int nopts, char **files, int nfiles)
 {
 	int fds[2];
+#ifdef __APPLE__
+	/* Started from Finder or the Dock: forking would lose the open-file events. */
+	if (!isatty(STDERR_FILENO)) return false;
+#endif
 	if (pipe(fds)) return false;
 	fflush(NULL);
 	pid_t pid = fork();
@@ -100,7 +314,21 @@ bool plat_detach(void)
 	ready_fd = fds[1];
 	int null = open("/dev/null", O_RDWR);
 	if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+#ifdef __APPLE__
+	/* Apple's frameworks do not work in a forked child: start afresh. */
+	char exe[PATH_CAP], num[16];
+	if (own_path(exe, sizeof exe)) {
+		SDL_snprintf(num, sizeof num, "%d", fds[1]);
+		setenv(READY_ENV, num, 1);
+		fcntl(fds[1], F_SETFD, 0);
+		execv(exe, (char *const *)own_args(exe, "--foreground", opts, nopts, files, nfiles));
+	}
+	plat_ready("cannot start again in the background");
+	_exit(1);
+#else
+	(void)opts; (void)nopts; (void)files; (void)nfiles;
 	return true;
+#endif
 }
 
 void plat_ready(const char *error)
@@ -144,14 +372,6 @@ bool plat_guess_dark(bool *dark)
 	return gtk_ini_dark("4.0", dark) || gtk_ini_dark("3.0", dark);
 }
 
-static bool skip_dir(const char *n)
-{
-	static const char *const names[] = {"node_modules", "target", "__pycache__", "vendor", "build", "dist", "venv", "result", "snap", "lost+found"};
-	if (n[0] == '.') return true;
-	for (int i = 0; i < COUNT(names); i++) if (!strcmp(n, names[i])) return true;
-	return false;
-}
-
 static bool scan(char *path, size_t len, int depth, ScanFn fn, void *user)
 {
 	DIR *dir = opendir(path);
@@ -182,6 +402,8 @@ static bool scan(char *path, size_t len, int depth, ScanFn fn, void *user)
 	closedir(dir);
 	return go;
 }
+
+#endif
 
 void plat_scan(const char *root, int depth, ScanFn fn, void *user)
 {

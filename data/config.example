@@ -8,6 +8,13 @@ theme = auto
 # How a document first appears: width, page, or content (margins hidden)
 fit = width
 
+# The toolbar at the top: auto shows it when the pointer moves or the page is
+# tapped, and it can also be always or never.
+toolbar = auto
+
+# Glass panels let the page show through. "no" makes them solid.
+transparency = yes
+
 # Photos keep their colours on dark pages
 keep_images = yes
 

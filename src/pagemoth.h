@@ -15,6 +15,12 @@
 #endif
 
 #define APP_NAME "pagemoth"
+/* The modifier shortcuts are written with: Command on macOS, Control elsewhere. */
+#ifdef __APPLE__
+#define MOD_PRIMARY (SDL_KMOD_CTRL | SDL_KMOD_GUI)
+#else
+#define MOD_PRIMARY SDL_KMOD_CTRL
+#endif
 #ifndef APP_VERSION
 #define APP_VERSION "0.0.0"
 #endif
@@ -24,6 +30,11 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 #define PATH_CAP 4096
+/* Limits on what a document may claim, so a hostile one cannot exhaust memory
+ * or stall a frame. */
+#define MAX_PAGES 100000
+#define MAX_PAGE_PT 100000.f
+#define MAX_LABEL 512  /* bytes of an outline title or link address */
 
 typedef struct { float x0, y0, x1, y1; } Rect;
 typedef uint32_t Color; /* 0xRRGGBBAA */
@@ -37,6 +48,7 @@ static inline Color with_alpha(Color c, float a) { return (c & ~0xffu) | (Color)
 void *xcalloc(size_t n, size_t size);
 void *xrealloc(void *p, size_t size);
 char *xstrdup(const char *s);
+char *xstrndup(const char *s, size_t max); /* cut at a UTF-8 boundary */
 #define VEC_PUSH(v, n, cap, item) do { \
 	if ((n) == (cap)) { (cap) = (cap) ? (cap) * 2 : 16; (v) = xrealloc((v), (size_t)(cap) * sizeof *(v)); } \
 	(v)[(n)++] = (item); } while (0)
@@ -55,8 +67,14 @@ bool plat_realpath(const char *path, char out[PATH_CAP]);
 bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir);
 int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
-int plat_split(int n); /* become n processes; returns which one this is */
-bool plat_detach(void); /* give the shell back; false when it could not */
+bool plat_replace(const char *from, const char *to); /* rename over an existing file */
+const char *plat_home(void);
+bool plat_is_absolute(const char *path);
+void plat_init(void); /* before anything prints */
+/* Gives each of n files its own process; returns the index this one keeps. */
+/* opts are the command line's options, for systems that start a fresh process. */
+int plat_split(char **files, int n, char **opts, int nopts);
+bool plat_detach(char **opts, int nopts, char **files, int nfiles); /* give the shell back; false when it could not */
 void plat_ready(const char *error); /* tell the waiting shell we are up, or why not */
 bool plat_guess_dark(bool *dark); /* desktop files, for when no portal answers */
 typedef bool (*ScanFn)(void *user, const char *path, bool is_dir); /* return false to stop */
@@ -71,9 +89,10 @@ int fuzzy_match(const char *query, const char *text, int *pos, int *npos);
 /* ---- config.c ---- */
 enum { THEME_AUTO, THEME_LIGHT, THEME_DARK };
 enum { FIT_NONE, FIT_WIDTH, FIT_PAGE, FIT_CONTENT };
+enum { TOOLBAR_AUTO, TOOLBAR_ALWAYS, TOOLBAR_NEVER };
 typedef struct {
-	int theme, default_fit;
-	bool keep_images, animations, kinetic, watch;
+	int theme, default_fit, toolbar;
+	bool keep_images, animations, kinetic, watch, transparency;
 	float scroll_speed, ui_scale;
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
@@ -99,6 +118,8 @@ void hist_save(void); /* merges with what other windows saved */
 HistEntry *hist_find(const char *path);
 HistEntry *hist_touch(const char *path); /* find or create; marks it for saving */
 void hist_remove(const char *path);
+void hist_sort(void); /* newest first; entry pointers move */
+void hist_release(const char *path); /* saved and closed: later saves leave it alone */
 void hist_set_file(const char *path); /* tests */
 
 /* ---- gfx.c ---- */
@@ -108,6 +129,12 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error);
 void gfx_quit(void);
 void gfx_begin(int w, int h, Color clear, float dark, bool keep_photos, Color paper, Color bg, Color fg);
 void gfx_end(void);
+/* Blurs what has been drawn so far; glass drawn afterwards shows it. Two
+ * levels keep shapes recognisable, three suit sheets with text on them. */
+void gfx_backdrop(float lens, int levels);
+void gfx_glass(Rect r, float radius, Color tint, float opacity);
+void gfx_line(float x0, float y0, float x1, float y1, float width, Color c); /* round ends */
+void gfx_read(uint8_t *rgba); /* the frame, bottom row first */
 void gfx_blend(int mode);
 void gfx_clip(const Rect *r); /* NULL to clear */
 void gfx_rect(Rect r, float radius, Color c);
@@ -181,7 +208,7 @@ typedef struct Doc {
 	int hits_total; bool searching;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
-	bool has_sel; TextPos sel_a, sel_b;
+	bool has_sel, sel_lines; TextPos sel_a, sel_b;
 	/* last change seen on disk, waiting to settle */
 	int64_t seen_mtime, seen_size;
 } Doc;
@@ -222,7 +249,7 @@ void doc_evict_page(Page *p);
 void doc_take_page(Msg *m); /* moves the result into the document */
 void doc_take_text(Msg *m);
 void search_start(Doc *d, const char *query, int from_page, int dir, int gen);
-void scan_start(void);
+bool scan_start(void); /* false when a scan is already running */
 PageText *text_from_stext(fz_context *ctx, fz_stext_page *st, float w, float h, float ox, float oy);
 int text_find(const PageText *t, const uint32_t *q, int nq, bool exact, Range **out);
 static inline Rect char_rect(const PageText *t, int i) {
@@ -258,7 +285,10 @@ double view_zoom100(void);           /* pixels per point at 100% */
 Rect view_page_rect(const Doc *d, int page); /* pixels, now */
 Rect view_to_px(const Doc *d, int page, Rect r); /* page space to pixels */
 bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y); /* nearest page */
+double view_min_y(const Doc *d);
 double view_max_y(const Doc *d);
+double view_anchor_y(const Doc *d, int page, float below); /* camera y that shows a point of a page */
+double view_row_top(const Doc *d, int row);
 void page_size(const Doc *d, int page, float *w, float *h); /* rotated */
 void view_quit(void);
 
@@ -271,6 +301,13 @@ int sel_rects(const PageText *t, int a, int b, Rect *out, int cap); /* one per l
 void sel_range(const Doc *d, TextPos *lo, TextPos *hi);
 /* Moves p by a Vim motion; false when the next page's text is not loaded yet. */
 bool sel_motion(Doc *d, TextPos *p, char motion, int count);
+
+/* ---- script.c: driving the program for tests and screenshots ---- */
+bool script_open(const char *path);
+bool script_active(void);
+void script_step(bool busy);
+void script_frame(void);
+int script_failures(void);
 
 /* ---- app.c: state, commands, input ---- */
 enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP };
@@ -289,12 +326,12 @@ typedef struct {
 	/* hints */
 	char hint[4]; bool hints_all;
 	/* hover, for the link target line */
-	const char *hover_uri;
+	char hover_uri[1024]; /* a copy: the page that owns the link may be evicted */
 	/* timers for things that fade */
-	double pill_until, tabs_until, toast_until;
+	double pill_until, tabs_until, toast_until, bar_until;
+	bool touch_input;    /* the pointer last used was a finger */
 	char toast[256];
 	float mouse_x, mouse_y; bool mouse_in;
-	bool visual_line;
 	double density; /* window units to pixels */
 	struct { int code; float dx, dy; } hold; /* scroll key being held */
 	bool drag_scrollbar;
@@ -324,12 +361,32 @@ void app_toast(const char *fmt, ...) SDL_PRINTF_VARARG_FUNC(1);
 void app_note_positions(void); /* into history, not yet to disk */
 void app_save_positions(void);
 void app_check_files(void);
-void app_search(const char *query, bool live);
+void app_search(const char *query);
 void app_search_done(bool keep);
+void app_search_step(int dir); /* next or previous match */
+void app_cancel_mode(void);    /* what a close button does */
+bool app_idle(void);           /* nothing is moving, loading or waiting */
 void app_refresh_theme(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
+
+/* ---- widgets.c: glass, icons and buttons ---- */
+typedef void (*Action)(int arg);
+enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_COUNT };
+enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
+void w_begin(void);                 /* forget last frame's buttons */
+void w_layer(void);                 /* what follows covers everything before it */
+void w_block(Rect r);               /* clicks here do not reach the page */
+int w_hover(float x, float y);      /* -1 the page, 0 a panel, otherwise which button */
+bool w_press(float x, float y);     /* true when the interface takes the click */
+bool w_release(float x, float y);
+bool w_find(const char *name, Rect *out);
+void w_glass(Rect r, float radius, float alpha, int kind);
+void w_icon(int icon, float cx, float cy, float size, Color c);
+/* icon < 0 for a text button; label NULL for an icon button. */
+void w_button(const char *name, Rect r, int icon, const char *label, bool on, float alpha, Action fn, int arg);
 
 /* ---- ui.c: everything drawn over the page ---- */
 enum { FIND_FILES, FIND_TABS, FIND_TOC, FIND_COMMANDS, FIND_PASSWORD };
@@ -346,6 +403,7 @@ void ui_find_files(char **files, int n, bool done);
 bool ui_find_key(const SDL_KeyboardEvent *k);
 void ui_find_text(const char *s);
 bool ui_find_mouse(float x, float y, bool click, float wheel);
+void ui_find_drag(float dy); /* a finger or held button moving the list */
 bool ui_find_is(int kind);
 int ui_tab_at(float x, float y);
 Rect ui_scrollbar(const Doc *d); /* the thumb */
@@ -356,6 +414,7 @@ void ui_quit(void);
 bool ui_help_key(const SDL_KeyboardEvent *k);
 void ui_help_scroll(float d);
 void ui_help_reset(void);
+float ui_inset(void); /* pixels at the top the toolbar keeps the page clear of */
 
 /* single-line text field, shared by search and the finder */
 typedef struct { char buf[1024]; int len, cur; } Field;

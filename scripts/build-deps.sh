@@ -1,0 +1,54 @@
+#!/bin/sh
+# Builds pinned, static MuPDF and SDL3 into deps/prefix, the same way on Linux,
+# macOS and Windows (MSYS2). Release binaries are linked against these, so they
+# do not depend on what the user's system happens to have installed.
+#
+# MUPDF_SRC and SDL_TARBALL can point at sources that were already downloaded.
+set -eu
+cd "$(dirname "$0")/.."
+
+MUPDF_VERSION=1.28.7
+MUPDF_COMMIT=7f219ad862f17bb33eb1f4f716a8c03c1b588d9e
+SDL_VERSION=3.4.22
+SDL_SHA256=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+
+root=$PWD/deps
+prefix=$root/prefix
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION"
+[ -e "$stamp" ] && { echo "deps: up to date"; exit 0; }
+mkdir -p "$root/src" "$prefix"
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+mupdf=${MUPDF_SRC:-$root/src/mupdf}
+if [ ! -e "$mupdf/Makefile" ]; then
+	git clone --depth 1 --branch "$MUPDF_VERSION" --recurse-submodules --shallow-submodules \
+		https://github.com/ArtifexSoftware/mupdf "$mupdf"
+fi
+[ "$(git -C "$mupdf" rev-parse HEAD)" = "$MUPDF_COMMIT" ] || { echo "deps: MuPDF is not at the pinned commit" >&2; exit 1; }
+
+tarball=${SDL_TARBALL:-$root/src/SDL3-$SDL_VERSION.tar.gz}
+[ -e "$tarball" ] || curl -fsSL -o "$tarball" \
+	"https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+[ "$(sha256 "$tarball")" = "$SDL_SHA256" ] || { echo "deps: SDL3 checksum mismatch" >&2; exit 1; }
+rm -rf "$root/src/SDL3-$SDL_VERSION"
+tar -xzf "$tarball" -C "$root/src"
+
+cmake -S "$root/src/SDL3-$SDL_VERSION" -B "$root/build-sdl" -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+	-DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF
+cmake --build "$root/build-sdl" --config Release --parallel "$jobs"
+cmake --install "$root/build-sdl" --config Release
+
+# Only the libraries: no viewer, no tools.
+make -C "$mupdf" -j "$jobs" build=release HAVE_X11=no HAVE_GLUT=no shared=no \
+	OUT="$root/build-mupdf" prefix="$prefix" install-libs
+
+# Packaging ships these next to the binaries that link them.
+mkdir -p "$prefix/share/licenses/pagemoth-deps"
+cp "$mupdf/COPYING" "$prefix/share/licenses/pagemoth-deps/MuPDF-COPYING.txt"
+cp "$root/src/SDL3-$SDL_VERSION/LICENSE.txt" "$prefix/share/licenses/pagemoth-deps/SDL3-LICENSE.txt"
+
+touch "$stamp"
+echo "deps: built into $prefix"

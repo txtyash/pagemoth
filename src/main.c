@@ -14,6 +14,7 @@ static const char usage[] =
 	"  -f, --foreground   stay attached to the terminal\n"
 	"  -c, --config FILE  use another config file\n"
 	"      --theme T      auto, light or dark\n"
+	"      --script FILE  run a test script (see tests/ui)\n"
 	"  -h, --help         show this help\n"
 	"  -V, --version      show the version\n\n"
 	"Press F1 inside pagemoth for all keys.\n";
@@ -68,15 +69,19 @@ static void make_window(void)
 
 int main(int argc, char **argv)
 {
+	plat_init();
 	setlocale(LC_CTYPE, ""); /* X11 needs this for file names in window titles */
 	int page = 0, theme_arg = -1, nfiles = 0;
 	bool foreground = false, windows = false;
 	const char *config = NULL;
 	char **files = xcalloc((size_t)argc + 1, sizeof *files);
+	char **opts = xcalloc((size_t)argc + 1, sizeof *opts); /* for another copy of ourselves */
+	int nopts = 0;
 
 	for (int i = 1; i < argc; i++) {
 		const char *a = argv[i];
 		bool rest = false;
+		int first = i, had = nfiles;
 #define OPT(s, l) (!strcmp(a, s) || !strcmp(a, l))
 #define VALUE() (i + 1 < argc ? argv[++i] : (fprintf(stderr, "pagemoth: %s needs a value\n", a), exit(2), ""))
 		if (!strcmp(a, "--")) { for (i++; i < argc; i++) files[nfiles++] = argv[i]; rest = true; }
@@ -85,6 +90,11 @@ int main(int argc, char **argv)
 		else if (OPT("-f", "--foreground")) foreground = true;
 		else if (OPT("-w", "--windows")) windows = true;
 		else if (OPT("-c", "--config")) config = VALUE();
+		else if (!strcmp(a, "--script")) {
+			const char *v = VALUE();
+			if (!script_open(v)) { fprintf(stderr, "pagemoth: cannot read %s\n", v); return 2; }
+			foreground = true;
+		}
 		else if (OPT("-p", "--page")) { const char *v = VALUE(); page = atoi(v); if (page < 1) { fprintf(stderr, "pagemoth: bad page number: %s\n", v); return 2; } }
 		else if (!strcmp(a, "--theme")) {
 			const char *v = VALUE();
@@ -94,6 +104,8 @@ int main(int argc, char **argv)
 		else if (a[0] == '-' && a[1]) { fprintf(stderr, "pagemoth: unknown option %s\nTry pagemoth --help\n", a); return 2; }
 		else files[nfiles++] = argv[i];
 		if (rest) break;
+		if (nfiles == had && strcmp(a, "-w") && strcmp(a, "--windows") && strcmp(a, "-f") && strcmp(a, "--foreground"))
+			for (int k = first; k <= i; k++) opts[nopts++] = argv[k];
 	}
 
 	/* Problems with arguments belong in the terminal, before we leave it. */
@@ -112,10 +124,11 @@ int main(int argc, char **argv)
 	nfiles = good;
 
 	if (windows && nfiles > 1) { /* one process per window */
-		files[0] = files[plat_split(nfiles)];
+		files[0] = files[plat_split(files, nfiles, opts, nopts)];
 		nfiles = 1;
 	}
-	if (!foreground) plat_detach();
+	if (!foreground) plat_detach(opts, nopts, files, nfiles);
+	free(opts);
 
 	binds_default();
 	config_load(config);
@@ -126,6 +139,8 @@ int main(int argc, char **argv)
 	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
 	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */
 	if (page && nfiles) { app.docs[0]->start = (Pos){page - 1, 0}; app.docs[0]->has_start = true; if (app.docs[0]->start_zoom <= 0) app.docs[0]->start_zoom = 1; }
+	for (int i = 0; i < nfiles; i++) free(files[i]);
+	free(files);
 	make_window();
 	measure_window();
 	app_refresh_theme();
@@ -141,7 +156,7 @@ int main(int argc, char **argv)
 	while (!app.quit) {
 		app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
 		SDL_Event e;
-		if (!animating && !busy && !app.dirty && !work_pending()) {
+		if (!animating && !busy && !app.dirty && !work_pending() && !script_active()) {
 			double wait = app_deadline() - app.now;
 			if (wait > 0 && SDL_WaitEventTimeout(&e, (Sint32)(wait * 1000) + 1)) {
 				app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
@@ -173,9 +188,11 @@ int main(int argc, char **argv)
 		if (cur_doc()) view_draw(cur_doc(), app.now, &busy);
 		ui_draw(app.now, &busy);
 		gfx_end();
+		script_frame();
 		SDL_GL_SwapWindow(app.win);
 		app.dirty = false;
 		if (!shown) { shown = true; plat_ready(NULL); }
+		script_step(animating || busy);
 	}
 
 	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
@@ -188,5 +205,5 @@ int main(int argc, char **argv)
 	work_quit();
 	SDL_DestroyWindow(app.win);
 	SDL_Quit();
-	return 0;
+	return script_failures() ? 1 : 0;
 }

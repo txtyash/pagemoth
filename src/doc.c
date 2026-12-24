@@ -127,7 +127,7 @@ void work_want(const Want *w, int n)
 	for (int i = 0; i < n; i++) {
 		bool busy = false;
 		for (int j = 0; j < nworkers; j++)
-			if (q.jobs[j].active && same(&q.jobs[j].w, &w[i])) { keep[j] = true; busy = true; }
+			if (q.jobs[j].active && !cancelled(&q.jobs[j].cookie) && same(&q.jobs[j].w, &w[i])) { keep[j] = true; busy = true; }
 		for (Msg *m = q.head; m && !busy; m = m->next) {
 			int kind = m->type == MSG_PAGE ? WANT_PAGE : m->type == MSG_TILE ? WANT_TILE : m->type == MSG_TEXT ? WANT_TEXT : -1;
 			busy = same(&(Want){kind, m->doc, m->page, m->scale, m->rot, m->tx, m->ty}, &w[i]);
@@ -336,7 +336,8 @@ static uint8_t *raster(fz_context *ctx, fz_display_list *list, fz_matrix m, fz_i
 	fz_var(pix); fz_var(dev);
 	*ok = true;
 	fz_try(ctx) {
-		pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), box, NULL, 0);
+		/* straight into the buffer to be uploaded: opaque RGBA, nothing to convert */
+		pix = fz_new_pixmap_with_bbox_and_data(ctx, fz_device_rgb(ctx), box, NULL, 1, out);
 		fz_clear_pixmap_with_value(ctx, pix, 255);
 		dev = fz_new_draw_device(ctx, fz_identity, pix);
 		fz_run_display_list(ctx, list, dev, m, fz_rect_from_irect(box), cookie);
@@ -345,11 +346,6 @@ static uint8_t *raster(fz_context *ctx, fz_display_list *list, fz_matrix m, fz_i
 	fz_always(ctx) fz_drop_device(ctx, dev);
 	fz_catch(ctx) { fz_ignore_error(ctx); *ok = pix != NULL; } /* keep whatever was drawn */
 	if (!pix) { memset(out, 255, (size_t)w * (size_t)h * 4); return out; }
-	for (int y = 0; y < h; y++) {
-		const uint8_t *s = pix->samples + (ptrdiff_t)y * pix->stride;
-		uint8_t *o = out + (size_t)y * (size_t)w * 4;
-		for (int x = 0; x < w; x++, s += 3, o += 4) { o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255; }
-	}
 	for (int i = 0; i < np; i++) {
 		fz_irect r = fz_round_rect(fz_transform_rect((fz_rect){photos[i].x0, photos[i].y0, photos[i].x1, photos[i].y1}, m));
 		r = fz_intersect_irect(r, box);
@@ -410,7 +406,7 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 			Link k = {.r = {l->rect.x0 - p->ox, l->rect.y0 - p->oy, l->rect.x1 - p->ox, l->rect.y1 - p->oy}, .page = -1};
 			if (!l->uri) continue;
 			if (fz_is_external_link(ctx, l->uri)) {
-				k.uri = xstrdup(l->uri);
+				k.uri = xstrndup(l->uri, 4 * MAX_LABEL);
 			} else {
 				float x = 0, y = 0;
 				fz_location loc = fz_resolve_link(ctx, d->fz, l->uri, &x, &y);
@@ -449,7 +445,7 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 		bool ok;
 		m->px = raster(ctx, m->list, page_matrix(p, s, 0), (fz_irect){0, 0, m->w, m->h}, cookie, NULL, 0, &ok);
 		m->nphotos = keep_photos(m->photos, m->nphotos, m->px, m->w, m->h, p, s);
-		for (int i = 0; i < m->nphotos; i++) {
+		for (int i = 0; m->photos && i < m->nphotos; i++) {
 			Rect r = m->photos[i];
 			for (int y = MAX(0, (int)((r.y0 - p->oy) * s)); y < MIN(m->h, (int)((r.y1 - p->oy) * s + .5f)); y++)
 				for (int x = MAX(0, (int)((r.x0 - p->ox) * s)); x < MIN(m->w, (int)((r.x1 - p->ox) * s + .5f)); x++)
@@ -461,7 +457,6 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 		m->list = NULL;
 		m->doc = NULL;
 		msg_free(m);
-		wake();
 		return;
 	}
 	post(m);
@@ -475,7 +470,7 @@ static void do_tile(fz_context *ctx, const Want *w, fz_display_list *list, const
 	fz_irect box = {w->tx * TILE, w->ty * TILE, MIN((w->tx + 1) * TILE, pw), MIN((w->ty + 1) * TILE, ph)};
 	if (box.x1 <= box.x0 || box.y1 <= box.y0) return;
 	uint8_t *px = raster(ctx, list, page_matrix(p, w->scale, w->rot), box, cookie, photos, np, &ok);
-	if (cancelled(cookie)) { free(px); wake(); return; }
+	if (cancelled(cookie)) { free(px); return; }
 	Msg *m = msg_new(MSG_TILE, w->doc, w->page);
 	m->px = px; m->w = box.x1 - box.x0; m->h = box.y1 - box.y0;
 	m->scale = w->scale; m->rot = w->rot; m->tx = w->tx; m->ty = w->ty;
@@ -523,6 +518,7 @@ static int SDLCALL worker(void *arg)
 
 		SDL_LockMutex(q.m);
 		job->active = false;
+		if (cancelled(&job->cookie)) wake(); /* only now can it be asked for again */
 		if (w.kind == WANT_PAGE) SDL_BroadcastCondition(q.cv); /* the document is free again */
 		SDL_UnlockMutex(q.m);
 		doc_unref(w.doc, ctx);
@@ -563,7 +559,9 @@ static void measure(fz_context *ctx, Doc *d)
 		fz_catch(ctx) { fz_ignore_error(ctx); r = (fz_rect){0, 0, 612, 792}; }
 		p->ox = r.x0; p->oy = r.y0;
 		p->w = r.x1 - r.x0; p->h = r.y1 - r.y0;
-		if (!(p->w >= 1 && p->h >= 1)) { p->ox = p->oy = 0; p->w = 612; p->h = 792; }
+		if (!(p->w >= 1 && p->h >= 1 && p->w <= MAX_PAGE_PT && p->h <= MAX_PAGE_PT && isfinite(p->ox) && isfinite(p->oy))) {
+			p->ox = p->oy = 0; p->w = 612; p->h = 792;
+		}
 	}
 	if (tree) pdf_drop_page_tree(ctx, pdf);
 }
@@ -573,7 +571,7 @@ static void flatten(fz_context *ctx, Doc *d, fz_outline *o, int level, Msg *m, i
 	for (; o && level < 32; o = o->next) {
 		int page = fz_page_number_from_location(ctx, d->fz, o->page);
 		if (o->title && page >= 0 && page < d->npages) {
-			char *t = xstrdup(o->title);
+			char *t = xstrndup(o->title, MAX_LABEL);
 			for (char *c = t; *c; c++) if ((uint8_t)*c < 32) *c = ' ';
 			TocItem it = {t, level, page, isfinite(o->y) ? o->y : 0};
 			VEC_PUSH(m->toc, m->ntoc, *cap, it);
@@ -607,6 +605,7 @@ static int SDLCALL opener(void *arg)
 			d->title = xstrdup(title);
 			d->npages = fz_count_pages(ctx, d->fz);
 			if (d->npages < 1) fz_throw(ctx, FZ_ERROR_FORMAT, "it has no pages");
+			if (d->npages > MAX_PAGES) { d->npages = 0; fz_throw(ctx, FZ_ERROR_FORMAT, "it claims too many pages"); }
 			d->pages = xcalloc((size_t)d->npages, sizeof *d->pages);
 			measure(ctx, d);
 		}
@@ -685,7 +684,9 @@ void doc_close(Doc *d)
 	SDL_SetAtomicInt(&d->dead, 1);
 	work_want(NULL, 0);
 	view_forget(d);
-	for (int i = 0; i < d->npages && d->pages; i++) { gfx_tex_free(d->pages[i].preview); d->pages[i].preview = 0; }
+	/* Before that the opener may still be filling the pages in. */
+	if (d->state == DOC_READY)
+		for (int i = 0; i < d->npages; i++) { gfx_tex_free(d->pages[i].preview); d->pages[i].preview = 0; }
 	doc_unref(d, main_ctx);
 }
 
@@ -808,7 +809,7 @@ static int SDLCALL scanner(void *arg)
 	SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
 	Scan s = {.m = msg_new(MSG_FILES, NULL, 0)};
 	for (int i = 0; i < cfg.nsearch; i++) plat_scan(cfg.search_dirs[i], 10, scan_found, &s);
-	const char *home = getenv("HOME");
+	const char *home = plat_home();
 	if (!cfg.nsearch && home) plat_scan(home, 8, scan_found, &s);
 	s.m->ok = true; /* last batch */
 	post(s.m);
@@ -816,11 +817,13 @@ static int SDLCALL scanner(void *arg)
 	return 0;
 }
 
-void scan_start(void)
+bool scan_start(void)
 {
-	if (SDL_SetAtomicInt(&scanning, 1)) return;
+	if (SDL_SetAtomicInt(&scanning, 1)) return false;
 	SDL_Thread *t = SDL_CreateThread(scanner, "scan", NULL);
-	if (t) SDL_DetachThread(t); else SDL_SetAtomicInt(&scanning, 0);
+	if (!t) { SDL_SetAtomicInt(&scanning, 0); return false; }
+	SDL_DetachThread(t);
+	return true;
 }
 
 /* ---- start and stop ---- */

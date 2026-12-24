@@ -67,7 +67,7 @@ void sel_range(const Doc *d, TextPos *lo, TextPos *hi)
 	bool swap = d->sel_a.page > d->sel_b.page || (d->sel_a.page == d->sel_b.page && d->sel_a.ch > d->sel_b.ch);
 	*lo = swap ? d->sel_b : d->sel_a;
 	*hi = swap ? d->sel_a : d->sel_b;
-	if (app.mode != MODE_VISUAL || !app.visual_line) return;
+	if (!d->sel_lines) return;
 	int a, b;
 	const PageText *t = d->pages[lo->page].text;
 	if (t && lo->ch < t->n) { sel_line(t, lo->ch, &a, &b); lo->ch = a; }

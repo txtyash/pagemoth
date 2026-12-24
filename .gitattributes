@@ -1,0 +1,7 @@
+# Shell and test scripts must keep LF endings, also in Windows checkouts.
+* text=auto eol=lf
+*.ttf binary
+*.png binary
+*.ico binary
+*.icns binary
+tests/fuzz/seeds/* binary
