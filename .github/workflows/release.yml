@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag named v<contents of VERSION> to publish binaries for every system.
+# Push a tag named v<contents of VERSION>, or publish a release with that new
+# tag on GitHub, to publish binaries for every system.
 on:
   push:
     tags: ["v*"]
@@ -32,6 +33,12 @@ jobs:
           path: dist
           merge-multiple: true
       - run: cd dist && sha256sum pagemoth-* > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Pagemoth ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+      # The release may already exist: publishing one on GitHub's website is
+      # another way to create the tag.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Pagemoth ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
