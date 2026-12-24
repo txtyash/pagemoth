@@ -4,7 +4,7 @@ A quiet PDF reader for people who live on the keyboard, and fine without one.
 The page gets the whole window. A glass toolbar, tabs, search and the finder
 appear at the top when they are wanted and fade away again.
 
-![Pagemoth showing a light page, a dark page with its photo left alone, and the file finder](docs/screenshot.png)
+![Pagemoth with its glass toolbar over a light page, a dark page whose picture keeps its colours, and the file finder](docs/screenshot.png)
 
 - **Linux, macOS and Windows.** SDL3 opens the window (native Wayland and X11), MuPDF
   renders pages, and a small OpenGL renderer draws them. No Qt, no GTK.
