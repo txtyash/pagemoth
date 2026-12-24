@@ -95,6 +95,8 @@ static const float icons[ICON_COUNT][40] = {
 	[ICON_FULLSCREEN] = {4, 9, 4, 4, 9, 4, -1, 15, 4, 20, 4, 20, 9, -1, 20, 15, 20, 20, 15, 20, -1, 9, 20, 4, 20, 4, 15, -2},
 	[ICON_MORE] = {5, 12, 5.1f, 12, -1, 12, 12, 12.1f, 12, -1, 19, 12, 19.1f, 12, -2},
 	[ICON_CLOSE] = {6, 6, 18, 18, -1, 18, 6, 6, 18, -2},
+	[ICON_MENU] = {4, 7, 20, 7, -1, 4, 12, 20, 12, -1, 4, 17, 20, 17, -2},
+	[ICON_MAXIMIZE] = {6, 6, 18, 6, 18, 18, 6, 18, 6, 6, -2},
 };
 
 void w_icon(int icon, float cx, float cy, float size, Color c)

@@ -178,9 +178,51 @@ static void test_config(void)
 #endif
 }
 
+/* The list's scroll thumb must stay inside the sheet's rounded corners. */
+static void test_thumb(void)
+{
+	for (float unit = 1; unit <= 2; unit += .5f) {
+		float radius = 22 * unit;
+		Rect box = {100, 10, 100 + 700 * unit, 10 + (50 + 12 * 36 + 8) * unit};
+		for (int total = 13; total < 400; total += 29) {
+			float end = (float)(total - 12) * 36 * unit;
+			Rect r = ui_find_thumb(box, unit, 12, total, end);
+			float cx = box.x1 - radius, cy = box.y1 - radius;
+			CHECK(r.x1 <= cx || r.y1 <= cy || (r.x1 - cx) * (r.x1 - cx) + (r.y1 - cy) * (r.y1 - cy) <= radius * radius);
+			Rect top = ui_find_thumb(box, unit, 12, total, 0);
+			CHECK(top.y0 >= box.y0 + 50 * unit && r.y1 > top.y1);
+		}
+	}
+}
+
+/* Themes by name, and what was chosen in the menu surviving a restart. */
+static void test_choices(void)
+{
+	CHECK(theme_find("auto") == THEME_AUTO && theme_find("dark") == THEME_DARK);
+	CHECK(theme_find("sepia") == THEME_NAMED && theme_find("nosuch") < 0 && theme_find("") < 0);
+	for (int i = 0; i < THEME_NAMED + nlooks; i++) CHECK(theme_find(theme_name(i)) == i);
+	char path[256], file[300];
+	temp_name(path, sizeof path, "ui");
+	CHECK(mkdtemp(path) != NULL);
+	SDL_snprintf(file, sizeof file, "%s/history", path);
+	hist_set_file(file);
+	hist_load();
+	CHECK(hist_ui_bar == -1 && !*hist_ui_theme);
+	hist_ui_bar = BAR_LEFT;
+	SDL_strlcpy(hist_ui_theme, "nord", sizeof hist_ui_theme);
+	hist_save();
+	hist_ui_bar = -1; *hist_ui_theme = 0;
+	hist_load();
+	CHECK(hist_ui_bar == BAR_LEFT && !strcmp(hist_ui_theme, "nord"));
+	remove(file);
+	SDL_strlcat(file, ".lock", sizeof file);
+	remove(file);
+	rmdir(path);
+}
+
 int main(void)
 {
-	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config();
+	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed != 0;
 }

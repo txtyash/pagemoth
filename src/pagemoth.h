@@ -89,12 +89,19 @@ void plat_scan(const char *root, int depth, ScanFn fn, void *user);
 int fuzzy_match(const char *query, const char *text, int *pos, int *npos);
 
 /* ---- config.c ---- */
-enum { THEME_AUTO, THEME_LIGHT, THEME_DARK };
+enum { THEME_AUTO, THEME_LIGHT, THEME_DARK, THEME_NAMED }; /* THEME_NAMED + i is looks[i] */
+enum { BAR_BOTTOM, BAR_TOP, BAR_LEFT, BAR_RIGHT };
+/* A named colour theme: how pages are tinted and what the interface is made of. */
+typedef struct { const char *name; bool dark; Color paper, fg, canvas, panel, accent; } Look; /* paper is the background of a dark one */
+extern const Look looks[];
+extern const int nlooks;
+int theme_find(const char *name);   /* -1 when there is no such theme */
+const char *theme_name(int theme);
 enum { FIT_NONE, FIT_WIDTH, FIT_PAGE, FIT_CONTENT };
 enum { TOOLBAR_AUTO, TOOLBAR_ALWAYS, TOOLBAR_NEVER };
 typedef struct {
-	int theme, default_fit, toolbar;
-	bool keep_images, animations, kinetic, watch, transparency;
+	int theme, default_fit, toolbar, bar;
+	bool keep_images, animations, kinetic, watch, transparency, titlebar;
 	float scroll_speed, ui_scale;
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
@@ -115,6 +122,9 @@ typedef struct {
 extern HistEntry *hist;
 extern int nhist;
 extern int hist_win_w, hist_win_h;
+/* What was chosen in the menu, remembered between runs: -1 and "" when nothing. */
+extern int hist_ui_bar;
+extern char hist_ui_theme[24];
 void hist_load(void);
 void hist_save(void); /* merges with what other windows saved */
 HistEntry *hist_find(const char *path);
@@ -137,6 +147,8 @@ void gfx_backdrop(float lens, int levels);
 void gfx_glass(Rect r, float radius, Color tint, float opacity);
 void gfx_line(float x0, float y0, float x1, float y1, float width, Color c); /* round ends */
 void gfx_read(uint8_t *rgba); /* the frame, bottom row first */
+void gfx_logo(float cx, float cy, float size, float alpha);
+SDL_Surface *gfx_logo_surface(int px); /* for the window's icon; caller frees */
 void gfx_blend(int mode);
 void gfx_clip(const Rect *r); /* NULL to clear */
 void gfx_rect(Rect r, float radius, Color c);
@@ -322,6 +334,7 @@ typedef struct {
 	double now;
 	bool quit, dirty, fullscreen;
 	bool system_dark; int theme; /* THEME_* override */
+	int bar;              /* BAR_* */
 	float dark; /* animated 0..1 */
 	/* pending keys */
 	char pending[32]; int count;
@@ -371,6 +384,9 @@ void app_search_step(int dir); /* next or previous match */
 void app_cancel_mode(void);    /* what a close button does */
 bool app_idle(void);           /* nothing is moving, loading or waiting */
 void app_refresh_theme(void);
+void app_set_theme(int theme); /* chosen by the reader: remembered */
+void app_set_bar(int bar);
+bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
@@ -378,7 +394,7 @@ void app_error_toast(void);
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
 enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
-	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_COUNT };
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_COUNT };
 enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
 void w_begin(void);                 /* forget last frame's buttons */
 void w_layer(void);                 /* what follows covers everything before it */
@@ -418,7 +434,18 @@ void ui_quit(void);
 bool ui_help_key(const SDL_KeyboardEvent *k);
 void ui_help_scroll(float d);
 void ui_help_reset(void);
-float ui_inset(void); /* pixels at the top the toolbar keeps the page clear of */
+/* Pixels the bar keeps the page clear of, at the edge it sits on. */
+float ui_inset_top(void);
+float ui_inset_bottom(void);
+float ui_inset_side(void); /* taken from both sides, so the page stays centred */
+void ui_pointer(float x, float y); /* a mouse moved: what it hovers */
+bool ui_menu_open(void);
+void ui_menu_close(void);
+bool ui_menu_has(float x, float y); /* the point is in the menu or on its button */
+void ui_about(bool about);          /* what the help sheet shows */
+int ui_find_selected(void);
+int ui_tab_expanded(void);          /* the tab showing its whole name, or -1 */
+Rect ui_find_thumb(Rect box, float unit, int visible, int total, float scroll);
 
 /* single-line text field, shared by search and the finder */
 typedef struct { char buf[1024]; int len, cur; } Field;

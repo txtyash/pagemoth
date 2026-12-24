@@ -66,7 +66,9 @@ static float row_height(const Doc *d, int row)
 
 /* The toolbar floats over the top of the window. Pages scroll under it, but the
  * camera treats what is below it as the view: that is where a page starts. */
-static double inset(const Doc *d) { return ui_inset() / d->ts; }
+static double inset(const Doc *d) { return ui_inset_top() / d->ts; }
+static double below(const Doc *d) { return ui_inset_bottom() / d->ts; }
+static float room_w(void) { return MAX(vw - 2 * ui_inset_side(), vw / 2.f); }
 
 /* Where the view goes to show a row: its top, or centred when fitting pages. */
 double view_row_top(const Doc *d, int row)
@@ -74,18 +76,18 @@ double view_row_top(const Doc *d, int row)
 	float h = row_height(d, row), w, ph;
 	page_size(d, d->rows[row], &w, &ph);
 	double top = d->pages[d->rows[row]].ly - (h - ph) / 2 - inset(d);
-	return d->fit == FIT_PAGE ? top - (vh / d->ts - inset(d) - h) / 2 : top;
+	return d->fit == FIT_PAGE ? top - (vh / d->ts - inset(d) - below(d) - h) / 2 : top;
 }
 
 double view_min_y(const Doc *d) { return -inset(d); }
-double view_max_y(const Doc *d) { return MAX(view_min_y(d), d->total_h - vh / d->ts); }
+double view_max_y(const Doc *d) { return MAX(view_min_y(d), d->total_h - vh / d->ts + below(d)); }
 double view_anchor_y(const Doc *d, int page, float below) { return d->pages[page].ly + below - inset(d); }
 
 static void clamp_target(Doc *d)
 {
 	double view_height = vh / d->ts;
-	if (d->total_h <= view_height - inset(d)) d->ty = (d->total_h - view_height - inset(d)) / 2;
-	else d->ty = CLAMP(d->ty, view_min_y(d), d->total_h - view_height);
+	if (d->total_h <= view_height - inset(d) - below(d)) d->ty = (d->total_h - view_height - inset(d) + below(d)) / 2;
+	else d->ty = CLAMP(d->ty, view_min_y(d), view_max_y(d));
 	double w = row_width(d, row_at(d, d->ty + view_height * .4)), room = (w - vw / d->ts) / 2;
 	if (room <= .5 / d->ts) d->tx = 0;
 	else d->tx = CLAMP(d->tx, -room, room);
@@ -149,8 +151,8 @@ static double fit_scale(const Doc *d, int fit, int row, double *cx)
 {
 	double w = row_width(d, row), h = MAX(row_height(d, row), 1), scale;
 	*cx = 0;
-	scale = vw / w;
-	if (fit == FIT_PAGE) return MIN(scale, MAX(vh - ui_inset(), vh / 2.f) / h);
+	scale = room_w() / w;
+	if (fit == FIT_PAGE) return MIN(scale, MAX(vh - ui_inset_top() - ui_inset_bottom(), vh / 2.f) / h);
 	if (fit == FIT_CONTENT) {
 		double x0 = 1e9, x1 = -1e9;
 		for (int i = d->rows[row]; i < d->rows[row + 1]; i++) {
@@ -160,7 +162,7 @@ static double fit_scale(const Doc *d, int fit, int row, double *cx)
 			x0 = MIN(x0, p->lx + c.x0);
 			x1 = MAX(x1, p->lx + c.x1);
 		}
-		if (x1 > x0) { *cx = (x0 + x1) / 2; return MIN(vw / (x1 - x0 + 12), scale * 3); }
+		if (x1 > x0) { *cx = (x0 + x1) / 2; return MIN(room_w() / (x1 - x0 + 12), scale * 3); }
 	}
 	return scale;
 }
@@ -191,7 +193,7 @@ void view_place(Doc *d)
 	if (d->fit == FIT_NONE) { d->ts = limit_scale(d->start_zoom * view_zoom100()); d->tx = d->start_x; }
 	else { d->ts = limit_scale(fit_scale(d, d->fit, row, &cx)); d->tx = cx; }
 	d->ty = pos_y(d, at);
-	d->inset = ui_inset();
+	d->inset = ui_inset_top();
 	clamp_target(d);
 	settle(d);
 	d->placed = true;
@@ -204,8 +206,8 @@ void view_resize(Doc *d)
 	/* view_pos() assumes today's toolbar: the camera was placed with the old one */
 	float w, h;
 	page_size(d, at.page, &w, &h);
-	at.yfrac += (float)((d->inset - ui_inset()) / d->ts / h);
-	d->inset = ui_inset();
+	at.yfrac += (float)((d->inset - ui_inset_top()) / d->ts / h);
+	d->inset = ui_inset_top();
 	double cx, x = d->tx;
 	if (d->fit != FIT_NONE) { d->ts = limit_scale(fit_scale(d, d->fit, d->pages[at.page].row, &cx)); x = cx; }
 	d->ty = pos_y(d, at);
@@ -328,7 +330,7 @@ void view_reveal(Doc *d, int page, Rect r)
 {
 	r = rotate_rect(d, page, r);
 	const Page *p = &d->pages[page];
-	double y0 = p->ly + r.y0, y1 = p->ly + r.y1, h = vh / d->ts - inset(d), top = d->ty + inset(d);
+	double y0 = p->ly + r.y0, y1 = p->ly + r.y1, h = vh / d->ts - inset(d) - below(d), top = d->ty + inset(d);
 	if (y0 < top + h * .08 || y1 > top + h * .85) view_goto_y(d, (y0 + y1) / 2 - h * .4 - inset(d));
 	double x0 = p->lx + r.x0, x1 = p->lx + r.x1, half = vw / d->ts / 2;
 	if (x0 < d->tx - half) d->tx = x0 - half * .2 + half;

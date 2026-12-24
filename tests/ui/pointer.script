@@ -1,0 +1,38 @@
+# What the pointer does: hovered tabs, the Copy button by a selection, and a
+# list that scrolls under a resting mouse.
+#open docs/book.pdf docs/notes.pdf docs/a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf
+wait
+expect tabs 3
+hover tab-3
+wait
+expect expanded 3
+shot expanded.bmp
+move 0.5 0.4
+wait
+expect expanded 0
+# Copy appears where the selection was let go, not off at the window's edge
+drag 0.15 0.2 0.4 0.2
+wait
+expect near copy
+shot copy.bmp
+key Escape
+wait
+# the wheel scrolls a list and a resting mouse does not pull the selection back
+cmd commands
+wait
+move 0.5 0.1
+move 0.5 0.2
+wait
+expect selected 3
+wheel -10
+wait
+expect selected 10
+shot scrolled.bmp
+# a tremble is not a move
+move 0.5 0.201
+wait
+expect selected 10
+move 0.5 0.25
+wait
+expect selected 15
+quit

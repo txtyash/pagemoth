@@ -1,7 +1,7 @@
 _pagemoth() {
 	local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]}
 	case $prev in
-		--theme) mapfile -t COMPREPLY < <(compgen -W "auto light dark" -- "$cur"); return ;;
+		--theme) mapfile -t COMPREPLY < <(compgen -W "auto light dark sepia mint solarized-light solarized-dark nord gruvbox rose black" -- "$cur"); return ;;
 		-c|--config) compopt -o default; COMPREPLY=(); return ;;
 		-p|--page) return ;;
 	esac

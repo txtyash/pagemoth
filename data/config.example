@@ -2,15 +2,23 @@
 # Every setting is optional. The values shown are the defaults.
 
 # auto follows the desktop (GTK) light/dark preference as it changes.
-# Choices: auto, light, dark
+# Choices: auto, light, dark, sepia, mint, solarized-light, solarized-dark,
+# nord, gruvbox, rose, black. A theme chosen in the menu counts over this.
 theme = auto
 
 # How a document first appears: width, page, or content (margins hidden)
 fit = width
 
-# The toolbar at the top: auto shows it when the pointer moves or the page is
-# tapped, and it can also be always or never.
+# The bar with the menu, zoom, tabs and page number: auto shows it when the
+# pointer moves or the page is tapped, and it can also be always or never.
 toolbar = auto
+
+# Where the bar sits: bottom, top, left or right. A place chosen in the menu
+# counts over this.
+bar = bottom
+
+# "yes" keeps the system's own title bar on the window.
+titlebar = no
 
 # Glass panels let the page show through. "no" makes them solid.
 transparency = yes

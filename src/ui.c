@@ -1,6 +1,7 @@
-/* Everything drawn over the page, all of it anchored to the top and made of the
- * same glass. Nothing here is permanent: each element fades in when it has
- * something to say and gets out of the way again. */
+/* Everything drawn over the page, all of it made of the same glass. Buttons live
+ * in a bar at the edge of the window (the bottom unless moved), out of the way of
+ * reading; what has to be read or typed into opens at the top, near the eyes.
+ * Nothing is permanent: each element fades in and gets out of the way again. */
 #include "pagemoth.h"
 #include <math.h>
 #include <stdlib.h>
@@ -17,19 +18,49 @@ static Color mix_color(Color a, Color b, float t)
 	return r;
 }
 
-void ui_theme(float t)
+/* The interface colours of a theme; NULL for plain light or dark. */
+static Theme palette(const Look *l, bool dark)
 {
 	static const Theme light = {0xd9d9ddff, 0xfcfcfdff, 0x0000001c, 0x1c1c20ff, 0x6a6a73ff, 0xa3a3abff, 0, 0xffd3c8ff};
-	static const Theme dark = {0x0f1012ff, 0x25262aff, 0xffffff1a, 0xebe9e4ff, 0xa0a0a6ff, 0x6c6d74ff, 0, 0x7a3524ff};
-	const Color *a = (const Color *)&light, *b = (const Color *)&dark;
+	static const Theme night = {0x0f1012ff, 0x25262aff, 0xffffff1a, 0xebe9e4ff, 0xa0a0a6ff, 0x6c6d74ff, 0, 0x7a3524ff};
+	Theme t = dark ? night : light;
+	t.accent = cfg.accent;
+	if (!l) return t;
+	t.canvas = l->canvas;
+	t.panel = l->panel;
+	t.text = dark ? l->fg : mix_color(l->fg, 0x000000ff, .25f);
+	t.dim = mix_color(t.text, l->panel, .34f);
+	t.faint = mix_color(t.text, l->panel, .58f);
+	t.accent = l->accent;
+	t.sel = mix_color(l->accent, l->paper, .65f);
+	return t;
+}
+
+static const Look *look_of(int id)
+{
+	return id >= THEME_NAMED && id - THEME_NAMED < nlooks ? &looks[id - THEME_NAMED] : NULL;
+}
+
+void ui_theme(float t)
+{
+	const Look *l = look_of(app.theme);
+	Theme from = palette(l && !l->dark ? l : NULL, false), to = palette(l && l->dark ? l : NULL, true);
+	const Color *a = (const Color *)&from, *b = (const Color *)&to;
 	Color *o = (Color *)&theme;
 	for (size_t i = 0; i < sizeof theme / sizeof(Color); i++) o[i] = mix_color(a[i], b[i], t);
-	theme.accent = cfg.accent;
 }
 
 /* ---- eased values ---- */
 
-static float a_pill, a_tabs, a_toast, a_find, a_help, a_search, a_link, a_bar, a_tool, sel_y, scroll_y, scroll_to, help_y, help_to;
+static float a_pill, a_toast, a_find, a_help, a_search, a_link, a_bar, a_tool, a_menu, sel_y, scroll_y, scroll_to, help_y, help_to;
+static bool about_sheet;
+/* The menu opens under the pointer and closes shortly after it leaves; a click
+ * or tap holds it open. */
+static struct { bool pinned, hover, held_off; double until; Rect button, panel; } menu;
+/* A list under a resting pointer must not take the selection from the keys or
+ * the wheel: the pointer has to travel before it counts again. */
+static struct { bool resting; float x, y; } rest;
+static void rest_pointer(void) { rest.resting = true; rest.x = app.mouse_x; rest.y = app.mouse_y; }
 
 static bool ease(float *v, float to, double dt, float rate, float eps)
 {
@@ -85,7 +116,6 @@ static char **disk; static int ndisk, cdisk; static bool disk_done, disk_fresh;
 #define HEAD (50 * u)
 #define EDGE (10 * u)     /* the gap between the glass and the window */
 #define BAR_H (44 * u)
-#define TABS_H (34 * u)
 #define BTN (36 * u)
 #define MAX_SHOWN 1000
 
@@ -266,6 +296,7 @@ void ui_find(int kind)
 {
 	fd.kind = kind;
 	fd.in_dir = false;
+	rest_pointer();
 	field_set(&fd.in, "");
 	if (kind == FIND_FILES) { app_note_positions(); if (scan_start()) disk_fresh = true; }
 	fill();
@@ -450,6 +481,7 @@ bool ui_find_key(const SDL_KeyboardEvent *k)
 		int to = fd.sel + move;
 		if (abs(move) == 1 && !k->repeat) to = (to + fd.nshown) % fd.nshown; /* wrap, but not while holding */
 		fd.sel = CLAMP(to, 0, fd.nshown - 1);
+		rest_pointer();
 		return true;
 	}
 	if (field_key(&fd.in, k)) changed();
@@ -467,17 +499,35 @@ static Rect find_box(void)
 
 bool ui_find_mouse(float x, float y, bool click, float wheel)
 {
-	static float lx = -1, ly = -1;
 	Rect b = find_box();
-	if (wheel != 0) { fd.sel = CLAMP(fd.sel - (int)(wheel > 0 ? ceilf(wheel) : floorf(wheel)), 0, MAX(0, fd.nshown - 1)); app.dirty = true; return true; }
-	bool moved = x != lx || y != ly;
-	lx = x; ly = y;
+	if (wheel != 0) { /* the list scrolls; the selection only stays in view */
+		int n = rows_visible();
+		scroll_to = CLAMP(scroll_to - wheel * ROW, 0, MAX(0, fd.nshown * ROW - n * ROW));
+		if (n) fd.sel = CLAMP(fd.sel, (int)ceilf(scroll_to / ROW), (int)((scroll_to + n * ROW) / ROW) - 1);
+		rest_pointer();
+		app.dirty = true;
+		return true;
+	}
 	if (!rect_has(b, x, y)) { if (click) ui_find_close(); return false; }
-	int row = (int)floorf((y - b.y0 - HEAD + scroll_y) / ROW);
+	if (rest.resting && hypotf(x - rest.x, y - rest.y) < 8 * u && !click) return true;
+	rest.resting = false;
+	int row = (int)floorf((y - b.y0 - HEAD - 4 * u + scroll_y) / ROW);
 	if (y < b.y0 + HEAD || row < 0 || row >= fd.nshown) return true;
-	if (moved || click) { fd.sel = row; app.dirty = true; }
+	fd.sel = row;
+	app.dirty = true;
 	if (click) accept();
 	return true;
+}
+
+int ui_find_selected(void) { return fd.sel; }
+
+/* The list's scroll thumb. It stops short of the sheet's rounded corners. */
+Rect ui_find_thumb(Rect box, float unit, int visible, int total, float scroll)
+{
+	float top = box.y0 + 54 * unit, track = visible * 36 * unit - 12 * unit;
+	float h = MAX(track * (float)visible / (float)total, 16 * unit), span = (float)(total - visible) * 36 * unit;
+	float y = top + (track - h) * (span > 0 ? CLAMP(scroll / span, 0, 1) : 0);
+	return (Rect){box.x1 - 9 * unit, y, box.x1 - 6.5f * unit, y + h};
 }
 
 static void draw_field(const Field *f, float x, float y, float maxw, float size, bool secret, float a, const char *hint)
@@ -585,10 +635,8 @@ static void draw_find(void)
 		if (cross) w_button("forget", (Rect){b.x1 - 44 * u, y + 2 * u, b.x1 - 12 * u, y + ROW - 2 * u}, ICON_CLOSE, NULL, false, live ? a : 0, act_forget, i);
 	}
 	gfx_clip(NULL);
-	if (fd.nshown > n) { /* how far down the list we are */
-		float track = n * ROW, h = MAX(track * n / fd.nshown, 16 * u), y = top + (track - h) * scroll_y / ((fd.nshown - n) * ROW);
-		gfx_rect((Rect){b.x1 - 6 * u, y, b.x1 - 3.5f * u, y + h}, 2 * u, with_alpha(theme.faint, .6f * a));
-	}
+	if (fd.nshown > n) /* how far down the list we are */
+		gfx_rect(ui_find_thumb(b, u, n, fd.nshown, scroll_y), 2 * u, with_alpha(theme.faint, .6f * a));
 }
 
 /* ---- link hints ---- */
@@ -662,7 +710,8 @@ static void draw_hints(const Doc *d)
 /* ---- help ---- */
 
 static float help_h, help_view;
-void ui_help_reset(void) { help_y = help_to = 0; }
+void ui_help_reset(void) { help_y = help_to = 0; about_sheet = false; }
+void ui_about(bool about) { about_sheet = about; }
 void ui_help_scroll(float d) { help_to = CLAMP(help_to + d, 0, MAX(0, help_h - help_view)); app.dirty = true; }
 
 bool ui_help_key(const SDL_KeyboardEvent *k)
@@ -695,9 +744,45 @@ static void draw_keys(const Command *c, float x, float y, float maxw, float size
 	}
 }
 
+static void centered(const char *s, int font, float size, float y, Color c)
+{
+	float w = gfx_text_width(font, size, s);
+	if (w > vw - 24 * u) gfx_text_fit(font, size, 12 * u, y, vw - 24 * u, false, c, s);
+	else gfx_text(font, size, floorf((vw - w) / 2), y, c, s);
+}
+
+#define PROJECT_URL "https://github.com/txtyash/pagemoth"
+
+static void act_project(int unused)
+{
+	(void)unused;
+	if (!SDL_OpenURL(PROJECT_URL)) app_toast("Could not open %s", PROJECT_URL);
+	else app_toast("Opened %s", PROJECT_URL);
+}
+
+static void draw_about(void)
+{
+	float a = a_help, w = MIN(380 * u, vw - 24 * u), h = 300 * u;
+	Rect b = {floorf((vw - w) / 2), floorf(EDGE - (1 - a) * 10 * u), 0, 0};
+	b.x1 = b.x0 + w; b.y1 = b.y0 + h;
+	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
+	w_glass(b, 22 * u, a, GLASS_SHEET);
+	gfx_logo(vw / 2.f, b.y0 + 62 * u, 68 * u, a);
+	centered("pagemoth", FONT_BOLD, 22 * u, floorf(b.y0 + 130 * u), with_alpha(theme.text, a));
+	centered("Version " APP_VERSION, FONT_REGULAR, 12.5f * u, floorf(b.y0 + 152 * u), with_alpha(theme.dim, a));
+	centered("A quiet PDF reader", FONT_REGULAR, 13.5f * u, floorf(b.y0 + 180 * u), with_alpha(theme.text, a));
+	centered("Free software under the AGPL, version 3 or later", FONT_REGULAR, 12 * u, floorf(b.y0 + 204 * u), with_alpha(theme.dim, a));
+	centered("Built with MuPDF, SDL and the Inter typeface", FONT_REGULAR, 12 * u, floorf(b.y0 + 222 * u), with_alpha(theme.dim, a));
+	float live = app.mode == MODE_HELP ? a : 0, bw = 150 * u;
+	Rect go = {floorf((vw - bw) / 2), b.y1 - 56 * u, floorf((vw + bw) / 2), b.y1 - 20 * u};
+	w_button("project", go, -1, "Project page", true, live, act_project, 0);
+	w_button("close", (Rect){b.x1 - BTN - 8 * u, b.y0 + 8 * u, b.x1 - 8 * u, b.y0 + 8 * u + BTN}, ICON_CLOSE, NULL, false, live, act_cancel, 0);
+}
+
 static void draw_help(void)
 {
 	if (a_help < .01f) return;
+	if (about_sheet) { draw_about(); return; }
 	float a = a_help, size = 12.5f * u, line = 23 * u, pad = 22 * u;
 	int cols = CLAMP((int)((vw - 40 * u) / (340 * u)), 1, 3);
 	float colw = MIN(340 * u, vw - 40 * u - pad), y[3] = {0, 0, 0};
@@ -741,118 +826,357 @@ static void draw_help(void)
 		app.mode == MODE_HELP ? a : 0, act_cancel, 0);
 }
 
-/* ---- the toolbar ---- */
+/* ---- the bar ---- */
 
-float ui_inset(void)
+static bool vertical(void) { return app.bar == BAR_LEFT || app.bar == BAR_RIGHT; }
+static float reserved(void) { return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi; }
+float ui_inset_top(void) { return app.bar == BAR_TOP ? reserved() : 0; }
+float ui_inset_bottom(void) { return app.bar == BAR_BOTTOM ? reserved() : 0; }
+float ui_inset_side(void) { return vertical() ? reserved() : 0; }
+
+/* Where the bar's strip starts across the window: y for a row, x for a column.
+ * On the right it leaves room for the scrollbar. It slides in from its edge. */
+static float bar_origin(float a)
 {
-	return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi;
+	float away = (1 - a) * 12 * u;
+	switch (app.bar) {
+	case BAR_TOP: return floorf(EDGE - away);
+	case BAR_LEFT: return floorf(EDGE - away);
+	case BAR_RIGHT: return floorf(vw - EDGE - 8 * u - BAR_H + away);
+	default: return floorf(vh - EDGE - BAR_H + away);
+	}
 }
 
-enum { B_OPEN, B_CONTENTS, B_BACK, B_PREV, B_PAGE, B_NEXT, B_ZOOM_OUT, B_ZOOM, B_ZOOM_IN, B_FIT, B_SEARCH, B_THEME, B_FULLSCREEN, B_MORE, B_COUNT };
-
-static void draw_toolbar(Doc *d, float y, float a)
+static void capsule(Rect r, float a)
 {
-	/* Higher ranks are dropped first when the window is narrow. */
-	static const struct { int icon; const char *name, *command; int rank, group; } items[B_COUNT] = {
-		{ICON_OPEN, "open", "open", 1, 0}, {ICON_CONTENTS, "contents", "contents", 4, 0}, {ICON_BACK, "back", "back", 5, 0},
-		{ICON_PREV, "previous-page", "previous-page", 2, 1}, {-1, "page", "commands", 1, 1}, {ICON_NEXT, "next-page", "next-page", 2, 1},
-		{ICON_MINUS, "zoom-out", "zoom-out", 3, 2}, {-1, "zoom", "zoom-reset", 6, 2}, {ICON_PLUS, "zoom-in", "zoom-in", 3, 2},
-		{ICON_FIT, "fit", "fit-width", 5, 2},
-		{ICON_SEARCH, "search", "search", 1, 3}, {ICON_THEME, "theme", "invert", 6, 3}, {ICON_FULLSCREEN, "fullscreen", "fullscreen", 6, 3},
-		{ICON_MORE, "more", "commands", 1, 3}};
-	char page[48], zoom[16];
-	int at = view_page(d);
-	SDL_snprintf(page, sizeof page, "%d / %d", at + 1, d->npages);
-	SDL_snprintf(zoom, sizeof zoom, "%d%%", (int)(d->ts / view_zoom100() * 100 + .5));
-	float width[B_COUNT];
-	bool show[B_COUNT];
-	for (int i = 0; i < B_COUNT; i++) { width[i] = BTN; show[i] = true; }
-	width[B_PAGE] = gfx_text_width(FONT_BOLD, 13 * u, page) + 22 * u;
-	width[B_ZOOM] = 56 * u;
-	show[B_CONTENTS] = d->ntoc > 0;
-	show[B_BACK] = d->ijump > 0;
-	float gap = 8 * u, pad = 4 * u, total;
-	for (int rank = 6;; rank--) {
-		int group = -1;
-		total = 0;
-		for (int i = 0; i < B_COUNT; i++) if (show[i]) {
-			if (items[i].group != group) { total += pad * 2 + (group >= 0 ? gap : 0); group = items[i].group; }
-			total += width[i];
-		}
-		if (total <= vw - 2 * EDGE || rank < 2) break;
-		for (int i = 0; i < B_COUNT; i++) if (items[i].rank == rank) show[i] = false;
-	}
-	float x = floorf((vw - total) / 2);
-	/* One capsule of glass for each group, then the buttons in it. */
-	float gx = x;
-	for (int group = 0; group < 4; group++) {
-		float w = 0;
-		for (int i = 0; i < B_COUNT; i++) if (show[i] && items[i].group == group) w += width[i];
-		if (w == 0) continue;
-		Rect r = {floorf(gx), y, floorf(gx + w + pad * 2), y + BAR_H};
-		w_glass(r, BAR_H / 2, a, GLASS_BAR);
-		if (a > .5f) w_block(r);
-		gx += w + pad * 2 + gap;
-	}
-	int group = -1;
-	for (int i = 0; i < B_COUNT; i++) {
-		if (!show[i]) continue;
-		if (items[i].group != group) { x += group >= 0 ? pad * 2 + gap : pad; group = items[i].group; }
-		Rect r = {floorf(x), y + (BAR_H - BTN) / 2, floorf(x + width[i]), y + (BAR_H + BTN) / 2};
-		if (i == B_PAGE) command_button(items[i].name, r, -1, page, false, a, items[i].command);
-		else if (i == B_ZOOM) command_button(items[i].name, r, -1, zoom, false, a, items[i].command);
-		else if (i == B_FIT) w_button(items[i].name, r, items[i].icon, NULL, false, a, act_fit, 0);
-		else command_button(items[i].name, r, items[i].icon, NULL, i == B_FULLSCREEN && app.fullscreen, a, items[i].command);
-		x += width[i];
-	}
+	w_glass(r, BAR_H / 2, a, GLASS_BAR);
+	if (a > .5f) w_block(r);
 }
+
+static void act_menu(int unused)
+{
+	(void)unused;
+	if (menu.pinned) { menu.pinned = menu.hover = false; menu.held_off = true; }
+	else menu.pinned = true;
+}
+
+bool ui_menu_open(void) { return menu.pinned || menu.hover; }
+void ui_menu_close(void) { menu.pinned = menu.hover = false; menu.until = 0; app.dirty = true; }
+bool ui_menu_has(float x, float y) { return rect_has(menu.button, x, y) || (ui_menu_open() && rect_has(menu.panel, x, y)); }
 
 /* ---- tabs ---- */
 
-static Rect tab_rects[64]; static int ntab_rects;
+#define MAX_TABS 64
+static Rect tab_rects[MAX_TABS]; static int ntab_rects;
+static float tab_grow[MAX_TABS];
+static int tab_hot = -1;
+
+int ui_tab_expanded(void) { return tab_hot; }
 
 int ui_tab_at(float x, float y)
 {
-	if (a_tabs < .5f) return -1;
+	if (a_tool < .5f) return -1;
 	for (int i = 0; i < ntab_rects; i++) if (rect_has(tab_rects[i], x, y)) return i;
 	return -1;
 }
 
-static void draw_tabs(float y)
+/* Hover is judged only when the pointer moves, so tabs that shift as one grows
+ * cannot take it from each other. */
+void ui_pointer(float x, float y)
 {
-	ntab_rects = 0;
-	if (a_tabs < .01f || app.ndocs < 2) return;
-	float size = 12 * u, h = TABS_H - 6 * u, a = a_tabs, total = 6 * u, room = MIN(vw - 2 * EDGE, 1100 * u);
-	int n = MIN(app.ndocs, COUNT(tab_rects));
-	float each = CLAMP(room / n, 64 * u, 220 * u), w[64];
-	for (int i = 0; i < n; i++) { w[i] = MIN(gfx_text_width(FONT_BOLD, size, path_base(app.docs[i]->path)) + 44 * u, each); total += w[i]; }
-	float x = floorf((vw - total) / 2);
-	if (total > vw - 2 * EDGE) { /* more tabs than fit: keep the current one in view */
-		float cur = 0;
-		for (int i = 0; i < app.cur && i < n; i++) cur += w[i];
-		x = floorf(CLAMP(vw / 2.f - cur, vw - total - EDGE, EDGE));
+	u = dpi;
+	int tab = ui_tab_at(x, y);
+	if (tab != tab_hot) { tab_hot = tab; app.dirty = true; }
+	bool on_button = a_tool > .5f && rect_has(menu.button, x, y);
+	if (!on_button) menu.held_off = false;
+	if (on_button && !menu.held_off) {
+		if (!menu.hover) app.dirty = true;
+		menu.hover = true;
+		menu.until = 0;
+	} else if (menu.hover) { /* leaving: a moment's grace, across the gap too */
+		if (ui_menu_open() && rect_has(rect_grow(menu.panel, 14 * dpi), x, y)) menu.until = 0;
+		else if (!menu.until) menu.until = app.now + .3;
 	}
-	Rect back = {x, y, x + total, y + TABS_H};
-	w_glass(back, TABS_H / 2, a, GLASS_BAR);
-	if (a > .5f) w_block(back);
-	x += 3 * u; y += 3 * u;
+}
+
+static void tab_button(int i, Rect r, Rect area, float a)
+{
+	Rect hit = {MAX(r.x0, area.x0), MAX(r.y0, area.y0), MIN(r.x1, area.x1), MIN(r.y1, area.y1)};
+	ntab_rects = i + 1;
+	tab_rects[i] = hit;
+	if (hit.x1 - hit.x0 < 4 * u || hit.y1 - hit.y0 < 4 * u) { tab_rects[i] = (Rect){0}; return; }
+	bool cur = i == app.cur;
+	char name[24];
+	SDL_snprintf(name, sizeof name, "tab-%d", i + 1);
+	gfx_rect(r, (r.y1 - r.y0) / 2, with_alpha(theme.text, (cur ? .15f : i == tab_hot ? .12f : .05f) * a));
+	w_button(name, hit, -1, NULL, false, a, act_tab, i);
+}
+
+static void tab_cross(int i, Rect r, float a)
+{
+	if (i != app.cur && i != tab_hot) return;
+	float h = r.y1 - r.y0;
+	Rect c = {r.x1 - h, r.y0, r.x1, r.y1};
+	char name[24];
+	SDL_snprintf(name, sizeof name, "close-tab-%d", i + 1);
+	w_button(name, rect_grow(c, -3 * u), -1, NULL, false, a, act_close_tab, i);
+	w_icon(ICON_CLOSE, (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 13 * u, with_alpha(theme.dim, a));
+}
+
+/* A row of named pills between x0 and x1. */
+static void draw_tab_row(float x0, float x1, float y, float a)
+{
+	float size = 12 * u, gap = 6 * u, pad = 5 * u, h = BAR_H - pad * 2, room = x1 - x0 - pad * 2;
+	int n = MIN(app.ndocs, MAX_TABS);
+	if (!n || room < 40 * u) return;
+	float w[MAX_TABS] = {0}, total = -gap, grown = 0, before = 0, cur_w = 0;
+	float each = CLAMP(room / n - gap, 76 * u, 200 * u);
 	for (int i = 0; i < n; i++) {
-		Rect r = {x, y, x + w[i], y + h};
-		bool cur = i == app.cur, hot = app.mouse_in && rect_has(r, app.mouse_x, app.mouse_y);
-		char name[24];
-		SDL_snprintf(name, sizeof name, "tab-%d", i + 1);
-		w_button(name, r, -1, NULL, cur, a, act_tab, i);
-		gfx_text_fit(cur ? FONT_BOLD : FONT_REGULAR, size, x + 12 * u, floorf(y + h / 2 + size * .36f), w[i] - 40 * u, false,
-			with_alpha(cur ? theme.text : theme.dim, a), path_base(app.docs[i]->path));
-		if (cur || hot) {
-			SDL_snprintf(name, sizeof name, "close-tab-%d", i + 1);
-			Rect c = {r.x1 - h, r.y0, r.x1, r.y1};
-			w_button(name, rect_grow(c, -4 * u), -1, NULL, false, a, act_close_tab, i);
-			w_icon(ICON_CLOSE, (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 13 * u, with_alpha(theme.dim, a));
-		}
-		tab_rects[ntab_rects++] = r;
-		x += w[i];
+		float full = gfx_text_width(FONT_BOLD, size, path_base(app.docs[i]->path)) + 44 * u;
+		float base = MIN(full, MIN(each, room));
+		if (i < app.cur) before += base + gap;
+		if (i == app.cur) cur_w = base;
+		w[i] = lerpf(base, MIN(full, room), tab_grow[i]);
+		total += base + gap;
+		grown += w[i] - base;
 	}
+	/* more tabs than fit: keep the current one in view */
+	float shift = total > room ? CLAMP(before + cur_w / 2 - room / 2, 0, total - room) : 0;
+	float width = MIN(total + grown, room) + pad * 2;
+	Rect back = {x0, y, x0 + width, y + BAR_H};
+	capsule(back, a);
+	Rect area = {back.x0 + pad, back.y0, back.x1 - pad, back.y1};
+	float x = area.x0 - shift;
+	/* a grown pill must end inside the window */
+	if (tab_hot >= 0 && tab_hot < n) {
+		float end = area.x0 - shift;
+		for (int i = 0; i <= tab_hot; i++) end += w[i] + (i ? gap : 0);
+		x -= MAX(0, end - (area.x0 + room));
+	}
+	gfx_clip(&area);
+	for (int i = 0; i < n; i++) {
+		Rect r = {floorf(x), y + pad, floorf(x + w[i]), y + pad + h};
+		tab_button(i, r, area, a);
+		if (tab_rects[i].x1 > tab_rects[i].x0) {
+			bool cur = i == app.cur;
+			gfx_clip(&area);
+			gfx_text_fit(cur ? FONT_BOLD : FONT_REGULAR, size, r.x0 + 13 * u, floorf(y + BAR_H / 2 + size * .36f), w[i] - 42 * u, false,
+				with_alpha(cur || i == tab_hot ? theme.text : theme.dim, a), path_base(app.docs[i]->path));
+			tab_cross(i, r, a);
+		}
+		x += w[i] + gap;
+	}
+	gfx_clip(NULL);
+}
+
+/* A column of numbered pills between y0 and y1; the hovered one reaches into
+ * the window to show its name. */
+static void draw_tab_column(float y0, float y1, float x, float a)
+{
+	float size = 12 * u, gap = 6 * u, pad = 4 * u, h = BAR_H - pad * 2, room = y1 - y0 - pad * 2;
+	int n = MIN(app.ndocs, MAX_TABS);
+	if (!n || room < h) return;
+	float total = n * (h + gap) - gap, shift = total > room ? CLAMP(app.cur * (h + gap) + h / 2 - room / 2, 0, total - room) : 0;
+	Rect back = {x, y0, x + BAR_H, y0 + MIN(total, room) + pad * 2};
+	capsule(back, a);
+	Rect area = {0, back.y0 + pad, (float)vw, back.y1 - pad};
+	for (int i = 0; i < n; i++) {
+		float y = floorf(back.y0 + pad + i * (h + gap) - shift);
+		Rect r = {x + pad, y, x + pad + h, y + h};
+		if (i == tab_hot || y + h <= area.y0 || y >= area.y1) continue;
+		gfx_clip(&area);
+		tab_button(i, r, area, a);
+		char num[8];
+		SDL_snprintf(num, sizeof num, "%d", i + 1);
+		gfx_text(i == app.cur ? FONT_BOLD : FONT_REGULAR, size, floorf((r.x0 + r.x1 - gfx_text_width(FONT_BOLD, size, num)) / 2),
+			floorf((r.y0 + r.y1) / 2 + size * .36f), with_alpha(i == app.cur ? theme.text : theme.dim, a), num);
+	}
+	gfx_clip(NULL);
+	ntab_rects = n;
+	for (int i = 0; i < n; i++) if (floorf(back.y0 + pad + i * (h + gap) - shift) >= area.y1) tab_rects[i] = (Rect){0};
+	if (tab_hot < 0 || tab_hot >= n) return;
+	const char *name = path_base(app.docs[tab_hot]->path);
+	float full = gfx_text_width(FONT_BOLD, size, name) + 54 * u, w = lerpf(h, MIN(full, vw - x - BAR_H), tab_grow[tab_hot]);
+	if (app.bar == BAR_RIGHT) w = lerpf(h, MIN(full, x + BAR_H - EDGE), tab_grow[tab_hot]);
+	float y = floorf(back.y0 + pad + tab_hot * (h + gap) - shift);
+	Rect r = app.bar == BAR_RIGHT ? (Rect){x + BAR_H - pad - w, y, x + BAR_H - pad, y + h} : (Rect){x + pad, y, x + pad + w, y + h};
+	w_glass(rect_grow(r, pad), BAR_H / 2, a * tab_grow[tab_hot], GLASS_SHEET);
+	int keep = ntab_rects;
+	tab_button(tab_hot, r, (Rect){0, 0, (float)vw, (float)vh}, a);
+	ntab_rects = keep;
+	gfx_text_fit(FONT_BOLD, size, r.x0 + 13 * u, floorf(y + h / 2 + size * .36f), MAX(0, w - 42 * u), false, with_alpha(theme.text, a), name);
+	tab_cross(tab_hot, r, a);
+}
+
+static void draw_bar(const Doc *d, float a)
+{
+	float o = bar_origin(a), pad = 4 * u, gap = 8 * u;
+	bool live = d && d->placed, up = vertical();
+	ntab_rects = 0;
+	Rect m = up ? (Rect){o, EDGE, o + BAR_H, EDGE + BAR_H} : (Rect){EDGE, o, EDGE + BAR_H, o + BAR_H};
+	capsule(m, a);
+	menu.button = m;
+	w_button("menu", rect_grow(m, -pad), ICON_MENU, NULL, ui_menu_open(), a, act_menu, 0);
+	float start = (up ? m.y1 : m.x1) + gap, end = (up ? vh : vw) - EDGE;
+	if (live) {
+		int at = view_page(d);
+		char zoom[16], page[48], count[16];
+		SDL_snprintf(zoom, sizeof zoom, "%d%%", (int)(d->ts / view_zoom100() * 100 + .5));
+		SDL_snprintf(page, sizeof page, "%d / %d", at + 1, d->npages);
+		SDL_snprintf(count, sizeof count, "%d", d->npages);
+		if (up) {
+			Rect z = {o, start, o + BAR_H, start + BTN * 3 + pad * 2};
+			capsule(z, a);
+			Rect b = {o + pad, z.y0 + pad, o + pad + BTN, z.y0 + pad + BTN};
+			command_button("zoom-in", b, ICON_PLUS, NULL, false, a, "zoom-in");
+			b.y0 += BTN; b.y1 += BTN;
+			command_button("zoom", b, -1, zoom, false, a, "zoom-reset");
+			b.y0 += BTN; b.y1 += BTN;
+			command_button("zoom-out", b, ICON_MINUS, NULL, false, a, "zoom-out");
+			start = z.y1 + gap;
+			Rect p = {o, end - BAR_H - 6 * u, o + BAR_H, end};
+			capsule(p, a);
+			command_button("page", rect_grow(p, -pad), -1, NULL, false, a, "commands");
+			char num[16];
+			SDL_snprintf(num, sizeof num, "%d", at + 1);
+			gfx_text(FONT_BOLD, 13 * u, floorf(o + (BAR_H - gfx_text_width(FONT_BOLD, 13 * u, num)) / 2), floorf(p.y0 + 22 * u), with_alpha(theme.text, a), num);
+			gfx_text(FONT_REGULAR, 11 * u, floorf(o + (BAR_H - gfx_text_width(FONT_REGULAR, 11 * u, count)) / 2), floorf(p.y0 + 39 * u), with_alpha(theme.dim, a), count);
+			end = p.y0 - gap;
+		} else {
+			bool value = vw >= 460 * u; /* a narrow window keeps the two buttons */
+			float zw = BTN * 2 + (value ? 54 * u : 0) + pad * 2;
+			Rect z = {start, o, start + zw, o + BAR_H};
+			capsule(z, a);
+			Rect b = {z.x0 + pad, o + pad, z.x0 + pad + BTN, o + pad + BTN};
+			command_button("zoom-out", b, ICON_MINUS, NULL, false, a, "zoom-out");
+			if (value) command_button("zoom", (Rect){b.x1, b.y0, b.x1 + 54 * u, b.y1}, -1, zoom, false, a, "zoom-reset");
+			command_button("zoom-in", (Rect){z.x1 - pad - BTN, b.y0, z.x1 - pad, b.y1}, ICON_PLUS, NULL, false, a, "zoom-in");
+			start = z.x1 + gap;
+			float pw = gfx_text_width(FONT_BOLD, 13 * u, page) + 26 * u;
+			Rect p = {floorf(end - pw - pad * 2), o, end, o + BAR_H};
+			capsule(p, a);
+			command_button("page", rect_grow(p, -pad), -1, page, false, a, "commands");
+			end = p.x0 - gap;
+		}
+	}
+	if (up) draw_tab_column(start, end, o, a);
+	else draw_tab_row(start, end, o, a);
+}
+
+/* ---- the menu ---- */
+
+static void act_theme(int t) { app_set_theme(t); }
+static void act_bar(int bar) { app_set_bar(bar); ui_menu_close(); }
+
+#define CELL (48 * u)
+#define MENU_W (5 * CELL + 20 * u)
+
+static void menu_label(float x, float y, const char *s, float a)
+{
+	gfx_text(FONT_BOLD, 11 * u, x + 6 * u, floorf(y + 14 * u), with_alpha(theme.faint, a), s);
+}
+
+static Rect cell(float x, float y, int i, int per_row, float w, float h)
+{
+	float cx = x + (i % per_row) * w, cy = y + (i / per_row) * h;
+	return (Rect){floorf(cx + (w - BTN) / 2), floorf(cy + (h - BTN) / 2), floorf(cx + (w + BTN) / 2), floorf(cy + (h + BTN) / 2)};
+}
+
+static void draw_menu(const Doc *d)
+{
+	if (a_menu < .01f) { menu.panel = (Rect){0}; return; }
+	bool live = d && d->placed, window = !cfg.titlebar && !app.fullscreen;
+	float a = a_menu, live_a = ui_menu_open() ? a : 0;
+	int nthemes = THEME_NAMED + nlooks, per = 6, swatch_rows = (nthemes + per - 1) / per;
+	float h = 10 * u + 40 * u + 2 * 42 * u + 22 * u + swatch_rows * 38 * u + 22 * u + 42 * u + 2 * BTN + 10 * u;
+	/* on a short window everything closes up rather than running off it */
+	float squeeze = MIN(1.f, (vh - 2 * EDGE - BAR_H - 6 * u) / h), row = 42 * u * squeeze, srow = 38 * u * squeeze;
+	h *= squeeze;
+	float w = MIN(MENU_W, vw - 2 * EDGE), slide = (1 - a) * 8 * u;
+	Rect m = menu.button, b;
+	if (app.bar == BAR_BOTTOM) b = (Rect){m.x0, m.y0 - 6 * u - h + slide, 0, 0};
+	else if (app.bar == BAR_TOP) b = (Rect){m.x0, m.y1 + 6 * u - slide, 0, 0};
+	else if (app.bar == BAR_LEFT) b = (Rect){m.x1 + 6 * u - slide, m.y0, 0, 0};
+	else b = (Rect){m.x0 - 6 * u - w + slide, m.y0, 0, 0};
+	b.x0 = floorf(CLAMP(b.x0, 4 * u, MAX(4 * u, vw - w - 4 * u)));
+	b.y0 = floorf(MAX(b.y0, 4 * u));
+	b.x1 = b.x0 + w; b.y1 = b.y0 + h;
+	menu.panel = b;
+	w_glass(b, 20 * u, a, GLASS_SHEET);
+	if (a > .5f) w_block(b);
+	float x = b.x0 + 10 * u, y = b.y0 + 10 * u * squeeze, inner = w - 20 * u, c = inner / 5;
+
+	gfx_logo(x + 16 * u, y + 17 * u * squeeze, 24 * u * squeeze, a);
+	gfx_text(FONT_BOLD, 13.5f * u, x + 36 * u, floorf(y + 17 * u * squeeze + 5 * u), with_alpha(theme.text, a), "pagemoth");
+	if (window) { /* there is no title bar to hold these */
+		static const struct { const char *name, *command; int icon; } win[] = {
+			{"window-minimize", "minimize", ICON_MINUS}, {"window-maximize", "maximize", ICON_MAXIMIZE}, {"window-close", "quit", ICON_CLOSE}};
+		for (int i = 0; i < 3; i++) {
+			float wx = b.x1 - 8 * u - (3 - i) * 32 * u, size = 30 * u * squeeze;
+			command_button(win[i].name, (Rect){wx + u, y + 2 * u, wx + u + size, y + 2 * u + size}, win[i].icon, NULL, false, live_a, win[i].command);
+		}
+	}
+	y += 40 * u * squeeze;
+
+	static const struct { int icon; const char *name, *command; } tools[10] = {
+		{ICON_OPEN, "open", "open"}, {ICON_CONTENTS, "contents", "contents"}, {ICON_SEARCH, "search", "search"},
+		{ICON_BACK, "back", "back"}, {ICON_MORE, "more", "commands"},
+		{ICON_PREV, "previous-page", "previous-page"}, {ICON_NEXT, "next-page", "next-page"}, {ICON_FIT, "fit", "fit-width"},
+		{ICON_THEME, "theme", "invert"}, {ICON_FULLSCREEN, "fullscreen", "fullscreen"}};
+	for (int i = 0; i < 10; i++) {
+		bool usable = i == 0 || i == 4 || i >= 8 || live;
+		if (!strcmp(tools[i].name, "contents")) usable = live && d->ntoc > 0;
+		if (!strcmp(tools[i].name, "back")) usable = live && d->ijump > 0;
+		Rect r = cell(x, y, i, 5, c, row);
+		if (!usable) w_icon(tools[i].icon, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 20 * u, with_alpha(theme.faint, .6f * a));
+		else if (i == 7) w_button(tools[i].name, r, tools[i].icon, NULL, false, live_a, act_fit, 0);
+		else command_button(tools[i].name, r, tools[i].icon, NULL, !strcmp(tools[i].name, "fullscreen") && app.fullscreen, live_a, tools[i].command);
+	}
+	y += 2 * row;
+
+	menu_label(x, y, "Theme", a);
+	y += 22 * u * squeeze;
+	for (int t = 0; t < nthemes; t++) {
+		Rect r = cell(x, y, t, per, inner / per, srow);
+		const Look *l = look_of(t);
+		Color paper = l ? l->paper : t == THEME_DARK ? cfg.dark_bg : cfg.paper, ink = l ? l->accent : cfg.accent;
+		float dot = 26 * u * squeeze, cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+		Rect s = {cx - dot / 2, cy - dot / 2, cx + dot / 2, cy + dot / 2};
+		gfx_rect(s, dot / 2, with_alpha(paper, a));
+		if (t == THEME_AUTO) { /* half light, half dark: whichever the desktop is */
+			Rect right = {cx, s.y0, s.x1, s.y1};
+			gfx_clip(&right);
+			gfx_rect(s, dot / 2, with_alpha(cfg.dark_bg, a));
+			gfx_clip(NULL);
+		} else gfx_rect((Rect){cx - 4 * u, cy - 4 * u, cx + 4 * u, cy + 4 * u}, 4 * u, with_alpha(ink, a));
+		gfx_border(s, dot / 2, u, with_alpha(theme.text, .25f * a));
+		if (app.theme == t) gfx_border(rect_grow(s, 3.5f * u), dot / 2 + 3.5f * u, 2 * u, with_alpha(theme.accent, a));
+		char name[24];
+		SDL_snprintf(name, sizeof name, "theme-%s", theme_name(t));
+		w_button(name, r, -1, NULL, false, live_a, act_theme, t);
+	}
+	y += swatch_rows * srow;
+
+	menu_label(x, y, "Move the bar", a);
+	y += 22 * u * squeeze;
+	static const struct { int bar; const char *name; } sides[] = {{BAR_LEFT, "bar-left"}, {BAR_BOTTOM, "bar-bottom"}, {BAR_TOP, "bar-top"}, {BAR_RIGHT, "bar-right"}};
+	for (int i = 0; i < 4; i++) {
+		Rect r = cell(x, y, i, 4, inner / 4, row);
+		w_button(sides[i].name, r, -1, NULL, app.bar == sides[i].bar, live_a, act_bar, sides[i].bar);
+		float cx = floorf((r.x0 + r.x1) / 2), cy = floorf((r.y0 + r.y1) / 2);
+		Rect s = {cx - 11 * u, cy - 9 * u, cx + 11 * u, cy + 9 * u}, k = {s.x0 + 3 * u, s.y0 + 3 * u, s.x1 - 3 * u, s.y1 - 3 * u};
+		gfx_border(s, 4 * u, 1.6f * u, with_alpha(theme.text, a));
+		if (sides[i].bar == BAR_LEFT) k.x1 = k.x0 + 4 * u;
+		if (sides[i].bar == BAR_RIGHT) k.x0 = k.x1 - 4 * u;
+		if (sides[i].bar == BAR_TOP) k.y1 = k.y0 + 4 * u;
+		if (sides[i].bar == BAR_BOTTOM) k.y0 = k.y1 - 4 * u;
+		gfx_rect(k, u, with_alpha(theme.text, a));
+	}
+	y += row;
+
+	command_button("help", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
+	y += BTN * squeeze;
+	command_button("about", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "About pagemoth", false, live_a, "about");
 }
 
 /* ---- the scrollbar, page number and other small things ---- */
@@ -905,9 +1229,31 @@ static void draw_scrollbar(const Doc *d)
 	gfx_rect((Rect){vw - w - 2 * u, bar.y0 + 2 * u, vw - 2 * u, bar.y1 - 2 * u}, w / 2, with_alpha(app.dark > .5f ? 0xffffffff : 0x000000ff, (wide ? .5f : .32f) * a_bar));
 }
 
-static void draw_status(Doc *d, float top)
+/* The Copy button sits by the end of the selection, where the pointer let go. */
+static void draw_copy(const Doc *d)
 {
-	float right = vw - EDGE;
+	if (!d->has_sel || (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL)) return;
+	const PageText *t = d->pages[d->sel_b.page].text;
+	float w = gfx_text_width(FONT_BOLD, 12 * u, "Copy") + 24 * u, h = 30 * u;
+	float x = (vw - w) / 2, y = EDGE;
+	if (t && d->sel_b.ch < t->n) {
+		Rect r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+		x = (r.x0 + r.x1 - w) / 2;
+		y = r.y0 - h - 8 * u;
+		if (y < EDGE) y = r.y1 + 8 * u;
+	}
+	/* scrolled out of sight, it waits at the nearest edge */
+	x = CLAMP(x, EDGE, MAX(EDGE, vw - w - EDGE));
+	y = CLAMP(y, EDGE, MAX(EDGE, vh - h - EDGE - reserved()));
+	chip(x + w, y, "Copy", FONT_BOLD, GLASS_BAR, 1, "copy", act_copy);
+}
+
+static void draw_status(Doc *d)
+{
+	float right = vw - EDGE - (app.bar == BAR_RIGHT ? a_tool * (BAR_H + 14 * u) : 0);
+	/* these are by the bar, or where it would be */
+	float top = app.bar == BAR_TOP ? EDGE + MAX(a_tool, a_search) * (BAR_H + 6 * u)
+		: vh - EDGE - 30 * u - (app.bar == BAR_BOTTOM ? a_tool * (BAR_H + 6 * u) : 0);
 	char s[128];
 	/* While the toolbar is away, a capsule says where we are. */
 	float a = a_pill * (1 - a_tool);
@@ -921,8 +1267,6 @@ static void draw_status(Doc *d, float top)
 		hit_label(d, s, sizeof s);
 		right = chip(right, top, s, FONT_REGULAR, GLASS_BAR, a_pill, NULL, NULL);
 	}
-	if (d->has_sel && (app.mode == MODE_NORMAL || app.mode == MODE_VISUAL))
-		right = chip(right, top, "Copy", FONT_BOLD, GLASS_BAR, 1, "copy", act_copy);
 	if (app.mode == MODE_VISUAL) right = chip(right, top, d->sel_lines ? "SELECT LINES  \xc3\x97" : "SELECT  \xc3\x97", FONT_BOLD, GLASS_ACCENT, 1, "end-mode", act_cancel);
 	if (app.mode == MODE_HINTS) right = chip(right, top, "FOLLOW  \xc3\x97", FONT_BOLD, GLASS_ACCENT, 1, "end-mode", act_cancel);
 	if (app.pending[0] || app.count) {
@@ -954,13 +1298,6 @@ static void draw_search(Doc *d)
 	draw_field(&search_field, fx, base, bx - 16 * u - cw - fx, size, false, a, app.search_back ? "Search backwards" : "Search");
 }
 
-static void centered(const char *s, int font, float size, float y, Color c)
-{
-	float w = gfx_text_width(font, size, s);
-	if (w > vw - 24 * u) gfx_text_fit(font, size, 12 * u, y, vw - 24 * u, false, c, s);
-	else gfx_text(font, size, floorf((vw - w) / 2), y, c, s);
-}
-
 /* Glass buttons side by side under a message. */
 static void offer(float y, const char *first, const char *first_cmd, Action first_fn, const char *second, const char *second_cmd)
 {
@@ -986,6 +1323,7 @@ static void draw_message(const Doc *d, double now, bool *busy)
 		gfx_shadow((Rect){vw * .28f, mid - 40 * u, vw * .46f, mid + 90 * u}, 60 * u, 90 * u, with_alpha(theme.accent, .45f));
 		gfx_shadow((Rect){vw * .54f, mid + 20 * u, vw * .72f, mid + 120 * u}, 50 * u, 90 * u, 0x4a7dff55);
 		gfx_backdrop(14 * u, 3);
+		gfx_logo(vw / 2.f, mid - 80 * u, 72 * u, 1);
 		centered("pagemoth", FONT_BOLD, 30 * u, mid, theme.text);
 		offer(mid + 34 * u, "Open a file", "open", NULL, "All keys", "help");
 		return;
@@ -1029,10 +1367,15 @@ static void draw_caret(Doc *d)
 static bool toolbar_wanted(void)
 {
 	const Doc *d = cur_doc();
-	if (!d || !d->placed) return false;
-	if (app.mode == MODE_SEARCH || app.mode == MODE_FINDER || app.mode == MODE_HELP) return false;
-	/* reaching for the top of the window brings it back */
-	bool reaching = app.mouse_in && app.mouse_y < (a_tool > .2f ? (app.ndocs > 1 ? 104 : 64) : 48) * u;
+	if (app.mode == MODE_FINDER || app.mode == MODE_HELP) return false;
+	if (app.mode == MODE_SEARCH && app.bar == BAR_TOP) return false; /* search takes its place */
+	if (!d || !d->placed) return true; /* nothing to read: nothing to get in the way of */
+	if (ui_menu_open()) return true;
+	/* reaching for its edge of the window brings it back */
+	float depth = (a_tool > .2f ? 68 : 48) * u;
+	float from = app.bar == BAR_TOP ? app.mouse_y : app.bar == BAR_LEFT ? app.mouse_x
+		: app.bar == BAR_RIGHT ? vw - app.mouse_x : vh - app.mouse_y;
+	bool reaching = app.mouse_in && from < depth && !(app.bar == BAR_RIGHT && from < 14 * u);
 	/* a finger has no F9: a tap still brings up a hidden toolbar */
 	if (cfg.toolbar == TOOLBAR_NEVER) return app.touch_input && app.now < app.bar_until;
 	return cfg.toolbar == TOOLBAR_ALWAYS || app.now < app.bar_until || reaching;
@@ -1043,11 +1386,15 @@ bool ui_step(double dt)
 	double now = app.now;
 	u = dpi;
 	bool m = false;
-	bool tool = toolbar_wanted();
-	m |= ease(&a_tool, tool ? 1 : 0, dt, 16, .01f);
+	if (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL && ui_menu_open()) ui_menu_close();
+	if (menu.until && (now >= menu.until || menu.pinned)) { if (!menu.pinned) menu.hover = false; menu.until = 0; m = true; }
+	m |= menu.until != 0; /* the grace period is running */
+	m |= ease(&a_tool, toolbar_wanted() ? 1 : 0, dt, 16, .01f);
+	m |= ease(&a_menu, ui_menu_open() ? 1 : 0, dt, 22, .01f);
+	if (a_tool < .5f) tab_hot = -1;
+	for (int i = 0; i < MAX_TABS; i++) m |= ease(&tab_grow[i], i == tab_hot ? 1 : 0, dt, 22, .01f);
 	m |= ease(&a_pill, now < app.pill_until ? 1 : 0, dt, 14, .01f);
 	m |= ease(&a_bar, now < app.pill_until || app.drag_scrollbar ? 1 : 0, dt, 14, .01f);
-	m |= ease(&a_tabs, app.ndocs > 1 && app.mode != MODE_SEARCH && (now < app.tabs_until || tool || (cur_doc() && !cur_doc()->placed)) ? 1 : 0, dt, 16, .01f);
 	m |= ease(&a_toast, now < app.toast_until ? 1 : 0, dt, 16, .01f);
 	m |= ease(&a_link, app.hover_uri[0] ? 1 : 0, dt, 18, .01f);
 	m |= ease(&a_find, app.mode == MODE_FINDER ? 1 : 0, dt, 24, .01f);
@@ -1059,10 +1406,9 @@ bool ui_step(double dt)
 		int n = rows_visible();
 		float to = fd.sel * ROW, view = n * ROW, max = MAX(0, fd.nshown * ROW - view);
 		if (sel_y < 0) { sel_y = to; scroll_y = scroll_to = CLAMP(to - view / 2, 0, max); m = true; }
-		scroll_to = CLAMP(scroll_to, to - view + ROW, to);
-		scroll_to = CLAMP(scroll_to, 0, max);
 		if (a_find < .3f && fabsf(scroll_to - scroll_y) > ROW) scroll_to = scroll_y;
-		scroll_to = CLAMP(scroll_to, MAX(0, to - view + ROW), MAX(0, MIN(to, max)));
+		if (n) scroll_to = CLAMP(scroll_to, MAX(0, to - view + ROW), MAX(0, MIN(to, max))); /* the selection stays in view */
+		else scroll_to = 0;
 		m |= ease(&sel_y, to, dt, 32, .5f);
 		m |= ease(&scroll_y, scroll_to, dt, 28, .5f);
 	}
@@ -1079,17 +1425,16 @@ void ui_draw(double now, bool *busy)
 	if (live) draw_caret(d);
 	/* What is under the glass, blurred once for all of the small pieces. */
 	gfx_backdrop(14 * u, 2);
-	/* Each row below the edge of the window moves down as the one above arrives. */
-	float tabs_y = EDGE + a_tool * (BAR_H + 6 * u);
-	float below = EDGE + MAX(a_tool * (BAR_H + 6 * u), a_search * (BAR_H + 6 * u)) + a_tabs * (TABS_H + 6 * u);
+	/* What is read at the top moves down when the bar or the search is there. */
+	float below = EDGE + MAX(app.bar == BAR_TOP ? a_tool * (BAR_H + 6 * u) : 0, a_search * (BAR_H + 6 * u));
 	if (live) {
 		draw_hints(d);
 		draw_scrollbar(d);
-		draw_status(d, below);
-		if (a_tool > .01f) draw_toolbar(d, floorf(EDGE - (1 - a_tool) * 12 * u), a_tool);
+		draw_status(d);
+		draw_copy(d);
 		draw_search(d);
 	}
-	draw_tabs(floorf(tabs_y));
+	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
 	if (a_link > .01f && app.hover_uri[0]) {
 		float size = 12 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.hover_uri), vw * .6f), h = 30 * u;
 		Rect r = {EDGE, floorf(below), EDGE + w + 26 * u, floorf(below) + h};
@@ -1098,10 +1443,14 @@ void ui_draw(double now, bool *busy)
 	}
 	if (a_toast > .01f) {
 		float size = 13 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.toast), vw - 60 * u), h = 34 * u;
-		float x = floorf((vw - w) / 2), y = floorf(below + 38 * u - (1 - a_toast) * 8 * u);
+		float x = floorf((vw - w) / 2), y = floorf(below + 8 * u - (1 - a_toast) * 8 * u);
 		w_glass((Rect){x - 16 * u, y, x + w + 16 * u, y + h}, h / 2, a_toast, GLASS_BAR);
 		gfx_text_fit(FONT_REGULAR, size, x, floorf(y + h / 2 + size * .36f), w + u, false, with_alpha(theme.text, a_toast), app.toast);
 	}
+	if (a_menu > .01f) {
+		gfx_backdrop(20 * u, 3);
+		draw_menu(d);
+	} else menu.panel = (Rect){0};
 	if (a_find > .01f || a_help > .01f) {
 		gfx_backdrop(20 * u, 3); /* a sheet also blurs the glass under it */
 		w_layer();

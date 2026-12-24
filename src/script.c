@@ -10,12 +10,14 @@
  *   cmd NAME [COUNT]        a command, as in the config file
  *   press BUTTON            click a button by name (open, search, tab-2, ...)
  *   move X Y | click X Y    fractions of the window
+ *   hover NAME              move the mouse onto a button
+ *   wheel NOTCHES           the mouse wheel; negative is down
  *   tap X Y                 with a finger
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
  *   drop FILE               as if dropped on the window
  *   shot FILE.bmp
  *   expect page|past-page|tabs|hits N, expect mode|button|no-button NAME,
- *   expect dark 0|1
+ *   expect dark 0|1, near NAME (a button by the pointer), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
 #include "pagemoth.h"
 #include <stdio.h>
@@ -111,6 +113,12 @@ static void expect(char *args)
 	if (!strcmp(what, "mode")) { if (strcmp(value, mode_name())) fail("mode is", mode_name()); return; }
 	if (!strcmp(what, "button")) { if (!w_find(value, &r)) fail("no button", value); return; }
 	if (!strcmp(what, "no-button")) { if (w_find(value, &r)) fail("unexpected button", value); return; }
+	if (!strcmp(what, "near")) {
+		if (!w_find(value, &r)) fail("no button", value);
+		else if (app.mouse_x < r.x0 - 60 * dpi || app.mouse_x > r.x1 + 60 * dpi || app.mouse_y < r.y0 - 60 * dpi || app.mouse_y > r.y1 + 60 * dpi)
+			fail("not by the pointer:", value);
+		return;
+	}
 	if (!strcmp(what, "page")) got = d && d->placed ? view_page(d) + 1 : 0;
 	else if (!strcmp(what, "past-page")) {
 		got = d && d->placed ? view_page(d) + 1 : 0;
@@ -120,6 +128,11 @@ static void expect(char *args)
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;
+	else if (!strcmp(what, "menu")) got = ui_menu_open();
+	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }
+	else if (!strcmp(what, "bar")) got = app.bar;
+	else if (!strcmp(what, "selected")) got = ui_find_selected();
+	else if (!strcmp(what, "expanded")) got = ui_tab_expanded() + 1;
 	else if (!strcmp(what, "at-top")) got = d && d->placed && fabsf(view_pos(d).yfrac) < .005f;
 	else if (!strcmp(what, "long-link")) { /* bytes of the longest web address read so far */
 		for (int p = 0; d && p < d->npages; p++)
@@ -163,6 +176,9 @@ static void run(char *s)
 	} else if (!strcmp(s, "press")) {
 		Rect r;
 		if (w_find(args, &r)) click((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2); else fail("no button", args);
+	} else if (!strcmp(s, "hover")) {
+		Rect r;
+		if (w_find(args, &r)) mouse(SDL_EVENT_MOUSE_MOTION, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, false); else fail("no button", args);
 	} else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
 	else if (!strcmp(s, "click")) click(v[0] * vw, v[1] * vh);
 	else if (!strcmp(s, "tap")) {
@@ -174,6 +190,12 @@ static void run(char *s)
 		mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, v[0] * vw, v[1] * vh, touch);
 		for (int i = 1; i <= 4; i++) mouse(SDL_EVENT_MOUSE_MOTION, (v[0] + (v[2] - v[0]) * i / 4) * vw, (v[1] + (v[3] - v[1]) * i / 4) * vh, touch);
 		mouse(SDL_EVENT_MOUSE_BUTTON_UP, v[2] * vw, v[3] * vh, touch);
+	} else if (!strcmp(s, "wheel")) {
+		SDL_Event e = {0};
+		e.type = SDL_EVENT_MOUSE_WHEEL;
+		e.wheel.windowID = SDL_GetWindowID(app.win);
+		e.wheel.y = v[0];
+		later(e);
 	} else if (!strcmp(s, "drop")) app_open(args, true);
 	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);
 	else if (!strcmp(s, "expect")) expect(args);

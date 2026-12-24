@@ -15,7 +15,7 @@ add any without being asked.
 ## Where things are
 
     src/app.c       commands, key bindings, mouse and touch, tabs, main state
-    src/ui.c        toolbar, search bar, finder, help, message screens
+    src/ui.c        bar, menu, tabs, search, finder, help, about, message screens
     src/widgets.c   buttons, hit testing, icons, the glass panel style
     src/gfx.c       OpenGL, shaders (including the glass), text
     src/view.c      camera, scrolling, zoom, page layout
@@ -35,7 +35,9 @@ add any without being asked.
   (`.claude/agents/reviewer.md`) read the diff; give it no explanation of yours.
 - Keyboard first, but every action also works by mouse and touch.
 - All chrome is drawn with `w_glass` / `w_button`: no other panel or button styles.
-  Controls, search, commands and messages sit at the top of the window.
+- Keep the reader's eyes at the top: what is looked at for a while (search, finder,
+  commands, help, about, messages) opens at the top. Buttons sit in the bar, at the
+  bottom unless moved, and inside its menu.
 - MuPDF calls that can fail go inside `fz_try`; each thread uses its own context.
 - Pointers into `Doc` data do not survive a tab close, reload or eviction: copy.
 - A new command, key or setting is added to README.md, data/pagemoth.1,

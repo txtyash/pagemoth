@@ -13,7 +13,7 @@ static const char usage[] =
 	"  -w, --windows      one window per file instead of tabs\n"
 	"  -f, --foreground   stay attached to the terminal\n"
 	"  -c, --config FILE  use another config file\n"
-	"      --theme T      auto, light or dark\n"
+	"      --theme T      auto, light, dark, sepia, nord, ...\n"
 	"      --script FILE  run a test script (see tests/ui)\n"
 	"  -h, --help         show this help\n"
 	"  -V, --version      show the version\n\n"
@@ -34,6 +34,30 @@ static void measure_window(void)
 	Doc *d = cur_doc();
 	if (d) view_resize(d);
 	app.dirty = true;
+}
+
+static SDL_HitTestResult SDLCALL hit_test(SDL_Window *win, const SDL_Point *at, void *unused)
+{
+	(void)unused;
+	int w, h;
+	SDL_GetWindowSize(win, &w, &h);
+	float k = (float)app.density, x = at->x * k, y = at->y * k, W = w * k, H = h * k, edge = 5 * dpi;
+	if (!(SDL_GetWindowFlags(win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) {
+		bool l = x < edge, r = x >= W - edge, t = y < edge, b = y >= H - edge;
+		if (t && l) return SDL_HITTEST_RESIZE_TOPLEFT;
+		if (t && r) return SDL_HITTEST_RESIZE_TOPRIGHT;
+		if (b && l) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+		if (b && r) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+		if (t) return SDL_HITTEST_RESIZE_TOP;
+		if (b) return SDL_HITTEST_RESIZE_BOTTOM;
+		if (l) return SDL_HITTEST_RESIZE_LEFT;
+		if (r) return SDL_HITTEST_RESIZE_RIGHT;
+	}
+	if (app.fullscreen || w_hover(x, y) >= 0) return SDL_HITTEST_NORMAL;
+	/* bare window: the strip along the top, or anywhere with nothing to read */
+	Doc *d = cur_doc();
+	if (y < 14 * dpi || (app.mode == MODE_NORMAL && (!d || !d->placed) && !ui_menu_open())) return SDL_HITTEST_DRAGGABLE;
+	return SDL_HITTEST_NORMAL;
 }
 
 static void make_window(void)
@@ -59,8 +83,16 @@ static void make_window(void)
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gl[i].minor);
 		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-		app.win = SDL_CreateWindow(APP_NAME, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-		if (app.win && gfx_init(app.win, main_ctx, &why)) return;
+		app.win = SDL_CreateWindow(APP_NAME, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+			(cfg.titlebar ? 0 : SDL_WINDOW_BORDERLESS));
+		if (app.win && gfx_init(app.win, main_ctx, &why)) {
+			/* without a title bar the edges resize and the top strip moves */
+			if (!cfg.titlebar) SDL_SetWindowHitTest(app.win, hit_test, NULL);
+			SDL_Surface *icon = gfx_logo_surface(128);
+			if (icon) SDL_SetWindowIcon(app.win, icon);
+			SDL_DestroySurface(icon);
+			return;
+		}
 		if (!why) why = SDL_GetError();
 		if (app.win) SDL_DestroyWindow(app.win);
 	}
@@ -104,8 +136,8 @@ int main(int argc, char **argv)
 		else if (OPT("-p", "--page")) { const char *v = VALUE(); page = atoi(v); if (page < 1) { fprintf(stderr, "pagemoth: bad page number: %s\n", v); return 2; } }
 		else if (!strcmp(a, "--theme")) {
 			const char *v = VALUE();
-			theme_arg = !strcmp(v, "auto") ? THEME_AUTO : !strcmp(v, "light") ? THEME_LIGHT : !strcmp(v, "dark") ? THEME_DARK : -1;
-			if (theme_arg < 0) { fprintf(stderr, "pagemoth: theme must be auto, light or dark\n"); return 2; }
+			theme_arg = theme_find(v);
+			if (theme_arg < 0) { fprintf(stderr, "pagemoth: unknown theme \"%s\"\n", v); return 2; }
 		}
 		else if (a[0] == '-' && a[1]) { fprintf(stderr, "pagemoth: unknown option %s\nTry pagemoth --help\n", a); return 2; }
 		else files[nfiles++] = argv[i];
@@ -139,9 +171,11 @@ int main(int argc, char **argv)
 	binds_default();
 	config_load(config);
 	if (theme_arg >= 0) cfg.theme = theme_arg;
-	app.theme = cfg.theme;
 	app.now = 1;
 	hist_load();
+	/* what was last chosen in the menu, unless the command line says otherwise */
+	app.theme = theme_arg < 0 && theme_find(hist_ui_theme) >= 0 ? theme_find(hist_ui_theme) : cfg.theme;
+	app.bar = hist_ui_bar >= 0 ? hist_ui_bar : cfg.bar;
 	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
 	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */
 	if (page && nfiles) { app.docs[0]->start = (Pos){page - 1, 0}; app.docs[0]->has_start = true; if (app.docs[0]->start_zoom <= 0) app.docs[0]->start_zoom = 1; }
@@ -151,7 +185,7 @@ int main(int argc, char **argv)
 	if (script_active()) SDL_GL_SetSwapInterval(0); /* nobody is watching for tearing */
 	measure_window();
 	app_refresh_theme();
-	app.dark = (app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK) ? 1 : 0;
+	app.dark = app_theme_dark() ? 1 : 0;
 	app_focus(0);
 	if (!nfiles) ui_find(FIND_FILES);
 	else if (!nhist) { app_toast("F1 shows all keys"); app.toast_until += 2; }
@@ -191,7 +225,9 @@ int main(int argc, char **argv)
 		if (!animating && !busy && !app.dirty && shown) continue; /* nothing to show: stay idle */
 		busy = false;
 		ui_theme(app.dark);
-		gfx_begin(vw, vh, theme.canvas, app.dark, cfg.keep_images, cfg.paper, cfg.dark_bg, cfg.dark_fg);
+		const Look *look = app.theme >= THEME_NAMED ? &looks[app.theme - THEME_NAMED] : NULL;
+		gfx_begin(vw, vh, theme.canvas, app.dark, cfg.keep_images, look && !look->dark ? look->paper : cfg.paper,
+			look && look->dark ? look->paper : cfg.dark_bg, look && look->dark ? look->fg : cfg.dark_fg);
 		if (cur_doc()) view_draw(cur_doc(), app.now, &busy);
 		ui_draw(app.now, &busy);
 		gfx_end();

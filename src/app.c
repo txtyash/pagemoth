@@ -33,7 +33,12 @@ void app_toast(const char *fmt, ...)
 	app.dirty = true;
 }
 
-static bool is_dark(void) { return app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK; }
+static bool is_dark(void)
+{
+	if (app.theme >= THEME_NAMED) return looks[app.theme - THEME_NAMED].dark;
+	return app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK;
+}
+bool app_theme_dark(void) { return is_dark(); }
 
 void app_refresh_theme(void)
 {
@@ -519,7 +524,13 @@ static void c_spread(int n, char c)
 	d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d->vy = 0;
 	app_toast("%s", names[d->spread]);
 }
-static void set_theme(int t) { app.theme = t; app.dirty = true; }
+static void set_theme(int t)
+{
+	app.theme = t;
+	SDL_strlcpy(hist_ui_theme, theme_name(t), sizeof hist_ui_theme);
+	app.dirty = true;
+}
+void app_set_theme(int t) { set_theme(t); }
 static void c_invert(int n, char c)
 {
 	APP;
@@ -530,6 +541,9 @@ static void c_invert(int n, char c)
 static void c_theme_auto(int n, char c) { APP; set_theme(THEME_AUTO); app_toast("Following the desktop theme"); }
 static void c_theme_light(int n, char c) { APP; set_theme(THEME_LIGHT); }
 static void c_theme_dark(int n, char c) { APP; set_theme(THEME_DARK); }
+#define NAMED(fn, i) static void fn(int n, char c) { APP; set_theme(THEME_NAMED + i); app_toast("Theme: %s", looks[i].name); }
+NAMED(c_sepia, 0) NAMED(c_mint, 1) NAMED(c_solarized_light, 2) NAMED(c_solarized_dark, 3)
+NAMED(c_nord, 4) NAMED(c_gruvbox, 5) NAMED(c_rose, 6) NAMED(c_black, 7)
 static void c_images(int n, char c)
 {
 	APP;
@@ -670,6 +684,25 @@ static void c_toolbar(int n, char c)
 	app_toast("%s", names[cfg.toolbar]);
 }
 static void c_help(int n, char c) { APP; ui_help_reset(); set_mode(MODE_HELP); }
+static void c_about(int n, char c) { APP; ui_help_reset(); ui_about(true); set_mode(MODE_HELP); }
+void app_set_bar(int bar)
+{
+	app.bar = hist_ui_bar = bar;
+	Doc *d = ready();
+	if (d) view_resize(d);
+	show_bar(2.5);
+	app.dirty = true;
+}
+static void c_bar_bottom(int n, char c) { APP; app_set_bar(BAR_BOTTOM); }
+static void c_bar_top(int n, char c) { APP; app_set_bar(BAR_TOP); }
+static void c_bar_left(int n, char c) { APP; app_set_bar(BAR_LEFT); }
+static void c_bar_right(int n, char c) { APP; app_set_bar(BAR_RIGHT); }
+static void c_minimize(int n, char c) { APP; SDL_MinimizeWindow(app.win); }
+static void c_maximize(int n, char c)
+{
+	APP;
+	if (SDL_GetWindowFlags(app.win) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(app.win); else SDL_MaximizeWindow(app.win);
+}
 static void c_quit(int n, char c) { APP; app.quit = true; }
 
 const char *const group_names[] = {"Move", "Jump", "Search and select", "View", "Files"};
@@ -724,6 +757,18 @@ const Command commands[] = {
 	{"theme-light", "Theme: light", c_theme_light, G_VIEW, true},
 	{"theme-dark", "Theme: dark", c_theme_dark, G_VIEW, true},
 	{"toolbar", "Toolbar: when needed, always or never", c_toolbar, G_VIEW, true},
+	{"theme-sepia", "Theme: sepia", c_sepia, G_VIEW, true},
+	{"theme-mint", "Theme: mint", c_mint, G_VIEW, true},
+	{"theme-solarized-light", "Theme: Solarized light", c_solarized_light, G_VIEW, true},
+	{"theme-solarized-dark", "Theme: Solarized dark", c_solarized_dark, G_VIEW, true},
+	{"theme-nord", "Theme: Nord", c_nord, G_VIEW, true},
+	{"theme-gruvbox", "Theme: Gruvbox", c_gruvbox, G_VIEW, true},
+	{"theme-rose", "Theme: rose", c_rose, G_VIEW, true},
+	{"theme-black", "Theme: black", c_black, G_VIEW, true},
+	{"bar-bottom", "Put the bar at the bottom", c_bar_bottom, G_VIEW, true},
+	{"bar-top", "Put the bar at the top", c_bar_top, G_VIEW, true},
+	{"bar-left", "Put the bar on the left", c_bar_left, G_VIEW, true},
+	{"bar-right", "Put the bar on the right", c_bar_right, G_VIEW, true},
 	{"open", "Find and open a file", c_files, G_FILE, true},
 	{"tabs", "Find an open tab", c_tabs, G_FILE, true},
 	{"commands", "Run a command, or go to a page", c_commands, G_FILE, false},
@@ -733,6 +778,9 @@ const Command commands[] = {
 	{"reopen-tab", "Reopen the closed tab", c_reopen, G_FILE, true},
 	{"reload", "Reload from disk", c_reload, G_FILE, true},
 	{"help", "Show all keys", c_help, G_FILE, true},
+	{"about", "About pagemoth", c_about, G_FILE, true},
+	{"minimize", "Minimize the window", c_minimize, G_FILE, true},
+	{"maximize", "Maximize or restore the window", c_maximize, G_FILE, true},
 	{"quit", "Quit", c_quit, G_FILE, true},
 };
 const int ncommands = COUNT(commands);
@@ -1051,6 +1099,7 @@ static void mouse_move(float x, float y, bool finger)
 	app.touch_input = finger;
 	static int hovered = -1;
 	app.mouse_x = x; app.mouse_y = y; app.mouse_in = true;
+	if (!finger && !ptr.held) ui_pointer(x, y);
 	SDL_ShowCursor();
 	int over = w_hover(x, y);
 	if (over != hovered) { hovered = over; app.dirty = true; }
@@ -1135,6 +1184,8 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 	ptr.x = x; ptr.y = ptr.last_y = y; ptr.moved = false; ptr.clicks = clicks;
 	ptr.since = ptr.last = app.now;
 	app.mouse_x = x; app.mouse_y = y; app.mouse_in = true;
+	/* a press beside an open menu only closes it */
+	if (ui_menu_open() && !ui_menu_has(x, y) && w_hover(x, y) < 0) { ui_menu_close(); return; }
 	if (b->button == SDL_BUTTON_LEFT && w_press(x, y)) return; /* a button or a panel */
 	if (app.mode == MODE_FINDER) {
 		if (b->button != SDL_BUTTON_LEFT) return;
@@ -1295,6 +1346,7 @@ void app_event(const SDL_Event *e)
 			break;
 		}
 		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
+		if (ui_menu_open() && e->key.key == SDLK_ESCAPE) { ui_menu_close(); break; }
 		if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key < SDLK_CAPSLOCK) SDL_HideCursor();
 		normal_key(&e->key);
 		break;

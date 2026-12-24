@@ -1,6 +1,8 @@
 # Search from the button, step through matches and leave, all without keys.
 #open docs/book.pdf
 wait
+press menu
+wait
 press search
 wait
 expect mode search

@@ -8,20 +8,22 @@ cmd first-page
 wait
 sleep 6000
 wait
-expect no-button more
+expect no-button menu
 sleep 600
 tap 0.5 0.5
 wait
-expect button more
+expect button menu
 # (two taps in quick succession would be a double tap)
 sleep 600
 tap 0.5 0.5
 wait
-expect no-button more
+expect no-button menu
 sleep 600
 tap 0.5 0.5
 wait
 # a list is dragged, not chosen
+press menu
+wait
 press more
 wait
 drag 0.5 0.4 0.5 0.2
@@ -35,19 +37,19 @@ expect mode normal
 move 0.5 0.5
 sleep 6000
 wait
-expect no-button more
+expect no-button menu
 sleep 600
 tap 0.5 0.5
 wait
-expect button more
+expect button menu
 # with the toolbar turned off, a finger can still bring it up to turn it on again
 cmd toolbar 1
 cmd toolbar 1
 sleep 6000
 wait
-expect no-button more
+expect no-button menu
 sleep 600
 tap 0.5 0.5
 wait
-expect button more
+expect button menu
 quit

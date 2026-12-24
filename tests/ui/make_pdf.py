@@ -77,4 +77,5 @@ if __name__ == "__main__":
     where.mkdir(parents=True, exist_ok=True)
     (where / "book.pdf").write_bytes(build(12))
     (where / "notes.pdf").write_bytes(build(3, outline=False))
+    (where / "a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf").write_bytes(build(2))
     (where / "broken.pdf").write_bytes(b"%PDF-1.7\nthis is not really a document\n")

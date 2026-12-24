@@ -4,7 +4,7 @@
 #include <string.h>
 
 Config cfg = {
-	.theme = THEME_AUTO, .default_fit = FIT_WIDTH,
+	.theme = THEME_AUTO, .default_fit = FIT_WIDTH, .bar = BAR_BOTTOM,
 	.keep_images = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
 	.scroll_speed = 1, .ui_scale = 1,
 	.paper = 0xffffffff, .dark_bg = 0x1a1b1eff, .dark_fg = 0xdcdad5ff, .accent = 0xe2583eff,
@@ -33,6 +33,30 @@ static bool to_bool(const char *v, bool *out)
 	return false;
 }
 
+const Look looks[] = {
+	{"sepia", false, 0xf4ecd8ff, 0x3a2f22ff, 0xd8cdb4ff, 0xfbf5e8ff, 0xb5552bff},
+	{"mint", false, 0xe5f1e3ff, 0x1f2b22ff, 0xc3d5c2ff, 0xf3f9f2ff, 0x2f7d4fff},
+	{"solarized-light", false, 0xfdf6e3ff, 0x44565cff, 0xe3dcc5ff, 0xfdf6e3ff, 0xcb4b16ff},
+	{"solarized-dark", true, 0x002b36ff, 0xa9b7b7ff, 0x001f27ff, 0x073642ff, 0x2aa198ff},
+	{"nord", true, 0x2e3440ff, 0xd8dee9ff, 0x222730ff, 0x3b4252ff, 0x88c0d0ff},
+	{"gruvbox", true, 0x282828ff, 0xebdbb2ff, 0x1b1d1eff, 0x3c3836ff, 0xfe8019ff},
+	{"rose", true, 0x232136ff, 0xe0def4ff, 0x17151fff, 0x2a273fff, 0xea9a97ff},
+	{"black", true, 0x000000ff, 0xc9c9c9ff, 0x000000ff, 0x17171aff, 0xe2583eff},
+};
+const int nlooks = COUNT(looks);
+static const char *const base_themes[] = {"auto", "light", "dark"};
+
+const char *theme_name(int t)
+{
+	return t >= THEME_NAMED && t - THEME_NAMED < nlooks ? looks[t - THEME_NAMED].name : base_themes[CLAMP(t, 0, THEME_DARK)];
+}
+
+int theme_find(const char *name)
+{
+	for (int t = 0; t < THEME_NAMED + nlooks; t++) if (!strcmp(name, theme_name(t))) return t;
+	return -1;
+}
+
 static bool to_float(const char *v, float lo, float hi, float *out)
 {
 	char *end;
@@ -45,11 +69,14 @@ static bool to_float(const char *v, float lo, float hi, float *out)
 static bool set(const char *k, char *v)
 {
 	if (!strcmp(k, "theme")) {
-		if (!strcmp(v, "auto")) cfg.theme = THEME_AUTO;
-		else if (!strcmp(v, "light")) cfg.theme = THEME_LIGHT;
-		else if (!strcmp(v, "dark")) cfg.theme = THEME_DARK;
-		else return false;
+		if (theme_find(v) < 0) return false;
+		cfg.theme = theme_find(v);
 		return true;
+	}
+	if (!strcmp(k, "bar")) {
+		static const char *const names[] = {"bottom", "top", "left", "right"};
+		for (int i = 0; i < COUNT(names); i++) if (!strcmp(v, names[i])) { cfg.bar = i; return true; }
+		return false;
 	}
 	if (!strcmp(k, "fit")) {
 		if (!strcmp(v, "width")) cfg.default_fit = FIT_WIDTH;
@@ -70,6 +97,7 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "animations")) return to_bool(v, &cfg.animations);
 	if (!strcmp(k, "kinetic")) return to_bool(v, &cfg.kinetic);
 	if (!strcmp(k, "watch")) return to_bool(v, &cfg.watch);
+	if (!strcmp(k, "titlebar")) return to_bool(v, &cfg.titlebar);
 	if (!strcmp(k, "scroll_speed")) return to_float(v, .1f, 10, &cfg.scroll_speed);
 	if (!strcmp(k, "ui_scale")) return to_float(v, .5f, 4, &cfg.ui_scale);
 	if (!strcmp(k, "paper")) return parse_color(v, &cfg.paper);
@@ -90,7 +118,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

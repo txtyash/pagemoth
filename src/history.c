@@ -7,6 +7,8 @@
 #define MAX_ENTRIES 2000
 HistEntry *hist;
 int nhist, hist_win_w, hist_win_h;
+int hist_ui_bar = -1;
+char hist_ui_theme[24];
 static int chist;
 static char file[PATH_CAP];
 static char **touched; static int ntouched, ctouched;
@@ -72,7 +74,9 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-static int load(HistEntry **out, int *ww, int *wh)
+typedef struct { int bar; char theme[24]; } Choices;
+
+static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
 	HistEntry *v = NULL; int n = 0, cap = 0;
 	FILE *f = fopen(file, "r");
@@ -80,6 +84,8 @@ static int load(HistEntry **out, int *ww, int *wh)
 	char *line = NULL; size_t lcap = 0;
 	while (read_line(f, &line, &lcap)) {
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
+		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
+		if (ui && !strncmp(line, "#theme ", 7)) { SDL_strlcpy(ui->theme, line + 7, sizeof ui->theme); continue; }
 		if (*line == '#' || !*line) continue;
 		char *save = NULL, *tok = SDL_strtok_r(line, "\t", &save);
 		if (!tok || !plat_is_absolute(tok)) continue;
@@ -132,7 +138,10 @@ void hist_load(void)
 	}
 	for (int i = 0; i < nhist; i++) entry_free(&hist[i]);
 	free(hist);
-	nhist = chist = load(&hist, &hist_win_w, &hist_win_h);
+	Choices ui = {.bar = -1};
+	nhist = chist = load(&hist, &hist_win_w, &hist_win_h, &ui);
+	hist_ui_bar = ui.bar;
+	SDL_strlcpy(hist_ui_theme, ui.theme, sizeof hist_ui_theme);
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
 }
 
@@ -203,6 +212,8 @@ static uint64_t ours(void)
 		h = fnv(h, e->marks, sizeof e->marks);
 	}
 	for (int i = 0; i < nremoved; i++) h = fnv(h, removed[i], strlen(removed[i]) + 1);
+	h = fnv(h, &hist_ui_bar, sizeof hist_ui_bar);
+	h = fnv(h, hist_ui_theme, strlen(hist_ui_theme) + 1);
 	h = fnv(h, &hist_win_w, sizeof hist_win_w);
 	return fnv(h, &hist_win_h, sizeof hist_win_h);
 }
@@ -221,7 +232,13 @@ void hist_save(void)
 	/* Other windows may have saved since: keep their entries, ours win only
 	 * for files this window actually had open. */
 	HistEntry *disk;
-	int n = load(&disk, NULL, NULL), cap = n;
+	Choices ui = {.bar = -1};
+	int n = load(&disk, NULL, NULL, &ui), cap = n;
+	/* A choice made here wins; otherwise keep what another window chose. */
+	static int bar_was = -1;
+	static char theme_was[24];
+	if (hist_ui_bar != bar_was) ui.bar = bar_was = hist_ui_bar;
+	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
 	for (int i = 0; i < n; i++) {
 		if (listed(touched, ntouched, disk[i].path) || listed(removed, nremoved, disk[i].path)) {
 			entry_free(&disk[i]);
@@ -241,6 +258,8 @@ void hist_save(void)
 	FILE *f = fopen(tmp, "w");
 	if (f) {
 		if (hist_win_w > 0) fprintf(f, "#window %d %d\n", hist_win_w, hist_win_h);
+		if (ui.bar >= 0) fprintf(f, "#bar %d\n", ui.bar);
+		if (*ui.theme) fprintf(f, "#theme %s\n", ui.theme);
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);
 		bool ok = !ferror(f);
 		ok = !fclose(f) && ok;

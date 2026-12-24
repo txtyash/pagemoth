@@ -32,7 +32,7 @@ static struct {
 } gl;
 
 typedef struct { float x, y, u, v; uint8_t c[4]; float p[4], mode; } Vert;
-enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP };
+enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP, M_IMAGE };
 #define LEVELS 3 /* the backdrop is blurred at 1/2, 1/4 and 1/8 size */
 #define BATCH 6144
 
@@ -97,6 +97,7 @@ static const char *const fs_src =
 	"  else if (m == 6) c = glass(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
 	"  else if (m == 7) c = vec4(down(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 8) c = vec4(up(v_p.xy).rgb, 1.0);\n"
+	"  else if (m == 9) { vec4 t = texture(u_tex, v_uv); c = vec4(t.rgb / max(t.a, 0.001), t.a * v_col.a); }\n"
 	"  else { float d = box(v_uv, v_p.xy, v_p.z) / v_p.w; float s = clamp(0.5 - 0.5 * d, 0.0, 1.0); c.a *= s * s * (3.0 - 2.0 * s); }\n"
 	"  o = vec4(c.rgb * c.a, c.a); }\n";
 
@@ -113,6 +114,8 @@ static const char *const fs_src =
 #endif
 EMBED(font_regular, ASSET_DIR "/Inter-Regular.ttf");
 EMBED(font_bold, ASSET_DIR "/Inter-SemiBold.ttf");
+EMBED(logo_svg, ASSET_DIR "/../data/pagemoth.svg");
+extern const unsigned char logo_svg[], logo_svg_end[];
 extern const unsigned char font_regular[], font_regular_end[], font_bold[], font_bold_end[];
 
 #define ATLAS 1024
@@ -557,6 +560,78 @@ float gfx_text_width(int font, float size, const char *s)
 	int size4 = MAX(4, (int)(size * 4 + .5f));
 	for (int n; (n = utf8_decode(s, &cp)); s += n) w += char_info(font, cp)->adv * size4 / 4;
 	return w;
+}
+
+/* The application's icon, drawn from the same file the desktop uses. */
+static fz_pixmap *logo_render(int px)
+{
+	size_t n = (size_t)(logo_svg_end - logo_svg);
+	fz_buffer *buf = NULL;
+	fz_document *doc = NULL;
+	fz_page *page = NULL;
+	fz_pixmap *pix = NULL;
+	fz_var(buf); fz_var(doc); fz_var(page); fz_var(pix);
+	fz_try(fctx) {
+		buf = fz_new_buffer_from_copied_data(fctx, logo_svg, n);
+		unsigned char *p = NULL;
+		size_t len = fz_buffer_storage(fctx, buf, &p);
+		/* MuPDF draws no SVG gradients: give the wings one colour instead */
+		for (size_t i = 0; i + 7 <= len; i++) if (!memcmp(p + i, "url(#p)", 7)) memcpy(p + i, "#f3efe6", 7);
+		doc = fz_open_document_with_buffer(fctx, "image/svg+xml", buf);
+		page = fz_load_page(fctx, doc, 0);
+		fz_rect r = fz_bound_page(fctx, page);
+		pix = fz_new_pixmap_from_page(fctx, page, fz_scale((float)px / (r.x1 - r.x0), (float)px / (r.y1 - r.y0)), fz_device_rgb(fctx), 1);
+	} fz_always(fctx) {
+		fz_drop_page(fctx, page);
+		fz_drop_document(fctx, doc);
+		fz_drop_buffer(fctx, buf);
+	} fz_catch(fctx) {
+		fz_report_error(fctx);
+		pix = NULL;
+	}
+	return pix;
+}
+
+static struct { int px; GLuint tex; } logos[4];
+static int nlogo;
+
+void gfx_logo(float cx, float cy, float size, float alpha)
+{
+	int px = (int)(size + .5f), i = 0;
+	while (i < COUNT(logos) && logos[i].px != px) i++;
+	if (i == COUNT(logos)) { /* rendered once for each size in use */
+		fz_pixmap *pix = logo_render(px);
+		if (!pix) return;
+		flush();
+		i = nlogo++ % COUNT(logos);
+		if (logos[i].tex) gfx_tex_free(logos[i].tex);
+		logos[i].tex = gfx_tex_new(pix->w, pix->h);
+		logos[i].px = px;
+		gfx_tex_upload(logos[i].tex, pix->w, pix->h, pix->samples);
+		fz_drop_pixmap(fctx, pix);
+	}
+	float x = floorf(cx - (float)px / 2), y = floorf(cy - (float)px / 2);
+	bind(logos[i].tex);
+	static const float none[4];
+	quad((Rect){x, y, x + (float)px, y + (float)px}, 0, 0, 1, 1, with_alpha(0xffffffff, alpha), none, M_IMAGE);
+}
+
+SDL_Surface *gfx_logo_surface(int px)
+{
+	fz_pixmap *pix = logo_render(px);
+	if (!pix) return NULL;
+	SDL_Surface *s = SDL_CreateSurface(pix->w, pix->h, SDL_PIXELFORMAT_RGBA32);
+	for (int y = 0; s && y < pix->h; y++) {
+		const uint8_t *from = pix->samples + (size_t)y * (size_t)pix->stride;
+		uint8_t *to = (uint8_t *)s->pixels + (size_t)y * (size_t)s->pitch;
+		for (int x = 0; x < pix->w; x++) { /* SDL wants straight alpha */
+			int a = from[x * 4 + 3];
+			for (int k = 0; k < 3; k++) to[x * 4 + k] = (uint8_t)(a ? MIN(from[x * 4 + k] * 255 / a, 255) : 0);
+			to[x * 4 + 3] = (uint8_t)a;
+		}
+	}
+	fz_drop_pixmap(fctx, pix);
+	return s;
 }
 
 float gfx_text_fit(int font, float size, float x, float y, float maxw, bool keep_end, Color c, const char *s)

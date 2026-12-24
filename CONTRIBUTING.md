@@ -32,7 +32,7 @@ A few things that keep the code simple:
 - Commands and default keys live in two tables in `src/app.c`. The help screen is built
   from them. Update `data/pagemoth.1` when you change them.
 - Anything specific to an operating system belongs in `src/platform.c`.
-- New interface elements sit at the top, use the glass style in `src/widgets.c`, and fade
+- New buttons go in the bar or its menu and what has to be read opens at the top; all use the glass style in `src/widgets.c`, and fade
   away when they are not needed. The page comes first.
 - Everything works from the keyboard, and also with a mouse or a finger.
 

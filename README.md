@@ -1,17 +1,19 @@
 # Pagemoth
 
 A quiet PDF reader for people who live on the keyboard, and fine without one.
-The page gets the whole window. A glass toolbar, tabs, search and the finder
-appear at the top when they are wanted and fade away again.
+The page gets the whole window, with no title bar. A glass bar with the menu, zoom,
+tabs and page number sits at the bottom, search and the finder open at the top where
+you are already looking, and all of it fades away again.
 
-![Pagemoth with its glass toolbar over a light page, a dark page whose picture keeps its colours, and the file finder](docs/screenshot.png)
+![Pagemoth with its glass bar under a light page, a dark page whose picture keeps its colours, and the file finder](docs/screenshot.png)
 
 - **Linux, macOS and Windows.** SDL3 opens the window (native Wayland and X11), MuPDF
   renders pages, and a small OpenGL renderer draws them. No Qt, no GTK.
-- **Liquid Glass.** Toolbar, panels and buttons are glass that blurs and bends the page
-  behind it, in light and dark.
+- **Liquid Glass.** The bar, panels and buttons are glass that blurs and bends the page
+  behind it, in light, dark and eight other themes.
 - **Mouse and touch.** Every command has a button or is in the command list. On a
-  touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the toolbar.
+  touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the bar.
+  Hover or tap the menu button for every button, and move the bar to any edge from there.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
   waits for them. Holding `j` glides at constant speed, touchpads follow your
   fingers and coast, and zooming stays anchored to the pointer.
@@ -128,13 +130,22 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `+ - zz` | zoom in, out, 100% |
 | `i I D r` | dark pages, photo colours, two pages, rotate |
 | `gt gT x X` | next and previous tab, close, reopen |
-| `F9`, `F11` | keep or hide the toolbar, fullscreen |
+| `F9`, `F11` | keep or hide the bar, fullscreen |
 | `F1` | all keys |
 
 In the finder, type to filter, move with `Ctrl-j` and `Ctrl-k`, start with `~/` or `/`
 to browse folders, and press `Ctrl-x` to forget a file.
 
 On macOS, `Cmd` works wherever `Ctrl` is listed.
+
+### The window
+
+There is no title bar. Drag the top edge of the window to move it, drag its edges to
+resize, and use the buttons in the menu to minimize, maximize or close it. Set
+`titlebar = yes` to have the system's own back.
+
+The theme and the bar's place chosen in the menu are remembered, and then count over
+`theme` and `bar` in the config file.
 
 Settings live in `~/.config/pagemoth/config`. `data/config.example` explains each one.
 History is in `~/.local/state/pagemoth/history`. On Windows these are

@@ -24,7 +24,8 @@ Stay attached to the terminal.
 Use another configuration file.
 .TP
 \fB\-\-theme\fR \fITHEME\fR
-One of auto, light or dark.
+One of auto, light, dark, sepia, mint, solarized\-light, solarized\-dark, nord, gruvbox,
+rose or black.
 .TP
 \fB\-\-script\fR \fIFILE\fR
 Drive the program from a file of test actions, for automated tests.
@@ -172,7 +173,7 @@ Rotate. (\fIrotate\fR)
 Fullscreen. (\fIfullscreen\fR)
 .TP
 \fB<F9>\fR
-Toolbar: when needed, always or never. (\fItoolbar\fR)
+Bar: when needed, always or never. (\fItoolbar\fR)
 .TP
 \fB:\fR
 Theme: follow the desktop. (\fItheme\-auto\fR)
@@ -182,6 +183,42 @@ Theme: light. (\fItheme\-light\fR)
 .TP
 \fB:\fR
 Theme: dark. (\fItheme\-dark\fR)
+.TP
+\fB:\fR
+Theme: sepia. (\fItheme\-sepia\fR)
+.TP
+\fB:\fR
+Theme: mint. (\fItheme\-mint\fR)
+.TP
+\fB:\fR
+Theme: Solarized light. (\fItheme\-solarized\-light\fR)
+.TP
+\fB:\fR
+Theme: Solarized dark. (\fItheme\-solarized\-dark\fR)
+.TP
+\fB:\fR
+Theme: Nord. (\fItheme\-nord\fR)
+.TP
+\fB:\fR
+Theme: gruvbox. (\fItheme\-gruvbox\fR)
+.TP
+\fB:\fR
+Theme: rose. (\fItheme\-rose\fR)
+.TP
+\fB:\fR
+Theme: black. (\fItheme\-black\fR)
+.TP
+\fB:\fR
+Put the bar at the bottom. (\fIbar\-bottom\fR)
+.TP
+\fB:\fR
+Put the bar at the top. (\fIbar\-top\fR)
+.TP
+\fB:\fR
+Put the bar on the left. (\fIbar\-left\fR)
+.TP
+\fB:\fR
+Put the bar on the right. (\fIbar\-right\fR)
 .SS Files
 .TP
 \fBo  <C\-p>\fR
@@ -211,6 +248,15 @@ Reload from disk. (\fIreload\fR)
 \fBg?  <F1>\fR
 Show all keys. (\fIhelp\fR)
 .TP
+\fB:\fR
+About pagemoth. (\fIabout\fR)
+.TP
+\fB:\fR
+Minimize the window. (\fIminimize\fR)
+.TP
+\fB:\fR
+Maximize or restore the window. (\fImaximize\fR)
+.TP
 \fBq  ZZ  <C\-q>\fR
 Quit. (\fIquit\fR)
 .SS Selecting text
@@ -222,9 +268,12 @@ Start with / or \(ti/ to browse folders. Ctrl\-X forgets a file, or closes a tab
 .SS Command line
 After :, type a page number, part of a command, or one of q, qa, noh, e FILE.
 .SH MOUSE AND TOUCH
-The toolbar at the top appears when the pointer moves or the page is tapped.
+The bar, at the bottom unless moved, appears when the pointer moves or the page is tapped.
+It holds the menu button, zoom, the open tabs and the page number.
+Hover or tap the menu button for the other buttons, the themes, the bar's place and
+the window buttons. There is no title bar: drag the window's top edge to move it.
 On a touchscreen, drag to scroll, pinch to zoom, long\-press to select text and
-use the toolbar's buttons for everything else.
+use the menu's buttons for everything else.
 .SH FILES
 .TP
 .I \(ti/.config/pagemoth/config

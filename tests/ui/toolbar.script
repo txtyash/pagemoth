@@ -2,7 +2,12 @@
 #open docs/book.pdf
 wait
 expect page 1
-expect button next-page
+expect button menu
+expect no-button next-page
+press menu
+wait
+expect menu 1
+shot menu.bmp
 press next-page
 wait
 expect page 2
@@ -32,14 +37,21 @@ shot commands.bmp
 press close
 wait
 expect mode normal
+expect menu 0
+press menu
+wait
 press contents
 wait
 expect mode finder
 click 0.5 0.95
 wait
 expect mode normal
-# reach for the top again: the toolbar has had time to leave
-move 0.5 0.01
+# reach for the bottom again: the bar has had time to leave
+move 0.5 0.5
+sleep 6000
+wait
+expect no-button menu
+move 0.5 0.98
 wait
 press page
 wait
@@ -47,9 +59,75 @@ text 9
 key Return
 wait
 expect page 9
+press menu
+wait
 expect button back
 press back
 wait
 expect page 2
 shot toolbar.bmp
+# themes and the bar's place are chosen in the menu
+press menu
+wait
+expect menu 0
+press menu
+wait
+press theme-sepia
+wait
+expect theme sepia
+expect dark 0
+shot sepia.bmp
+press theme-nord
+wait
+expect theme nord
+expect dark 1
+shot nord.bmp
+press theme-auto
+wait
+press theme-light
+wait
+press bar-left
+wait
+expect bar 2
+move 0.5 0.5
+wait
+shot left.bmp
+press menu
+wait
+press bar-right
+wait
+expect bar 3
+shot right.bmp
+press menu
+wait
+press bar-top
+wait
+expect bar 1
+shot top.bmp
+press menu
+wait
+press bar-bottom
+wait
+expect bar 0
+# hovering opens the menu; moving away closes it
+move 0.5 0.5
+sleep 500
+wait
+expect menu 0
+move 0.03 0.97
+wait
+expect menu 1
+move 0.8 0.3
+sleep 1000
+wait
+expect menu 0
+press menu
+wait
+press about
+wait
+expect mode help
+shot about.bmp
+key Escape
+wait
+expect mode normal
 quit

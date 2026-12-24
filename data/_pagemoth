@@ -4,7 +4,7 @@ _arguments \
 	'(-w --windows)'{-w,--windows}'[one window per file]' \
 	'(-f --foreground)'{-f,--foreground}'[stay attached to the terminal]' \
 	'(-c --config)'{-c,--config}'[use another config file]:config:_files' \
-	'--theme[colour theme]:theme:(auto light dark)' \
+	'--theme[colour theme]:theme:(auto light dark sepia mint solarized-light solarized-dark nord gruvbox rose black)' \
 	'(-h --help)'{-h,--help}'[show help]' \
 	'(-V --version)'{-V,--version}'[show the version]' \
 	'*:document:_files -g "*.(#i)(pdf|epub|cbz|xps|oxps)"'
