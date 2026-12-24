@@ -38,6 +38,9 @@ expect mode finder
 click 0.5 0.95
 wait
 expect mode normal
+# reach for the top again: the toolbar has had time to leave
+move 0.5 0.01
+wait
 press page
 wait
 text 9
