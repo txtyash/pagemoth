@@ -1341,14 +1341,15 @@ bool app_step(double dt)
 	if (cfg.kinetic && cfg.animations && !ptr.held && !ptr.fling && fabs(ptr.vel) > 250 * dpi && app.now - ptr.last > .032) {
 		if (app.now - ptr.last < .12) ptr.fling = true; else ptr.vel = 0;
 	}
-	if (ptr.fling) {
+	if (!ptr.fling && fabs(ptr.vel) > 250 * dpi) moving = true; /* waiting for the fingers to lift */
+#endif
+	if (ptr.fling) { /* also a finger's, on every system */
 		view_scroll(d, 0, ptr.vel * dt, true);
 		ptr.vel *= exp(-3.6 * dt);
 		show_pill();
 		if (fabs(ptr.vel) < 25 * dpi) { ptr.fling = false; ptr.vel = 0; }
 		moving = true;
-	} else if (fabs(ptr.vel) > 250 * dpi) moving = true; /* waiting for the fingers to lift */
-#endif
+	}
 	if (ptr.touch && ptr.held && ptr.pan && !ptr.moved && !pinch.on) { /* press and hold selects a word */
 		TextPos at;
 		if (app.now - ptr.since < .5) moving = true;
