@@ -4,7 +4,8 @@
 #
 #   tests/ui/run.sh build/pagemoth [script...]
 #
-# "#open FILE..." gives the files to open, "#config LINE" a line of the config.
+# "#open FILE..." gives the files to open, "#config LINE" a line of the config,
+# "#window W H" a window size, for scripts that count on where things are.
 # Screenshots land in build/ui/<script>/ for people to look at.
 set -u
 cd "$(dirname "$0")/../.."
@@ -43,6 +44,8 @@ for script; do
 	cp "$script" "$dir/test.script"
 	mkdir -p "$dir/home/config/pagemoth"
 	sed -n 's/^#config //p' "$script" | tr -d '\r' >"$dir/home/config/pagemoth/config"
+	mkdir -p "$dir/home/state/pagemoth"
+	sed -n '/^#window /p' "$script" | tr -d '\r' >"$dir/home/state/pagemoth/history"
 	files=$(sed -n 's/^#open //p' "$script" | tr -d '\r')
 	# shellcheck disable=SC2086
 	if (cd "$dir" && isolate "$dir/home" &&

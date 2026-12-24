@@ -1,5 +1,6 @@
 # What the pointer does: hovered tabs, the Copy button by a selection, and a
 # list that scrolls under a resting mouse.
+#window 900 700
 #open docs/book.pdf docs/notes.pdf docs/a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf
 wait
 expect tabs 3
@@ -23,7 +24,7 @@ wait
 move 0.5 0.1
 move 0.5 0.2
 wait
-expect selected 3
+expect selected 2
 wheel -10
 wait
 expect selected 10
@@ -34,5 +35,5 @@ wait
 expect selected 10
 move 0.5 0.25
 wait
-expect selected 15
+expect selected 13
 quit

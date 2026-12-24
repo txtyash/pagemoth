@@ -1,5 +1,6 @@
 # Corners of the bar: a long column of tabs, leaving the window, a hidden bar,
 # inverting a named theme.
+#window 900 700
 #open docs/many/*.pdf
 wait
 expect tabs 30
@@ -8,9 +9,9 @@ wait
 cmd previous-tab
 wait
 # the column has scrolled: the pill under the pointer is the one that opens
-hover tab-15
+hover tab-25
 wait
-expect expanded 15
+expect expanded 25
 leave
 wait
 expect expanded 0

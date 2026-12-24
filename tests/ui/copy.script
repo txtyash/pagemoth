@@ -1,4 +1,5 @@
 # The Copy button is never under the bar.
+#window 900 700
 #open docs/book.pdf
 #config toolbar = always
 wait
