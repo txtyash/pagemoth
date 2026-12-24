@@ -46,3 +46,5 @@ add any without being asked.
 
 Set VERSION, merge to main, then tag `v<VERSION>` and push the tag (only when the
 owner asks). `.github/workflows/release.yml` builds, tests and publishes.
+
+When the UI changes, retake `docs/screenshot.png` before a release.
