@@ -1,0 +1,14 @@
+# Hiding and showing the toolbar keeps the top of the page in the same place.
+#open docs/book.pdf
+wait
+cmd toolbar
+wait
+cmd toolbar
+wait
+cmd next-page
+wait
+expect at-top 1
+cmd toolbar
+wait
+expect at-top 1
+quit

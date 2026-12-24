@@ -191,6 +191,7 @@ void view_place(Doc *d)
 	if (d->fit == FIT_NONE) { d->ts = limit_scale(d->start_zoom * view_zoom100()); d->tx = d->start_x; }
 	else { d->ts = limit_scale(fit_scale(d, d->fit, row, &cx)); d->tx = cx; }
 	d->ty = pos_y(d, at);
+	d->inset = ui_inset();
 	clamp_target(d);
 	settle(d);
 	d->placed = true;
@@ -200,6 +201,11 @@ void view_resize(Doc *d)
 {
 	if (!d->placed) return;
 	Pos at = view_pos(d);
+	/* view_pos() assumes today's toolbar: the camera was placed with the old one */
+	float w, h;
+	page_size(d, at.page, &w, &h);
+	at.yfrac += (float)((d->inset - ui_inset()) / d->ts / h);
+	d->inset = ui_inset();
 	double cx, x = d->tx;
 	if (d->fit != FIT_NONE) { d->ts = limit_scale(fit_scale(d, d->fit, d->pages[at.page].row, &cx)); x = cx; }
 	d->ty = pos_y(d, at);

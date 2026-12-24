@@ -120,6 +120,12 @@ static void expect(char *args)
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;
+	else if (!strcmp(what, "at-top")) got = d && d->placed && fabsf(view_pos(d).yfrac) < .005f;
+	else if (!strcmp(what, "long-link")) { /* bytes of the longest web address read so far */
+		for (int p = 0; d && p < d->npages; p++)
+			for (int i = 0; i < d->pages[p].nlinks; i++)
+				if (d->pages[p].links[i].uri) got = MAX(got, (long)strlen(d->pages[p].links[i].uri));
+	}
 	if (got != want) {
 		char msg[96];
 		SDL_snprintf(msg, sizeof msg, "%s is %ld, expected %ld", what, got, want);

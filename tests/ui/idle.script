@@ -1,0 +1,9 @@
+# With kinetic scrolling off a swipe must still come to rest: "wait" only
+# returns when nothing is moving.
+#open docs/book.pdf
+#config kinetic = no
+wait
+swipe 0.5 0.8 0.5 0.3
+wait
+expect past-page 0
+quit

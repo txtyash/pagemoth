@@ -1208,6 +1208,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
 	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
+	if (!ptr.fling) ptr.vel = 0;
 	app.dirty = true;
 	if (!ptr.touch) mouse_move(x, y, false);
 }
@@ -1341,6 +1342,7 @@ bool app_step(double dt)
 	if (cfg.kinetic && cfg.animations && !ptr.held && !ptr.fling && fabs(ptr.vel) > 250 * dpi && app.now - ptr.last > .032) {
 		if (app.now - ptr.last < .12) ptr.fling = true; else ptr.vel = 0;
 	}
+	if (!ptr.held && !(cfg.kinetic && cfg.animations)) ptr.vel = 0; /* nothing will use it */
 	if (!ptr.fling && fabs(ptr.vel) > 250 * dpi) moving = true; /* waiting for the fingers to lift */
 #endif
 	if (ptr.fling) { /* also a finger's, on every system */

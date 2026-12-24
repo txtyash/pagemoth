@@ -78,7 +78,10 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "accent")) return parse_color(v, &cfg.accent);
 	if (!strcmp(k, "search_dir")) {
 		char p[PATH_CAP];
-		path_expand(v, p, sizeof p);
+		char raw[2048];
+		SDL_strlcpy(raw, v, sizeof raw);
+		plat_slashes(raw);
+		path_expand(raw, p, sizeof p);
 		VEC_PUSH(cfg.search_dirs, cfg.nsearch, cfg.csearch, xstrdup(p));
 		return true;
 	}

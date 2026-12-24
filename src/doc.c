@@ -406,7 +406,7 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 			Link k = {.r = {l->rect.x0 - p->ox, l->rect.y0 - p->oy, l->rect.x1 - p->ox, l->rect.y1 - p->oy}, .page = -1};
 			if (!l->uri) continue;
 			if (fz_is_external_link(ctx, l->uri)) {
-				k.uri = xstrndup(l->uri, 4 * MAX_LABEL);
+				k.uri = xstrndup(l->uri, MAX_URI);
 			} else {
 				float x = 0, y = 0;
 				fz_location loc = fz_resolve_link(ctx, d->fz, l->uri, &x, &y);

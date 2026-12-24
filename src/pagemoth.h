@@ -34,7 +34,8 @@
  * or stall a frame. */
 #define MAX_PAGES 100000
 #define MAX_PAGE_PT 100000.f
-#define MAX_LABEL 512  /* bytes of an outline title or link address */
+#define MAX_LABEL 512  /* bytes of an outline title */
+#define MAX_URI 32768  /* bytes of a web link's address */
 
 typedef struct { float x0, y0, x1, y1; } Rect;
 typedef uint32_t Color; /* 0xRRGGBBAA */
@@ -70,6 +71,7 @@ void plat_unlock(int handle);
 bool plat_replace(const char *from, const char *to); /* rename over an existing file */
 const char *plat_home(void);
 bool plat_is_absolute(const char *path);
+void plat_slashes(char *path); /* to forward slashes, where \ separates */
 void plat_init(void); /* before anything prints */
 /* Gives each of n files its own process; returns the index this one keeps. */
 /* opts are the command line's options, for systems that start a fresh process. */
@@ -200,6 +202,7 @@ typedef struct Doc {
 	float total_h, max_w;
 	int *rows; int nrows; /* first page of each row, plus sentinel */
 	bool placed;
+	float inset;      /* ui_inset() when the camera was last placed */
 	Pos start; float start_x, start_zoom; bool has_start;
 	Pos *jumps; int njumps, cjumps, ijump;
 	Pos marks[26];

@@ -46,7 +46,7 @@ def build(pages, outline=True):
         link = add(f"<< /Type /Annot /Subtype /Link /Rect [72 106 180 122] /Border [0 0 0] "
                    f"/Dest [{kids[-1]} 0 R /XYZ 0 792 0] >>")
         web = add("<< /Type /Annot /Subtype /Link /Rect [72 84 220 100] /Border [0 0 0] "
-                  "/A << /S /URI /URI (https://example.org/chapter) >> >>")
+                  "/A << /S /URI /URI (https://example.org/chapter?q=" + "x" * 3000 + ") >> >>")
         objs[page - 1] = (f"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] "
                           f"/Contents {content} 0 R /Annots [{link} 0 R {web} 0 R] /Resources "
                           f"<< /Font << /R {regular} 0 R /B {bold} 0 R >> /XObject << /Im {image} 0 R >> >> >>").encode()

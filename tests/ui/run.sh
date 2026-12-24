@@ -4,6 +4,7 @@
 #
 #   tests/ui/run.sh build/pagemoth [script...]
 #
+# "#open FILE..." gives the files to open, "#config LINE" a line of the config.
 # Screenshots land in build/ui/<script>/ for people to look at.
 set -u
 cd "$(dirname "$0")/../.."
@@ -40,6 +41,8 @@ for script; do
 	mkdir -p "$dir/home"
 	"$python" -I tests/ui/make_pdf.py "$dir/docs"
 	cp "$script" "$dir/test.script"
+	mkdir -p "$dir/home/config/pagemoth"
+	sed -n 's/^#config //p' "$script" | tr -d '\r' >"$dir/home/config/pagemoth/config"
 	files=$(sed -n 's/^#open //p' "$script" | tr -d '\r')
 	# shellcheck disable=SC2086
 	if (cd "$dir" && isolate "$dir/home" &&

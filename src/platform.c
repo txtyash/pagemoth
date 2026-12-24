@@ -75,6 +75,7 @@ static bool skip_dir(const char *n)
  * which Windows accepts and the rest of the program expects. */
 
 static void slashes(char *p) { for (; *p; p++) if (*p == '\\') *p = '/'; }
+void plat_slashes(char *path) { slashes(path); }
 
 const char *plat_home(void)
 {
@@ -274,6 +275,8 @@ int plat_split(char **files, int n, char **opts, int nopts)
  * failures still reach the terminal, then exits and frees the shell. */
 static int ready_fd = -1;
 #define READY_ENV "PAGEMOTH_READY_FD"
+
+void plat_slashes(char *path) { (void)path; } /* a backslash is part of a name */
 
 void plat_init(void)
 {

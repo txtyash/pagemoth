@@ -1,0 +1,5 @@
+# A long web address (tracking, sign-in) is kept whole.
+#open docs/book.pdf
+wait
+expect long-link 3030
+quit

@@ -167,6 +167,15 @@ static void test_config(void)
 	CHECK(!q && !gg && h && nbinds < before);
 	Color c;
 	CHECK(parse_color("#fff", &c) == false && parse_color("ff8000", &c) && c == 0xff8000ff);
+#ifdef _WIN32
+	/* as Explorer writes paths: they must match what history holds */
+	FILE *w = fopen(path, "w");
+	if (w) { fputs("search_dir = C:\\Users\\me\\Books\nsearch_dir = ~\\papers\n", w); fclose(w); }
+	config_load(path);
+	unlink(path);
+	CHECK(cfg.nsearch == 3 && !strcmp(cfg.search_dirs[1], "C:/Users/me/Books"));
+	CHECK(cfg.nsearch == 3 && !strchr(cfg.search_dirs[2], '~') && !strchr(cfg.search_dirs[2], '\\'));
+#endif
 }
 
 int main(void)
