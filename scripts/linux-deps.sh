@@ -12,4 +12,6 @@ $sudo apt-get install -y -q build-essential git curl cmake ninja-build pkg-confi
 	xvfb xauth libgl1-mesa-dri
 # For scripts/lint.sh and make fuzz.
 $sudo apt-get install -y -q clang clang-tidy
-$sudo apt-get install -y -q "libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
+# Newer releases package the sanitizer and fuzzer runtimes separately.
+rt="libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev"
+if apt-cache show "$rt" >/dev/null 2>&1; then $sudo apt-get install -y -q "$rt"; fi
