@@ -524,8 +524,10 @@ static void c_spread(int n, char c)
 	d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d->vy = 0;
 	app_toast("%s", names[d->spread]);
 }
+static int inverted_from = -1; /* the theme i left, to flip back to */
 static void set_theme(int t)
 {
+	inverted_from = -1;
 	app.theme = t;
 	SDL_strlcpy(hist_ui_theme, theme_name(t), sizeof hist_ui_theme);
 	app.dirty = true;
@@ -535,8 +537,12 @@ static void c_invert(int n, char c)
 {
 	APP;
 	bool want = !is_dark();
-	/* Flipping back to what the desktop uses means following it again. */
-	set_theme(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
+	int back = inverted_from, from = app.theme;
+	/* A named theme comes back. Otherwise, flipping back to what the desktop
+	 * uses means following it again. */
+	if (back >= THEME_NAMED && looks[back - THEME_NAMED].dark == want) set_theme(back);
+	else set_theme(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
+	inverted_from = from;
 }
 static void c_theme_auto(int n, char c) { APP; set_theme(THEME_AUTO); app_toast("Following the desktop theme"); }
 static void c_theme_light(int n, char c) { APP; set_theme(THEME_LIGHT); }
@@ -1321,7 +1327,10 @@ void app_event(const SDL_Event *e)
 	case SDL_EVENT_WINDOW_EXPOSED: app.dirty = true; break;
 	case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED:
 		finger(&e->tfinger); break;
-	case SDL_EVENT_WINDOW_MOUSE_LEAVE: app.mouse_in = false; app.hover_uri[0] = 0; app.dirty = true; break;
+	case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+		app.mouse_in = false; app.hover_uri[0] = 0; app.dirty = true;
+		ui_pointer(-1e6f, -1e6f); /* nothing is hovered any more: a menu starts closing */
+		break;
 	case SDL_EVENT_DROP_FILE:
 		if (!e->drop.data) break;
 		/* macOS delivers the file a launch was for this way, over the finder */

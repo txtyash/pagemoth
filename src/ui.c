@@ -980,6 +980,7 @@ static void draw_tab_column(float y0, float y1, float x, float a)
 	Rect back = {x, y0, x + BAR_H, y0 + MIN(total, room) + pad * 2};
 	capsule(back, a);
 	Rect area = {0, back.y0 + pad, (float)vw, back.y1 - pad};
+	memset(tab_rects, 0, sizeof tab_rects); /* pills scrolled away cannot be hit */
 	for (int i = 0; i < n; i++) {
 		float y = floorf(back.y0 + pad + i * (h + gap) - shift);
 		Rect r = {x + pad, y, x + pad + h, y + h};
@@ -993,7 +994,6 @@ static void draw_tab_column(float y0, float y1, float x, float a)
 	}
 	gfx_clip(NULL);
 	ntab_rects = n;
-	for (int i = 0; i < n; i++) if (floorf(back.y0 + pad + i * (h + gap) - shift) >= area.y1) tab_rects[i] = (Rect){0};
 	if (tab_hot < 0 || tab_hot >= n) return;
 	const char *name = path_base(app.docs[tab_hot]->path);
 	float full = gfx_text_width(FONT_BOLD, size, name) + 54 * u, w = lerpf(h, MIN(full, vw - x - BAR_H), tab_grow[tab_hot]);
@@ -1078,8 +1078,8 @@ static void menu_label(float x, float y, const char *s, float a)
 
 static Rect cell(float x, float y, int i, int per_row, float w, float h)
 {
-	float cx = x + (i % per_row) * w, cy = y + (i / per_row) * h;
-	return (Rect){floorf(cx + (w - BTN) / 2), floorf(cy + (h - BTN) / 2), floorf(cx + (w + BTN) / 2), floorf(cy + (h + BTN) / 2)};
+	float cx = x + (i % per_row) * w, cy = y + (i / per_row) * h, s = MIN(BTN, h); /* rows close up on a short window */
+	return (Rect){floorf(cx + (w - s) / 2), floorf(cy + (h - s) / 2), floorf(cx + (w + s) / 2), floorf(cy + (h + s) / 2)};
 }
 
 static void draw_menu(const Doc *d)
@@ -1243,7 +1243,9 @@ static void draw_copy(const Doc *d)
 		if (y < EDGE) y = r.y1 + 8 * u;
 	}
 	/* scrolled out of sight, it waits at the nearest edge */
-	x = CLAMP(x, EDGE, MAX(EDGE, vw - w - EDGE));
+	float side = a_tool * (BAR_H + 14 * u);
+	float lo = EDGE + (app.bar == BAR_LEFT ? side : 0), hi = vw - w - EDGE - (app.bar == BAR_RIGHT ? side : 0);
+	x = CLAMP(x, lo, MAX(lo, hi));
 	y = CLAMP(y, EDGE, MAX(EDGE, vh - h - EDGE - reserved()));
 	chip(x + w, y, "Copy", FONT_BOLD, GLASS_BAR, 1, "copy", act_copy);
 }
@@ -1377,7 +1379,8 @@ static bool toolbar_wanted(void)
 		: app.bar == BAR_RIGHT ? vw - app.mouse_x : vh - app.mouse_y;
 	bool reaching = app.mouse_in && from < depth && !(app.bar == BAR_RIGHT && from < 14 * u);
 	/* a finger has no F9: a tap still brings up a hidden toolbar */
-	if (cfg.toolbar == TOOLBAR_NEVER) return app.touch_input && app.now < app.bar_until;
+	/* and with no title bar the window buttons stay within a mouse's reach */
+	if (cfg.toolbar == TOOLBAR_NEVER) return (app.touch_input && app.now < app.bar_until) || (!cfg.titlebar && !app.fullscreen && reaching);
 	return cfg.toolbar == TOOLBAR_ALWAYS || app.now < app.bar_until || reaching;
 }
 

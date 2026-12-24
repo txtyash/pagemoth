@@ -57,6 +57,13 @@ bool w_release(float x, float y)
 	return true;
 }
 
+bool w_top(float x, float y, Rect *out)
+{
+	const Hot *h = at(x, y);
+	if (h) *out = h->r;
+	return h != NULL;
+}
+
 bool w_find(const char *name, Rect *out)
 {
 	for (int i = nhot - 1; i >= first_hot; i--)

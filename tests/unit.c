@@ -214,6 +214,18 @@ static void test_choices(void)
 	hist_ui_bar = -1; *hist_ui_theme = 0;
 	hist_load();
 	CHECK(hist_ui_bar == BAR_LEFT && !strcmp(hist_ui_theme, "nord"));
+	/* another window chooses; one that only loaded the file must not undo it */
+	FILE *f = fopen(file, "w");
+	fputs("#bar 1\n#theme mint\n", f);
+	fclose(f);
+	hist_load();
+	f = fopen(file, "w");
+	fputs("#bar 3\n#theme rose\n", f);
+	fclose(f);
+	hist_touch("/a/book.pdf")->opened = 5;
+	hist_save();
+	hist_load();
+	CHECK(hist_ui_bar == BAR_RIGHT && !strcmp(hist_ui_theme, "rose"));
 	remove(file);
 	SDL_strlcat(file, ".lock", sizeof file);
 	remove(file);

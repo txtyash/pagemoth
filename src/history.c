@@ -9,6 +9,9 @@ HistEntry *hist;
 int nhist, hist_win_w, hist_win_h;
 int hist_ui_bar = -1;
 char hist_ui_theme[24];
+/* what the file said when last read or written: anything else was chosen here */
+static int bar_was = -1;
+static char theme_was[24];
 static int chist;
 static char file[PATH_CAP];
 static char **touched; static int ntouched, ctouched;
@@ -142,6 +145,8 @@ void hist_load(void)
 	nhist = chist = load(&hist, &hist_win_w, &hist_win_h, &ui);
 	hist_ui_bar = ui.bar;
 	SDL_strlcpy(hist_ui_theme, ui.theme, sizeof hist_ui_theme);
+	bar_was = ui.bar;
+	SDL_strlcpy(theme_was, ui.theme, sizeof theme_was);
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
 }
 
@@ -235,8 +240,6 @@ void hist_save(void)
 	Choices ui = {.bar = -1};
 	int n = load(&disk, NULL, NULL, &ui), cap = n;
 	/* A choice made here wins; otherwise keep what another window chose. */
-	static int bar_was = -1;
-	static char theme_was[24];
 	if (hist_ui_bar != bar_was) ui.bar = bar_was = hist_ui_bar;
 	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
 	for (int i = 0; i < n; i++) {

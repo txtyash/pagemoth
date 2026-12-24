@@ -403,6 +403,7 @@ int w_hover(float x, float y);      /* -1 the page, 0 a panel, otherwise which b
 bool w_press(float x, float y);     /* true when the interface takes the click */
 bool w_release(float x, float y);
 bool w_find(const char *name, Rect *out);
+bool w_top(float x, float y, Rect *out); /* what a click there would hit */
 void w_glass(Rect r, float radius, float alpha, int kind);
 void w_icon(int icon, float cx, float cy, float size, Color c);
 /* icon < 0 for a text button; label NULL for an icon button. */

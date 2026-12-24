@@ -1,0 +1,46 @@
+# Corners of the bar: a long column of tabs, leaving the window, a hidden bar,
+# inverting a named theme.
+#open docs/many/*.pdf
+wait
+expect tabs 30
+cmd bar-left
+wait
+cmd previous-tab
+wait
+# the column has scrolled: the pill under the pointer is the one that opens
+hover tab-15
+wait
+expect expanded 15
+leave
+wait
+expect expanded 0
+cmd bar-bottom
+wait
+hover menu
+wait
+expect menu 1
+leave
+sleep 1000
+wait
+expect menu 0
+# with no title bar the window buttons must stay within a mouse's reach
+cmd toolbar
+wait
+cmd toolbar
+wait
+move 0.5 0.5
+sleep 6000
+wait
+expect no-button menu
+move 0.5 0.99
+wait
+expect button menu
+cmd theme-nord
+wait
+cmd invert
+wait
+expect dark 0
+cmd invert
+wait
+expect theme nord
+quit

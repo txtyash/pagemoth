@@ -1,0 +1,20 @@
+# The Copy button is never under the bar.
+#open docs/book.pdf
+#config toolbar = always
+wait
+cmd bar-left
+wait
+cmd zoom-in 1
+wait
+cmd zoom-in 1
+wait
+cmd zoom-in 1
+wait
+cmd zoom-in 1
+wait
+# the selection ends out at the left, behind the bar
+drag 0.4 0.15 0.03 0.15
+wait
+expect clear copy
+shot copy.bmp
+quit

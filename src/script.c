@@ -11,13 +11,15 @@
  *   press BUTTON            click a button by name (open, search, tab-2, ...)
  *   move X Y | click X Y    fractions of the window
  *   hover NAME              move the mouse onto a button
+ *   leave                   the mouse leaves the window
  *   wheel NOTCHES           the mouse wheel; negative is down
  *   tap X Y                 with a finger
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
  *   drop FILE               as if dropped on the window
  *   shot FILE.bmp
  *   expect page|past-page|tabs|hits N, expect mode|button|no-button NAME,
- *   expect dark 0|1, near NAME (a button by the pointer), menu 0|1, theme NAME, bar N, selected N, expanded N
+ *   expect dark 0|1, near NAME (a button by the pointer),
+ *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
 #include "pagemoth.h"
 #include <stdio.h>
@@ -119,6 +121,13 @@ static void expect(char *args)
 			fail("not by the pointer:", value);
 		return;
 	}
+	if (!strcmp(what, "clear")) {
+		Rect top;
+		if (!w_find(value, &r)) fail("no button", value);
+		else if (!w_top((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, &top) || top.x0 != r.x0 || top.y0 != r.y0 || top.x1 != r.x1 || top.y1 != r.y1)
+			fail("covered:", value);
+		return;
+	}
 	if (!strcmp(what, "page")) got = d && d->placed ? view_page(d) + 1 : 0;
 	else if (!strcmp(what, "past-page")) {
 		got = d && d->placed ? view_page(d) + 1 : 0;
@@ -179,6 +188,11 @@ static void run(char *s)
 	} else if (!strcmp(s, "hover")) {
 		Rect r;
 		if (w_find(args, &r)) mouse(SDL_EVENT_MOUSE_MOTION, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, false); else fail("no button", args);
+	} else if (!strcmp(s, "leave")) {
+		SDL_Event e = {0};
+		e.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+		e.window.windowID = SDL_GetWindowID(app.win);
+		later(e);
 	} else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
 	else if (!strcmp(s, "click")) click(v[0] * vw, v[1] * vh);
 	else if (!strcmp(s, "tap")) {

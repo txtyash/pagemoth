@@ -78,4 +78,7 @@ if __name__ == "__main__":
     (where / "book.pdf").write_bytes(build(12))
     (where / "notes.pdf").write_bytes(build(3, outline=False))
     (where / "a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf").write_bytes(build(2))
+    (where / "many").mkdir(exist_ok=True)
+    for i in range(30):
+        (where / "many" / f"{i + 1:02}.pdf").write_bytes(build(1, outline=False))
     (where / "broken.pdf").write_bytes(b"%PDF-1.7\nthis is not really a document\n")
