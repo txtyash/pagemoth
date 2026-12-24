@@ -1,5 +1,5 @@
 # The Copy button is never under the bar.
-#window 900 700
+#window 900 600
 #open docs/book.pdf
 #config toolbar = always
 wait
@@ -14,7 +14,7 @@ wait
 cmd zoom-in 1
 wait
 # the selection ends out at the left, behind the bar
-drag 0.4 0.15 0.03 0.15
+drag 0.4 0.24 0.03 0.24
 wait
 expect clear copy
 shot copy.bmp

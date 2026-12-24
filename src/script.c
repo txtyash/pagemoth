@@ -118,7 +118,11 @@ static void expect(char *args)
 	if (!strcmp(what, "near")) {
 		if (!w_find(value, &r)) fail("no button", value);
 		else if (app.mouse_x < r.x0 - 60 * dpi || app.mouse_x > r.x1 + 60 * dpi || app.mouse_y < r.y0 - 60 * dpi || app.mouse_y > r.y1 + 60 * dpi)
-			fail("not by the pointer:", value);
+		{
+			char msg[160];
+			SDL_snprintf(msg, sizeof msg, "%s at %.0f,%.0f-%.0f,%.0f is not by the pointer at %.0f,%.0f", value, r.x0, r.y0, r.x1, r.y1, app.mouse_x, app.mouse_y);
+			fail(msg, "");
+		}
 		return;
 	}
 	if (!strcmp(what, "clear")) {

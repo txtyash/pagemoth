@@ -1,6 +1,6 @@
 # Corners of the bar: a long column of tabs, leaving the window, a hidden bar,
 # inverting a named theme.
-#window 900 700
+#window 900 600
 #open docs/many/*.pdf
 wait
 expect tabs 30

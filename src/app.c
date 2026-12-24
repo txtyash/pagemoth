@@ -1079,6 +1079,10 @@ static void set_cursor(SDL_SystemCursor kind)
 	now = (int)kind;
 }
 
+/* Dragging past the edge still reports. Not under a script, whose pointer is
+ * not the real one: capturing lets the real one in. */
+static void capture(bool on) { if (!script_active()) SDL_CaptureMouse(on); }
+
 static void select_word(Doc *d, TextPos at, int clicks)
 {
 	const PageText *t = d->pages[at.page].text;
@@ -1219,7 +1223,7 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 			ptr.y = (bar.y1 - bar.y0) / 2;
 		} else ptr.y = y - bar.y0;
 		app.drag_scrollbar = ptr.held = true;
-		SDL_CaptureMouse(true);
+		capture(true);
 		return;
 	}
 	ptr.held = true;
@@ -1235,7 +1239,7 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 		d->sel_a = d->sel_b = at;
 		if (clicks >= 2) select_word(d, at, clicks);
 	}
-	SDL_CaptureMouse(true);
+	capture(true);
 	app.dirty = true;
 }
 
@@ -1249,7 +1253,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	if (!fling) ptr.vel = 0;
 	ptr.held = ptr.sheet = false;
 	ptr.sel = ptr.pan = app.drag_scrollbar = false;
-	SDL_CaptureMouse(false);
+	capture(false);
 	if (ptr.touch) app.mouse_in = false; /* a finger does not hover */
 	if (b->button == SDL_BUTTON_LEFT && w_release(x, y)) return;
 	if (sheet) {
