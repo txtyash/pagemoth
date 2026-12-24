@@ -67,6 +67,12 @@ static void make_window(void)
 	fail(why && *why ? why : "cannot create a window");
 }
 
+/* Seconds since starting, from 1. A test script has a clock of its own. */
+static double clock_now(Uint64 t0)
+{
+	return script_active() ? script_clock() : 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+}
+
 int main(int argc, char **argv)
 {
 	plat_init();
@@ -154,15 +160,15 @@ int main(int argc, char **argv)
 	bool animating = true, busy = true, shown = false; /* busy: something is fading in */
 	Uint64 t0 = SDL_GetTicksNS();
 	while (!app.quit) {
-		app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+		app.now = clock_now(t0);
 		SDL_Event e;
 		if (!animating && !busy && !app.dirty && !work_pending() && !script_active()) {
 			double wait = app_deadline() - app.now;
 			if (wait > 0 && SDL_WaitEventTimeout(&e, (Sint32)(wait * 1000) + 1)) {
-				app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+				app.now = clock_now(t0);
 				app_event(&e);
 			}
-			app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+			app.now = clock_now(t0);
 			last = app.now - 1 / 60.; /* idle time is not animation time */
 		}
 		while (SDL_PollEvent(&e)) app_event(&e);

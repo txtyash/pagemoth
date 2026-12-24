@@ -305,6 +305,7 @@ bool sel_motion(Doc *d, TextPos *p, char motion, int count);
 /* ---- script.c: driving the program for tests and screenshots ---- */
 bool script_open(const char *path);
 bool script_active(void);
+double script_clock(void); /* replaces the wall clock while a script runs */
 void script_step(bool busy);
 void script_frame(void);
 int script_failures(void);

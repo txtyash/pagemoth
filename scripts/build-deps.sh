@@ -43,11 +43,20 @@ cmake --install "$root/build-sdl" --config Release
 
 # MinGW defines the MSVC macro that makes MuPDF assume SSE 4.1, without the
 # compiler being allowed to use it. Build it the way Linux does.
-case $(uname -s) in MINGW* | MSYS*) xcflags=-DARCH_HAS_SSE=0 ;; *) xcflags= ;; esac
+xcflags=
+out=$root/build-mupdf
+case $(uname -s) in
+MINGW* | MSYS*)
+	xcflags=-DARCH_HAS_SSE=0
+	# The archiver gets its long list of objects from a file, where MSYS does
+	# not translate /d/... paths for it: keep them relative.
+	out=$(realpath -m --relative-to="$mupdf" "$out")
+	;;
+esac
 
 # Only the libraries: no viewer, no tools.
 make -C "$mupdf" -j "$jobs" build=release HAVE_X11=no HAVE_GLUT=no shared=no \
-	OUT="$root/build-mupdf" prefix="$prefix" XCFLAGS="$xcflags" install-libs
+	OUT="$out" prefix="$prefix" XCFLAGS="$xcflags" install-libs
 
 # Packaging ships these next to the binaries that link them.
 mkdir -p "$prefix/share/licenses/pagemoth-deps"

@@ -174,13 +174,22 @@ static void run(char *s)
 	else fail("unknown command", s);
 }
 
+/* Time passes by frames, not by the wall clock, so that what fades or waits does
+ * the same on a slow machine as on a fast one. It stands still while the workers
+ * are busy, and runs faster through a sleep. */
+static double vclock = 1;
+
+double script_clock(void) { return vclock; }
+
 /* Once per frame, after drawing. busy: something on screen is still changing. */
 void script_step(bool busy)
 {
 	if (!script) return;
 	app.dirty = true; /* keep the frames coming */
-	if (!started) started = app.now;
-	if (app.now - started > 60) { fail("timed out", ""); app.quit = true; return; }
+	if (!work_pending()) vclock += app.now < resume ? 1 / 20. : 1 / 60.;
+	/* giving up is the one thing that goes by the wall clock */
+	if (!started) started = SDL_GetTicks();
+	if (SDL_GetTicks() - started > 170000) { fail("timed out", ""); app.quit = true; return; }
 	if (queue.next < queue.n) { SDL_PushEvent(&queue.e[queue.next++]); settled = 0; return; }
 	queue.n = queue.next = 0;
 	if (app.now < resume) return;
