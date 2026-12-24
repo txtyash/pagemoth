@@ -1,0 +1,192 @@
+#include "pagemoth.h"
+#include <SDL3/SDL_main.h>
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char usage[] =
+	"Usage: pagemoth [options] [file...]\n\n"
+	"Opens each file in a tab and returns to the shell at once. Without files,\n"
+	"the finder opens with what you read last.\n\n"
+	"  -p, --page N       start at page N\n"
+	"  -w, --windows      one window per file instead of tabs\n"
+	"  -f, --foreground   stay attached to the terminal\n"
+	"  -c, --config FILE  use another config file\n"
+	"      --theme T      auto, light or dark\n"
+	"  -h, --help         show this help\n"
+	"  -V, --version      show the version\n\n"
+	"Press F1 inside pagemoth for all keys.\n";
+
+static void fail(const char *msg) { plat_ready(msg); exit(1); }
+
+static void measure_window(void)
+{
+	int w = 1, h = 1;
+	SDL_GetWindowSizeInPixels(app.win, &w, &h);
+	float density = SDL_GetWindowPixelDensity(app.win), scale = SDL_GetWindowDisplayScale(app.win);
+	app.density = density > 0 ? density : 1;
+	float ui = (scale > 0 ? scale : 1) * cfg.ui_scale;
+	bool changed = w != vw || h != vh || ui != dpi;
+	vw = MAX(w, 1); vh = MAX(h, 1); dpi = ui;
+	if (!changed) return;
+	Doc *d = cur_doc();
+	if (d) view_resize(d);
+	app.dirty = true;
+}
+
+static void make_window(void)
+{
+	const char *why = NULL;
+	SDL_SetAppMetadata("Pagemoth", APP_VERSION, APP_NAME);
+	SDL_SetHint(SDL_HINT_APP_ID, APP_NAME);
+	SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+	SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+	SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+	if (!SDL_Init(SDL_INIT_VIDEO)) fail(SDL_GetError());
+
+	SDL_Rect area = {0, 0, 1280, 900};
+	SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area);
+	int w = hist_win_w >= 200 ? hist_win_w : 1000, h = hist_win_h >= 200 ? hist_win_h : 1100;
+	w = MIN(w, area.w); h = MIN(h, area.h);
+
+	static const struct { int profile, major, minor; } gl[] = {
+		{SDL_GL_CONTEXT_PROFILE_CORE, 3, 3}, {SDL_GL_CONTEXT_PROFILE_ES, 3, 0}};
+	for (int i = 0; i < COUNT(gl); i++) {
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, gl[i].profile);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, gl[i].major);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gl[i].minor);
+		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+		app.win = SDL_CreateWindow(APP_NAME, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+		if (app.win && gfx_init(app.win, main_ctx, &why)) return;
+		if (!why) why = SDL_GetError();
+		if (app.win) SDL_DestroyWindow(app.win);
+	}
+	fail(why && *why ? why : "cannot create a window");
+}
+
+int main(int argc, char **argv)
+{
+	setlocale(LC_CTYPE, ""); /* X11 needs this for file names in window titles */
+	int page = 0, theme_arg = -1, nfiles = 0;
+	bool foreground = false, windows = false;
+	const char *config = NULL;
+	char **files = xcalloc((size_t)argc + 1, sizeof *files);
+
+	for (int i = 1; i < argc; i++) {
+		const char *a = argv[i];
+		bool rest = false;
+#define OPT(s, l) (!strcmp(a, s) || !strcmp(a, l))
+#define VALUE() (i + 1 < argc ? argv[++i] : (fprintf(stderr, "pagemoth: %s needs a value\n", a), exit(2), ""))
+		if (!strcmp(a, "--")) { for (i++; i < argc; i++) files[nfiles++] = argv[i]; rest = true; }
+		else if (OPT("-h", "--help")) { fputs(usage, stdout); return 0; }
+		else if (OPT("-V", "--version")) { printf("pagemoth %s (MuPDF %s, SDL %d.%d.%d)\n", APP_VERSION, FZ_VERSION, SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION); return 0; }
+		else if (OPT("-f", "--foreground")) foreground = true;
+		else if (OPT("-w", "--windows")) windows = true;
+		else if (OPT("-c", "--config")) config = VALUE();
+		else if (OPT("-p", "--page")) { const char *v = VALUE(); page = atoi(v); if (page < 1) { fprintf(stderr, "pagemoth: bad page number: %s\n", v); return 2; } }
+		else if (!strcmp(a, "--theme")) {
+			const char *v = VALUE();
+			theme_arg = !strcmp(v, "auto") ? THEME_AUTO : !strcmp(v, "light") ? THEME_LIGHT : !strcmp(v, "dark") ? THEME_DARK : -1;
+			if (theme_arg < 0) { fprintf(stderr, "pagemoth: theme must be auto, light or dark\n"); return 2; }
+		}
+		else if (a[0] == '-' && a[1]) { fprintf(stderr, "pagemoth: unknown option %s\nTry pagemoth --help\n", a); return 2; }
+		else files[nfiles++] = argv[i];
+		if (rest) break;
+	}
+
+	/* Problems with arguments belong in the terminal, before we leave it. */
+	int good = 0;
+	for (int i = 0; i < nfiles; i++) {
+		char path[PATH_CAP];
+		bool dir = false;
+		const char *why = !plat_realpath(files[i], path) || !plat_stat(path, NULL, NULL, &dir) ? "no such file" : dir ? "is a folder" : NULL;
+		FILE *f = why ? NULL : fopen(path, "rb");
+		if (!why && !f) why = "cannot be read";
+		if (f) fclose(f);
+		if (why) fprintf(stderr, "pagemoth: %s: %s\n", files[i], why);
+		else files[good++] = xstrdup(path);
+	}
+	if (nfiles && !good) return 1;
+	nfiles = good;
+
+	if (windows && nfiles > 1) { /* one process per window */
+		files[0] = files[plat_split(nfiles)];
+		nfiles = 1;
+	}
+	if (!foreground) plat_detach();
+
+	binds_default();
+	config_load(config);
+	if (theme_arg >= 0) cfg.theme = theme_arg;
+	app.theme = cfg.theme;
+	app.now = 1;
+	hist_load();
+	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
+	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */
+	if (page && nfiles) { app.docs[0]->start = (Pos){page - 1, 0}; app.docs[0]->has_start = true; if (app.docs[0]->start_zoom <= 0) app.docs[0]->start_zoom = 1; }
+	make_window();
+	measure_window();
+	app_refresh_theme();
+	app.dark = (app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK) ? 1 : 0;
+	app_focus(0);
+	if (!nfiles) ui_find(FIND_FILES);
+	else if (!nhist) { app_toast("F1 shows all keys"); app.toast_until += 2; }
+	if (cfg.nerrors) { app_toast("%s", cfg.errors[0]); app.toast_until += 4; }
+
+	double last = 0, last_check = 0, last_save = 0;
+	bool animating = true, busy = true, shown = false; /* busy: something is fading in */
+	Uint64 t0 = SDL_GetTicksNS();
+	while (!app.quit) {
+		app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+		SDL_Event e;
+		if (!animating && !busy && !app.dirty && !work_pending()) {
+			double wait = app_deadline() - app.now;
+			if (wait > 0 && SDL_WaitEventTimeout(&e, (Sint32)(wait * 1000) + 1)) {
+				app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+				app_event(&e);
+			}
+			app.now = 1 + (double)(SDL_GetTicksNS() - t0) / 1e9;
+			last = app.now - 1 / 60.; /* idle time is not animation time */
+		}
+		while (SDL_PollEvent(&e)) app_event(&e);
+		if (app.quit) break;
+		measure_window();
+
+		int uploads = 0;
+		for (Msg *m; (m = work_next(6, &uploads));) app_message(m);
+
+		if (app.now - last_check > 1) { last_check = app.now; app_check_files(); }
+		if (app.now - last_save > 30) { last_save = app.now; app_save_positions(); }
+
+		double dt = CLAMP(app.now - last, 0, .05);
+		last = app.now;
+		animating = app_step(dt);
+		animating |= ui_step(dt);
+
+		view_wants(cur_doc());
+		if (!animating && !busy && !app.dirty && shown) continue; /* nothing to show: stay idle */
+		busy = false;
+		ui_theme(app.dark);
+		gfx_begin(vw, vh, theme.canvas, app.dark, cfg.keep_images, cfg.paper, cfg.dark_bg, cfg.dark_fg);
+		if (cur_doc()) view_draw(cur_doc(), app.now, &busy);
+		ui_draw(app.now, &busy);
+		gfx_end();
+		SDL_GL_SwapWindow(app.win);
+		app.dirty = false;
+		if (!shown) { shown = true; plat_ready(NULL); }
+	}
+
+	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
+	app_save_positions();
+	SDL_HideWindow(app.win); /* feels instant; tidying up follows */
+	while (app.ndocs) doc_close(app.docs[--app.ndocs]);
+	view_quit();
+	ui_quit();
+	gfx_quit();
+	work_quit();
+	SDL_DestroyWindow(app.win);
+	SDL_Quit();
+	return 0;
+}

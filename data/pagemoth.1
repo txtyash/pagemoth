@@ -1,0 +1,224 @@
+.TH PAGEMOTH 1 "" "pagemoth 0.1.0"
+.SH NAME
+pagemoth \- quiet, keyboard\-driven PDF reader
+.SH SYNOPSIS
+.B pagemoth
+.RI [ options ] " " [ file ...]
+.SH DESCRIPTION
+Opens each file in a tab and returns to the shell at once.
+Without files, the finder opens with what you read last.
+Documents reopen where you left them. Files are reloaded when they change on disk.
+Besides PDF, EPUB, CBZ and XPS files can be read.
+.SH OPTIONS
+.TP
+\fB\-p\fR, \fB\-\-page\fR \fIN\fR
+Start the first file at page N.
+.TP
+\fB\-w\fR, \fB\-\-windows\fR
+Open one window per file instead of tabs.
+.TP
+\fB\-f\fR, \fB\-\-foreground\fR
+Stay attached to the terminal.
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fIFILE\fR
+Use another configuration file.
+.TP
+\fB\-\-theme\fR \fITHEME\fR
+One of auto, light or dark.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Show help.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Show the version.
+.SH KEYS
+A count can come before most keys, as in Vim: 5j, 42G, 3gt.
+Each entry shows the keys, then the command name used in the configuration file.
+.SS Move
+.TP
+\fBj  <Down>  <C\-e>\fR
+Scroll down. (\fIscroll\-down\fR)
+.TP
+\fBk  <Up>  <C\-y>\fR
+Scroll up. (\fIscroll\-up\fR)
+.TP
+\fBh  <Left>\fR
+Scroll left. (\fIscroll\-left\fR)
+.TP
+\fBl  <Right>\fR
+Scroll right. (\fIscroll\-right\fR)
+.TP
+\fBd  <C\-d>\fR
+Half a screen down. (\fIhalf\-down\fR)
+.TP
+\fBu  <C\-u>\fR
+Half a screen up. (\fIhalf\-up\fR)
+.TP
+\fB<Space>  <C\-f>  <PageDown>\fR
+One screen down. (\fIscreen\-down\fR)
+.TP
+\fB<S\-Space>  <C\-b>  <PageUp>\fR
+One screen up. (\fIscreen\-up\fR)
+.TP
+\fBJ\fR
+Next page. (\fInext\-page\fR)
+.TP
+\fBK\fR
+Previous page. (\fIprevious\-page\fR)
+.TP
+\fB0  \(ha\fR
+Left edge. (\fIleft\-edge\fR)
+.TP
+\fB$\fR
+Right edge. (\fIright\-edge\fR)
+.SS Jump
+.TP
+\fBgg  <Home>\fR
+First page, or page {n}. (\fIfirst\-page\fR)
+.TP
+\fBG  <End>\fR
+End, or page {n}. (\fIlast\-page\fR)
+.TP
+\fB%\fR
+Go to {n} percent. (\fIpercent\fR)
+.TP
+\fB]]\fR
+Next section. (\fInext\-section\fR)
+.TP
+\fB[[\fR
+Previous section. (\fIprevious\-section\fR)
+.TP
+\fBt\fR
+Find in contents. (\fIcontents\fR)
+.TP
+\fB<C\-o>  <A\-Left>  <BS>\fR
+Back to where you were. (\fIback\fR)
+.TP
+\fB<C\-i>  <Tab>  <A\-Right>\fR
+Forward again. (\fIforward\fR)
+.TP
+\fBm{a\-z}\fR
+Set a mark. (\fImark\fR)
+.TP
+\fB\(aq{a\-z}  \(ga{a\-z}\fR
+Go to a mark. (\fIgo\-to\-mark\fR)
+.TP
+\fBf\fR
+Follow a link by letters. (\fIfollow\-link\fR)
+.SS Search and select
+.TP
+\fB/\fR
+Search. (\fIsearch\fR)
+.TP
+\fB?\fR
+Search backwards. (\fIsearch\-back\fR)
+.TP
+\fBn\fR
+Next match. (\fInext\-match\fR)
+.TP
+\fBN\fR
+Previous match. (\fIprevious\-match\fR)
+.TP
+\fB<Esc>\fR
+Clear search and selection. (\fIclear\fR)
+.TP
+\fBv\fR
+Select text with Vim motions. (\fIselect\fR)
+.TP
+\fBV\fR
+Select whole lines. (\fIselect\-lines\fR)
+.TP
+\fBy  <C\-c>\fR
+Copy the selection. (\fIcopy\fR)
+.TP
+\fB*\fR
+Search for the selection. (\fIsearch\-selection\fR)
+.SS View
+.TP
+\fB+  =  <C\-=>  <C\-+>  zi\fR
+Zoom in. (\fIzoom\-in\fR)
+.TP
+\fB\-  <C\-\->  zo\fR
+Zoom out. (\fIzoom\-out\fR)
+.TP
+\fBzz  <C\-0>\fR
+Zoom to 100%, or {n}%. (\fIzoom\-reset\fR)
+.TP
+\fBs  zw\fR
+Fit width. (\fIfit\-width\fR)
+.TP
+\fBa  zp\fR
+Fit page. (\fIfit\-page\fR)
+.TP
+\fBc  zc\fR
+Fit text, hiding margins. (\fIfit\-text\fR)
+.TP
+\fBi\fR
+Switch dark and light pages. (\fIinvert\fR)
+.TP
+\fBI\fR
+Photos keep their colours. (\fIphotos\fR)
+.TP
+\fBD\fR
+One or two pages across. (\fItwo\-pages\fR)
+.TP
+\fBr\fR
+Rotate. (\fIrotate\fR)
+.TP
+\fB<F11>\fR
+Fullscreen. (\fIfullscreen\fR)
+.TP
+\fB:\fR
+Theme: follow the desktop. (\fItheme\-auto\fR)
+.TP
+\fB:\fR
+Theme: light. (\fItheme\-light\fR)
+.TP
+\fB:\fR
+Theme: dark. (\fItheme\-dark\fR)
+.SS Files
+.TP
+\fBo  <C\-p>\fR
+Find and open a file. (\fIopen\fR)
+.TP
+\fBb\fR
+Find an open tab. (\fItabs\fR)
+.TP
+\fB:\fR
+Run a command, or go to a page. (\fIcommands\fR)
+.TP
+\fBgt  <C\-Tab>\fR
+Next tab, or tab {n}. (\fInext\-tab\fR)
+.TP
+\fBgT  <C\-S\-Tab>\fR
+Previous tab. (\fIprevious\-tab\fR)
+.TP
+\fBx  <C\-w>\fR
+Close tab. (\fIclose\-tab\fR)
+.TP
+\fBX\fR
+Reopen the closed tab. (\fIreopen\-tab\fR)
+.TP
+\fBR  <F5>\fR
+Reload from disk. (\fIreload\fR)
+.TP
+\fBg?  <F1>\fR
+Show all keys. (\fIhelp\fR)
+.TP
+\fBq  ZZ  <C\-q>\fR
+Quit. (\fIquit\fR)
+.SS Selecting text
+After v, the motions h j k l w b e 0 $ { } gg G move the end of the selection,
+o swaps ends, y copies, * searches for the selection and Esc leaves.
+.SS Finder
+Type to filter; spaces separate terms. Ctrl\-J and Ctrl\-K, Ctrl\-N and Ctrl\-P, or the arrows move.
+Start with / or \(ti/ to browse folders. Ctrl\-X forgets a file, or closes a tab in the tab list.
+.SS Command line
+After :, type a page number, part of a command, or one of q, qa, noh, e FILE.
+.SH FILES
+.TP
+.I \(ti/.config/pagemoth/config
+Settings and key mappings. See the example installed in share/doc/pagemoth.
+.TP
+.I \(ti/.local/state/pagemoth/history
+Reading positions, marks and recent files.

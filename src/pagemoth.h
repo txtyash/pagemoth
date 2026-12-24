@@ -1,0 +1,367 @@
+/* pagemoth - a quiet, keyboard-driven PDF reader. AGPL-3.0-or-later. */
+#ifndef PAGEMOTH_H
+#define PAGEMOTH_H
+
+#include <SDL3/SDL.h>
+#include <mupdf/fitz.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Every variable GCC suspects here is either set before fz_try and untouched
+ * inside it, or reset in fz_catch. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wclobbered"
+#endif
+
+#define APP_NAME "pagemoth"
+#ifndef APP_VERSION
+#define APP_VERSION "0.0.0"
+#endif
+
+#define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define CLAMP(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
+#define PATH_CAP 4096
+
+typedef struct { float x0, y0, x1, y1; } Rect;
+typedef uint32_t Color; /* 0xRRGGBBAA */
+
+static inline bool rect_has(Rect r, float x, float y) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; }
+static inline Rect rect_grow(Rect r, float d) { return (Rect){r.x0 - d, r.y0 - d, r.x1 + d, r.y1 + d}; }
+static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static inline Color with_alpha(Color c, float a) { return (c & ~0xffu) | (Color)((c & 0xff) * CLAMP(a, 0.f, 1.f) + .5f); }
+
+/* ---- util.c: memory, strings, growable arrays, UTF-8, paths ---- */
+void *xcalloc(size_t n, size_t size);
+void *xrealloc(void *p, size_t size);
+char *xstrdup(const char *s);
+#define VEC_PUSH(v, n, cap, item) do { \
+	if ((n) == (cap)) { (cap) = (cap) ? (cap) * 2 : 16; (v) = xrealloc((v), (size_t)(cap) * sizeof *(v)); } \
+	(v)[(n)++] = (item); } while (0)
+int utf8_decode(const char *s, uint32_t *cp); /* bytes consumed; 0 at end; invalid bytes give U+FFFD */
+int utf8_encode(uint32_t cp, char out[4]);
+uint32_t fold_char(uint32_t cp); /* simple lowercase plus quote/dash folding */
+bool parse_color(const char *s, Color *out);
+void path_tilde(const char *path, char *out, size_t cap); /* abbreviate $HOME to ~ */
+void path_expand(const char *path, char *out, size_t cap); /* expand leading ~ */
+const char *path_base(const char *path);
+
+/* ---- platform.c ---- */
+void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap); /* .../pagemoth */
+bool plat_mkdirs(const char *path);
+bool plat_realpath(const char *path, char out[PATH_CAP]);
+bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir);
+int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
+void plat_unlock(int handle);
+int plat_split(int n); /* become n processes; returns which one this is */
+bool plat_detach(void); /* give the shell back; false when it could not */
+void plat_ready(const char *error); /* tell the waiting shell we are up, or why not */
+bool plat_guess_dark(bool *dark); /* desktop files, for when no portal answers */
+typedef bool (*ScanFn)(void *user, const char *path, bool is_dir); /* return false to stop */
+void plat_scan(const char *root, int depth, ScanFn fn, void *user);
+
+/* ---- fuzzy.c ---- */
+#define FUZZY_MAX_HITS 64
+/* Higher is better, negative means no match. Space separates terms, all of
+ * which must match. pos receives matched byte offsets when not NULL. */
+int fuzzy_match(const char *query, const char *text, int *pos, int *npos);
+
+/* ---- config.c ---- */
+enum { THEME_AUTO, THEME_LIGHT, THEME_DARK };
+enum { FIT_NONE, FIT_WIDTH, FIT_PAGE, FIT_CONTENT };
+typedef struct {
+	int theme, default_fit;
+	bool keep_images, animations, kinetic, watch;
+	float scroll_speed, ui_scale;
+	Color paper, dark_bg, dark_fg, accent;
+	char **search_dirs; int nsearch, csearch;
+	char *errors[8]; int nerrors;
+} Config;
+extern Config cfg;
+void config_load(const char *path); /* NULL for the default location */
+
+/* ---- history.c ---- */
+typedef struct {
+	char *path, *title;
+	int64_t opened;      /* unix seconds */
+	int page, npages;
+	float yfrac, x, zoom; /* zoom is relative to 100% */
+	int fit, rot, spread;
+	struct { int page; float yfrac; } marks[26]; /* page < 0 when unset */
+} HistEntry;
+extern HistEntry *hist;
+extern int nhist;
+extern int hist_win_w, hist_win_h;
+void hist_load(void);
+void hist_save(void); /* merges with what other windows saved */
+HistEntry *hist_find(const char *path);
+HistEntry *hist_touch(const char *path); /* find or create; marks it for saving */
+void hist_remove(const char *path);
+void hist_set_file(const char *path); /* tests */
+
+/* ---- gfx.c ---- */
+enum { FONT_REGULAR, FONT_BOLD };
+enum { BLEND_NORMAL, BLEND_MULTIPLY, BLEND_SCREEN };
+bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error);
+void gfx_quit(void);
+void gfx_begin(int w, int h, Color clear, float dark, bool keep_photos, Color paper, Color bg, Color fg);
+void gfx_end(void);
+void gfx_blend(int mode);
+void gfx_clip(const Rect *r); /* NULL to clear */
+void gfx_rect(Rect r, float radius, Color c);
+void gfx_border(Rect r, float radius, float width, Color c);
+void gfx_shadow(Rect r, float radius, float blur, Color c);
+void gfx_paper(Rect r, float alpha);
+void gfx_page_tex(unsigned tex, Rect r, float u1, float v1, int rot, float alpha);
+unsigned gfx_tex_new(int w, int h);
+void gfx_tex_upload(unsigned tex, int w, int h, const uint8_t *rgba);
+void gfx_tex_free(unsigned tex);
+float gfx_text(int font, float size, float x, float y, Color c, const char *s); /* y is the baseline; returns end x */
+float gfx_text_hl(int font, float size, float x, float y, Color c, Color hl, const char *s, const int *pos, int npos);
+float gfx_text_width(int font, float size, const char *s);
+/* Draws s cut to maxw with an ellipsis, at the start when keep_end is set. */
+float gfx_text_fit(int font, float size, float x, float y, float maxw, bool keep_end, Color c, const char *s);
+
+/* ---- doc.c: documents and background work ---- */
+#define TILE 512
+enum { DOC_OPENING, DOC_READY, DOC_FAILED, DOC_LOCKED };
+enum { ST_NONE, ST_READY, ST_FAILED };
+
+typedef struct { Rect r; char *uri; int page; float x, y; } Link; /* page < 0: external uri */
+typedef struct { uint16_t x0, y0, x1, y1; uint32_t cp : 21, eol : 1, eob : 1; } Char;
+typedef struct { float unit; int n; Char ch[]; } PageText;
+typedef struct { int a, b; } Range; /* inclusive character range */
+typedef struct { char *title; int level, page; float y; } TocItem;
+
+typedef struct {
+	float w, h, ox, oy; /* unrotated size and origin, points */
+	float lx, ly;       /* layout position of the (rotated) page */
+	int row;
+	int state;
+	fz_display_list *list;
+	Link *links; int nlinks;
+	Rect *photos; int nphotos; /* image areas that keep their colours */
+	Rect content;
+	unsigned preview; int pw, ph;
+	double shown; /* when the preview arrived, for the fade */
+	uint64_t used;
+	PageText *text;
+	Range *hits; int nhits;
+} Page;
+
+typedef struct { int page; float yfrac; } Pos;
+typedef struct { int page, ch; } TextPos;
+
+typedef struct Doc {
+	SDL_AtomicInt refs, dead;
+	SDL_Mutex *lock; /* guards fz */
+	fz_document *fz;
+	char *path, *title, *password;
+	char error[256];
+	int state;
+	int64_t mtime, size;
+	struct Doc *replaces; /* set while reloading; holds a reference */
+	Page *pages; int npages;
+	TocItem *toc; int ntoc;
+
+	/* view: x is the document point at the viewport centre, y at its top */
+	double x, y, s, tx, ty, ts, vx, vy;
+	float anchor_x, anchor_y;
+	int fit, rot, spread; /* spread: 0 single, 1 pairs, 2 pairs with cover */
+	float total_h, max_w;
+	int *rows; int nrows; /* first page of each row, plus sentinel */
+	bool placed;
+	Pos start; float start_x, start_zoom; bool has_start;
+	Pos *jumps; int njumps, cjumps, ijump;
+	Pos marks[26];
+
+	/* search */
+	int hits_total; bool searching;
+	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
+	/* selection */
+	bool has_sel; TextPos sel_a, sel_b;
+	/* last change seen on disk, waiting to settle */
+	int64_t seen_mtime, seen_size;
+} Doc;
+
+enum { MSG_OPENED, MSG_OPEN_FAILED, MSG_LOCKED, MSG_TOC, MSG_PAGE, MSG_TILE, MSG_TEXT, MSG_HITS, MSG_SEARCH_END, MSG_FILES };
+typedef struct Msg {
+	struct Msg *next;
+	int type;
+	Doc *doc;
+	int page;
+	/* page */
+	fz_display_list *list; Link *links; int nlinks; Rect *photos; int nphotos; Rect content;
+	uint8_t *px; int w, h; bool ok;
+	/* tile */
+	float scale; int rot, tx, ty;
+	/* text, search */
+	PageText *text; Range *hits; int nhits; int gen;
+	/* toc, files */
+	TocItem *toc; int ntoc;
+	char **files; int nfiles;
+} Msg;
+
+typedef struct { int kind; Doc *doc; int page; float scale; int rot, tx, ty; } Want;
+enum { WANT_PAGE, WANT_TILE, WANT_TEXT };
+
+extern fz_context *main_ctx;
+bool work_init(void);
+void work_quit(void);
+void work_want(const Want *w, int n); /* replaces the previous wish list */
+Msg *work_next(int max_uploads, int *uploads); /* next finished message, or NULL */
+bool work_pending(void);
+void msg_free(Msg *m);
+Doc *doc_open(const char *path, const char *password, Doc *replaces);
+void doc_ref(Doc *d);
+void doc_unref(Doc *d, fz_context *ctx);
+void doc_close(Doc *d);
+void doc_evict_page(Page *p);
+void doc_take_page(Msg *m); /* moves the result into the document */
+void doc_take_text(Msg *m);
+void search_start(Doc *d, const char *query, int from_page, int dir, int gen);
+void scan_start(void);
+PageText *text_from_stext(fz_context *ctx, fz_stext_page *st, float w, float h, float ox, float oy);
+int text_find(const PageText *t, const uint32_t *q, int nq, bool exact, Range **out);
+static inline Rect char_rect(const PageText *t, int i) {
+	const Char *c = &t->ch[i];
+	return (Rect){c->x0 * t->unit, c->y0 * t->unit, c->x1 * t->unit, c->y1 * t->unit};
+}
+
+/* ---- view.c: layout, camera, page drawing ---- */
+extern int vw, vh;       /* viewport, pixels */
+extern float dpi;        /* interface scale */
+void view_layout(Doc *d, bool keep_position);
+void view_place(Doc *d); /* first placement after opening */
+void view_resize(Doc *d);
+bool view_step(Doc *d, double dt); /* true while moving */
+void view_draw(Doc *d, double now, bool *busy);
+void view_wants(Doc *d);
+void view_forget(Doc *d); /* drop cached tiles */
+void view_tile(const Msg *m, double now);
+void view_scroll(Doc *d, double dx_px, double dy_px, bool direct);
+void view_zoom(Doc *d, double scale, float ax, float ay);
+void view_fit(Doc *d, int fit);
+void view_goto(Doc *d, Pos p, bool record);
+void view_goto_y(Doc *d, double y);
+void view_reveal(Doc *d, int page, Rect r); /* page-space rect */
+Pos view_pos(const Doc *d);          /* what is at the top, from targets */
+int view_page(const Doc *d);         /* page being read */
+void view_step_page(Doc *d, int n);
+void view_push_jump(Doc *d);
+void view_jump(Doc *d, int dir);
+void view_rotate(Doc *d, int quarter);
+void view_stop(Doc *d);
+double view_zoom100(void);           /* pixels per point at 100% */
+Rect view_page_rect(const Doc *d, int page); /* pixels, now */
+Rect view_to_px(const Doc *d, int page, Rect r); /* page space to pixels */
+bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y); /* nearest page */
+double view_max_y(const Doc *d);
+void page_size(const Doc *d, int page, float *w, float *h); /* rotated */
+void view_quit(void);
+
+/* ---- text selection (select.c) ---- */
+int text_nearest(const PageText *t, float x, float y, float *dist);
+void sel_word(const PageText *t, int i, int *a, int *b);
+void sel_line(const PageText *t, int i, int *a, int *b);
+char *sel_copy(Doc *d); /* malloc'd UTF-8 */
+int sel_rects(const PageText *t, int a, int b, Rect *out, int cap); /* one per line */
+void sel_range(const Doc *d, TextPos *lo, TextPos *hi);
+/* Moves p by a Vim motion; false when the next page's text is not loaded yet. */
+bool sel_motion(Doc *d, TextPos *p, char motion, int count);
+
+/* ---- app.c: state, commands, input ---- */
+enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP };
+typedef struct {
+	SDL_Window *win;
+	int mode;
+	Doc **docs; int ndocs, cdocs, cur;
+	double now;
+	bool quit, dirty, fullscreen;
+	bool system_dark; int theme; /* THEME_* override */
+	float dark; /* animated 0..1 */
+	/* pending keys */
+	char pending[32]; int count;
+	/* search */
+	char query[256]; bool search_back; int search_gen; Pos search_from; bool search_jump;
+	/* hints */
+	char hint[4]; bool hints_all;
+	/* hover, for the link target line */
+	const char *hover_uri;
+	/* timers for things that fade */
+	double pill_until, tabs_until, toast_until;
+	char toast[256];
+	float mouse_x, mouse_y; bool mouse_in;
+	bool visual_line;
+	double density; /* window units to pixels */
+	struct { int code; float dx, dy; } hold; /* scroll key being held */
+	bool drag_scrollbar;
+} App;
+extern App app;
+static inline Doc *cur_doc(void) { return app.ndocs ? app.docs[app.cur] : NULL; }
+
+typedef struct { const char *name, *help; void (*fn)(int count, char arg); int group; bool palette; } Command;
+typedef struct { char *keys; const Command *cmd; } Binding;
+extern const Command commands[]; extern const int ncommands;
+extern Binding *binds; extern int nbinds;
+extern const char *const group_names[]; extern const int ngroups;
+const char *bind_error(const char *keys, const char *command); /* NULL when fine */
+bool bind_remove(const char *keys);
+void binds_default(void);
+const char *binds_for(const Command *c, char *out, size_t cap); /* "j  <Down>" */
+void cmd_run(const Command *c, int count, char arg);
+const Command *cmd_find(const char *name);
+
+void app_event(const SDL_Event *e);
+bool app_step(double dt);
+void app_message(Msg *m);
+void app_open(const char *path, bool focus);
+void app_focus(int i);
+void app_close_tab(int i);
+void app_toast(const char *fmt, ...) SDL_PRINTF_VARARG_FUNC(1);
+void app_note_positions(void); /* into history, not yet to disk */
+void app_save_positions(void);
+void app_check_files(void);
+void app_search(const char *query, bool live);
+void app_search_done(bool keep);
+void app_refresh_theme(void);
+void app_goto_page_number(int n);
+double app_deadline(void); /* when something next fades or needs a look */
+void app_error_toast(void);
+
+/* ---- ui.c: everything drawn over the page ---- */
+enum { FIND_FILES, FIND_TABS, FIND_TOC, FIND_COMMANDS, FIND_PASSWORD };
+typedef struct {
+	Color canvas, panel, border, text, dim, faint, accent, sel;
+} Theme;
+extern Theme theme;
+void ui_theme(float dark);
+void ui_draw(double now, bool *busy);
+bool ui_step(double dt); /* true while animating */
+void ui_find(int kind);
+void ui_find_close(void);
+void ui_find_files(char **files, int n, bool done);
+bool ui_find_key(const SDL_KeyboardEvent *k);
+void ui_find_text(const char *s);
+bool ui_find_mouse(float x, float y, bool click, float wheel);
+bool ui_find_is(int kind);
+int ui_tab_at(float x, float y);
+Rect ui_scrollbar(const Doc *d); /* the thumb */
+int ui_hint_count(void);
+void ui_hints_build(Doc *d);
+const Link *ui_hint_match(const char *typed, bool *partial);
+void ui_quit(void);
+bool ui_help_key(const SDL_KeyboardEvent *k);
+void ui_help_scroll(float d);
+void ui_help_reset(void);
+
+/* single-line text field, shared by search and the finder */
+typedef struct { char buf[1024]; int len, cur; } Field;
+void field_set(Field *f, const char *s);
+bool field_text(Field *f, const char *s);
+bool field_key(Field *f, const SDL_KeyboardEvent *k); /* true when the text changed */
+extern Field search_field;
+
+#endif

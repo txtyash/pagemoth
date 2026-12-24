@@ -1,0 +1,8 @@
+complete -c pagemoth -s p -l page -x -d 'Start at this page'
+complete -c pagemoth -s w -l windows -d 'One window per file'
+complete -c pagemoth -s f -l foreground -d 'Stay attached to the terminal'
+complete -c pagemoth -s c -l config -r -d 'Use another config file'
+complete -c pagemoth -l theme -x -a 'auto light dark' -d 'Colour theme'
+complete -c pagemoth -s h -l help -d 'Show help'
+complete -c pagemoth -s V -l version -d 'Show the version'
+complete -c pagemoth -f -a '(__fish_complete_suffix .pdf; __fish_complete_suffix .epub; __fish_complete_suffix .cbz)'

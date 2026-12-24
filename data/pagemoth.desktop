@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Pagemoth
+GenericName=PDF Viewer
+Comment=Read PDF files from the keyboard, without clutter
+Exec=pagemoth %F
+TryExec=pagemoth
+Icon=pagemoth
+Terminal=false
+Categories=Office;Viewer;
+Keywords=pdf;epub;cbz;xps;document;book;reader;viewer;vim;
+MimeType=application/pdf;application/x-pdf;application/epub+zip;application/vnd.comicbook+zip;application/x-cbz;application/oxps;application/vnd.ms-xpsdocument;
+StartupNotify=true
+StartupWMClass=pagemoth
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=Find a File
+Exec=pagemoth

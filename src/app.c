@@ -1,0 +1,1257 @@
+/* Commands, key bindings, mouse input and tabs. */
+#include "pagemoth.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+App app;
+Field search_field;
+Binding *binds; int nbinds;
+static int cbinds;
+
+/* ---- small helpers ---- */
+
+static void show_pill(void) { app.pill_until = app.now + 1.4; app.dirty = true; }
+static void show_tabs(void) { if (app.ndocs > 1) app.tabs_until = app.now + 1.6; app.dirty = true; }
+
+static Doc *ready(void)
+{
+	Doc *d = cur_doc();
+	return d && d->state == DOC_READY && d->placed ? d : NULL;
+}
+
+void app_toast(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	SDL_vsnprintf(app.toast, sizeof app.toast, fmt, ap);
+	va_end(ap);
+	app.toast_until = app.now + 2.2;
+	app.dirty = true;
+}
+
+static bool is_dark(void) { return app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK; }
+
+void app_refresh_theme(void)
+{
+	SDL_SystemTheme t = SDL_GetSystemTheme();
+	bool dark = false;
+	if (t == SDL_SYSTEM_THEME_UNKNOWN) plat_guess_dark(&dark);
+	else dark = t == SDL_SYSTEM_THEME_DARK;
+	if (dark != app.system_dark) app.dirty = true;
+	app.system_dark = dark;
+}
+
+static void set_mode(int mode)
+{
+	if (app.mode == mode) return;
+	app.mode = mode;
+	app.pending[0] = 0; app.count = 0; app.hold.code = 0;
+	if (mode == MODE_SEARCH || mode == MODE_FINDER) SDL_StartTextInput(app.win);
+	else SDL_StopTextInput(app.win);
+	app.dirty = true;
+}
+
+static void update_title(void)
+{
+	Doc *d = cur_doc();
+	char t[512];
+	if (d) SDL_snprintf(t, sizeof t, "%s - " APP_NAME, path_base(d->path));
+	SDL_SetWindowTitle(app.win, d ? t : APP_NAME);
+}
+
+/* ---- search ---- */
+
+static void clear_hits(Doc *d)
+{
+	for (int i = 0; i < d->npages && d->pages; i++) { free(d->pages[i].hits); d->pages[i].hits = NULL; d->pages[i].nhits = 0; }
+	d->hits_total = 0; d->searching = false; d->cur_page = -1; d->cur_hit = 0;
+	app.dirty = true;
+}
+
+static Rect hit_rect(const Page *p, int i)
+{
+	Rect r = {0};
+	if (p->text && p->hits[i].b < p->text->n) sel_rects(p->text, p->hits[i].a, p->hits[i].b, &r, 1);
+	return r;
+}
+
+static void go_to_hit(Doc *d, int page, int hit)
+{
+	d->cur_page = page; d->cur_hit = hit;
+	view_reveal(d, page, hit_rect(&d->pages[page], hit));
+	if (app.mode != MODE_SEARCH) show_pill();
+}
+
+static float hit_y(const Doc *d, int page, int hit) /* fraction of the page, unrotated */
+{
+	return hit_rect(&d->pages[page], hit).y0 / d->pages[page].h;
+}
+
+/* First hit on this page past the search origin, or any when wrapped. */
+static bool jump_on_page(Doc *d, int page, bool any)
+{
+	const Page *p = &d->pages[page];
+	for (int k = 0; k < p->nhits; k++) {
+		int i = app.search_back ? p->nhits - 1 - k : k;
+		if (!any && page == app.search_from.page) {
+			float y = hit_y(d, page, i);
+			if (app.search_back ? y >= app.search_from.yfrac : y < app.search_from.yfrac - .002f) continue;
+		}
+		go_to_hit(d, page, i);
+		app.search_jump = false;
+		return true;
+	}
+	return false;
+}
+
+void app_search(const char *query, bool live)
+{
+	Doc *d = ready();
+	if (!d) return;
+	clear_hits(d);
+	SDL_strlcpy(app.query, query, sizeof app.query);
+	app.search_gen++;
+	app.search_jump = true;
+	(void)live;
+	if (!*query) { search_start(NULL, "", 0, 1, app.search_gen); return; }
+	d->searching = true;
+	search_start(d, query, app.search_from.page, app.search_back ? -1 : 1, app.search_gen);
+}
+
+void app_search_done(bool keep)
+{
+	Doc *d = ready();
+	set_mode(MODE_NORMAL);
+	if (!d) return;
+	if (!keep) {
+		app.search_gen++;
+		search_start(NULL, "", 0, 1, app.search_gen);
+		clear_hits(d);
+		view_goto(d, app.search_from, false);
+	} else {
+		show_pill();
+		if (*app.query && !d->searching && !d->hits_total) app_toast("No matches for \xe2\x80\x9c%s\xe2\x80\x9d", app.query);
+	}
+}
+
+static void next_hit(Doc *d, int dir)
+{
+	if (!d->hits_total) {
+		if (*app.query && !d->searching) {
+			app.search_from = view_pos(d);
+			app_search(app.query, false); /* another tab, or cleared earlier */
+		}
+		return;
+	}
+	int page = d->cur_page, hit = d->cur_hit;
+	bool visible = false;
+	if (page >= 0) {
+		Rect r = view_to_px(d, page, hit_rect(&d->pages[page], hit));
+		double off = (d->y - d->ty) * d->s; /* judge by where the view is heading */
+		visible = r.y1 + off > 0 && r.y0 + off < vh;
+	}
+	if (!visible) { /* scrolled away: continue from what is on screen */
+		Pos at = view_pos(d);
+		page = at.page;
+		hit = dir > 0 ? -1 : d->pages[page].nhits;
+		const Page *p = &d->pages[page];
+		for (int i = 0; i < p->nhits; i++) {
+			if (dir > 0 && hit_y(d, page, i) < at.yfrac) hit = i;
+			if (dir < 0 && hit_y(d, page, i) >= at.yfrac) { hit = i; break; }
+		}
+	}
+	hit += dir;
+	for (int i = 0; i <= d->npages; i++) {
+		if (hit >= 0 && hit < d->pages[page].nhits) {
+			go_to_hit(d, page, hit);
+			return;
+		}
+		page += dir;
+		if (page < 0 || page >= d->npages) {
+			page = (page + d->npages) % d->npages;
+			if (!d->searching) app_toast(dir > 0 ? "Search continued from the top" : "Search continued from the bottom");
+		}
+		hit = dir > 0 ? 0 : d->pages[page].nhits - 1;
+	}
+}
+
+/* ---- tabs and files ---- */
+
+static struct { char *path; } closed[16];
+static int nclosed;
+
+static void remember(Doc *d)
+{
+	if (d->state != DOC_READY || !d->placed) return;
+	Pos at = view_pos(d);
+	HistEntry *e = hist_touch(d->path);
+	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
+	e->x = (float)d->tx; e->zoom = (float)(d->ts / view_zoom100());
+	e->fit = d->fit; e->rot = d->rot; e->spread = d->spread;
+	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
+	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
+}
+
+void app_note_positions(void) { for (int i = 0; i < app.ndocs; i++) remember(app.docs[i]); }
+
+void app_save_positions(void)
+{
+	app_note_positions();
+	hist_save();
+}
+
+void app_focus(int i)
+{
+	if (!app.ndocs) { app.cur = 0; update_title(); app.dirty = true; return; }
+	if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
+	app.cur = CLAMP(i, 0, app.ndocs - 1);
+	Doc *d = cur_doc();
+	if (d->placed) view_resize(d);
+	app.hover_uri = NULL;
+	update_title();
+	show_tabs();
+	show_pill();
+	if (d->state == DOC_LOCKED && app.mode != MODE_FINDER) { ui_find(FIND_PASSWORD); }
+}
+
+void app_open(const char *arg, bool focus)
+{
+	char expanded[PATH_CAP], path[PATH_CAP];
+	path_expand(arg, expanded, sizeof expanded);
+	bool dir = false;
+	if (!plat_realpath(expanded, path) || !plat_stat(path, NULL, NULL, &dir)) { app_toast("No such file: %s", expanded); return; }
+	if (dir) { app_toast("%s is a folder", path_base(path)); return; }
+	for (int i = 0; i < app.ndocs; i++)
+		if (!strcmp(app.docs[i]->path, path)) { if (focus) app_focus(i); return; }
+	Doc *d = doc_open(path, NULL, NULL);
+	HistEntry *e = hist_find(path);
+	if (e) {
+		d->start = (Pos){e->page, e->yfrac};
+		d->start_x = e->x; d->start_zoom = e->zoom;
+		d->has_start = true;
+		if (e->fit >= 0) d->fit = e->fit;
+		d->rot = e->rot; d->spread = e->spread;
+		for (int i = 0; i < 26; i++) { d->marks[i].page = e->marks[i].page; d->marks[i].yfrac = e->marks[i].yfrac; }
+	}
+	VEC_PUSH(app.docs, app.ndocs, app.cdocs, d);
+	if (focus) app_focus(app.ndocs - 1);
+}
+
+void app_close_tab(int i)
+{
+	if (i < 0 || i >= app.ndocs) return;
+	Doc *d = app.docs[i];
+	if (d->state == DOC_READY) {
+		remember(d);
+		hist_save();
+		if (nclosed == COUNT(closed)) { free(closed[0].path); memmove(closed, closed + 1, sizeof closed - sizeof *closed); nclosed--; }
+		closed[nclosed++].path = xstrdup(d->path);
+	}
+	memmove(app.docs + i, app.docs + i + 1, (size_t)(--app.ndocs - i) * sizeof *app.docs);
+	doc_close(d);
+	if (app.cur > i || app.cur == app.ndocs) app.cur = MAX(0, app.cur - 1);
+	app_focus(app.cur);
+	if (!app.ndocs) ui_find(FIND_FILES);
+}
+
+void app_check_files(void)
+{
+	if (!cfg.watch) return;
+	for (int i = 0; i < app.ndocs; i++) {
+		Doc *d = app.docs[i];
+		int64_t mtime, size;
+		if ((d->state != DOC_READY && d->state != DOC_FAILED) || !plat_stat(d->path, &mtime, &size, NULL)) continue;
+		if (mtime == d->mtime && size == d->size) continue;
+		bool settled = mtime == d->seen_mtime && size == d->seen_size && size > 0;
+		d->seen_mtime = mtime; d->seen_size = size;
+		if (!settled) continue; /* still being written */
+		d->mtime = mtime; d->size = size;
+		Doc *n = doc_open(d->path, d->password, d); /* swapped in once it has opened */
+		doc_unref(n, main_ctx); /* the opener's messages keep it alive */
+	}
+}
+
+static void swap_reloaded(Doc *n)
+{
+	Doc *old = n->replaces;
+	for (int i = 0; i < app.ndocs; i++) {
+		if (app.docs[i] != old) continue;
+		n->fit = old->fit; n->rot = old->rot; n->spread = old->spread;
+		if (old->placed) {
+			n->start = view_pos(old); n->has_start = true;
+			n->start_x = (float)old->tx; n->start_zoom = (float)(old->ts / view_zoom100());
+		}
+		memcpy(n->marks, old->marks, sizeof n->marks);
+		n->jumps = old->jumps; n->njumps = old->njumps; n->cjumps = old->cjumps; n->ijump = old->ijump;
+		old->jumps = NULL; old->njumps = old->cjumps = old->ijump = 0;
+		bool searched = old->hits_total > 0;
+		doc_ref(n); /* the tab's own reference */
+		app.docs[i] = n;
+		n->state = DOC_READY;
+		view_place(n);
+		if (i == app.cur) {
+			if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
+			app.hover_uri = NULL;
+			if (searched) { app.search_from = view_pos(n); app_search(app.query, false); app.search_jump = false; }
+			app_toast("Reloaded");
+		}
+		n->replaces = NULL;
+		doc_close(old);
+		doc_unref(old, main_ctx);
+		return;
+	}
+	SDL_SetAtomicInt(&n->dead, 1); /* its tab was closed meanwhile */
+}
+
+static bool is_open(const Doc *d)
+{
+	for (int i = 0; i < app.ndocs; i++) if (app.docs[i] == d) return true;
+	return false;
+}
+
+void app_message(Msg *m)
+{
+	Doc *d = m->doc;
+	app.dirty = true;
+	if (m->type == MSG_FILES) {
+		ui_find_files(m->files, m->nfiles, m->ok);
+		m->files = NULL; m->nfiles = 0;
+		msg_free(m);
+		return;
+	}
+	if (d->replaces && m->type == MSG_OPENED) { swap_reloaded(d); msg_free(m); return; }
+	if (d->replaces || !is_open(d)) { msg_free(m); return; } /* closed, or a reload that failed */
+	switch (m->type) {
+	case MSG_OPENED: {
+		d->state = DOC_READY;
+		view_place(d);
+		HistEntry *e = hist_touch(d->path);
+		e->opened = (int64_t)time(NULL);
+		remember(d);
+		hist_save();
+		if (d == cur_doc()) { if (ui_find_is(FIND_PASSWORD)) ui_find_close(); show_pill(); }
+		break;
+	}
+	case MSG_OPEN_FAILED: d->state = DOC_FAILED; break;
+	case MSG_LOCKED:
+		d->state = DOC_LOCKED;
+		if (d == cur_doc() && !ui_find_is(FIND_PASSWORD)) ui_find(FIND_PASSWORD);
+		if (d->password) app_toast("Wrong password");
+		break;
+	case MSG_TOC: d->toc = m->toc; d->ntoc = m->ntoc; m->toc = NULL; m->ntoc = 0; break;
+	case MSG_PAGE: {
+		Page *p = &d->pages[m->page];
+		if (p->state != ST_NONE) break;
+		doc_take_page(m);
+		if (m->px) {
+			p->pw = m->w; p->ph = m->h;
+			p->preview = gfx_tex_new(m->w, m->h);
+			gfx_tex_upload(p->preview, m->w, m->h, m->px);
+			p->shown = app.now;
+		}
+		if (d->fit == FIT_CONTENT && d->placed && m->page == view_page(d)) view_resize(d);
+		break;
+	}
+	case MSG_TILE: view_tile(m, app.now); break;
+	case MSG_TEXT: doc_take_text(m); break;
+	case MSG_HITS:
+		if (m->gen != app.search_gen) break;
+		free(d->pages[m->page].hits);
+		d->pages[m->page].hits = m->hits; d->pages[m->page].nhits = m->nhits;
+		d->hits_total += m->nhits;
+		m->hits = NULL;
+		if (app.search_jump && d == cur_doc()) jump_on_page(d, m->page, false);
+		break;
+	case MSG_SEARCH_END:
+		if (m->gen != app.search_gen) break;
+		d->searching = false;
+		if (app.search_jump && d == cur_doc()) {
+			bool found = false;
+			for (int k = 0; k < d->npages && !found; k++) found = jump_on_page(d, app.search_back ? d->npages - 1 - k : k, true);
+			app.search_jump = false;
+			if (!found && app.mode != MODE_SEARCH) app_toast("No matches for \xe2\x80\x9c%s\xe2\x80\x9d", app.query);
+		}
+		break;
+	}
+	msg_free(m);
+}
+
+/* ---- commands ---- */
+
+#define N MAX(n, 1)
+#define DOC Doc *d = ready(); if (!d) return; (void)n; (void)c
+#define APP (void)n; (void)c
+static float line_px(void) { return 70 * dpi / cfg.ui_scale * cfg.scroll_speed; }
+
+static void c_down(int n, char c) { DOC; view_scroll(d, 0, line_px() * N, false); show_pill(); }
+static void c_up(int n, char c) { DOC; view_scroll(d, 0, -line_px() * N, false); show_pill(); }
+static void c_left(int n, char c) { DOC; view_scroll(d, -line_px() * N, 0, false); }
+static void c_right(int n, char c) { DOC; view_scroll(d, line_px() * N, 0, false); }
+static void c_half_down(int n, char c) { DOC; view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
+static void c_half_up(int n, char c) { DOC; view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
+static void c_full_down(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }
+static void c_full_up(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, -N); else view_scroll(d, 0, -vh * .92 * N, false); show_pill(); }
+static void c_next_page(int n, char c) { DOC; view_step_page(d, N); show_pill(); }
+static void c_prev_page(int n, char c) { DOC; view_step_page(d, -N); show_pill(); }
+static void c_left_edge(int n, char c) { DOC; view_scroll(d, -1e7, 0, false); }
+static void c_right_edge(int n, char c) { DOC; view_scroll(d, 1e7, 0, false); }
+
+void app_goto_page_number(int n)
+{
+	Doc *d = ready();
+	if (!d) return;
+	int page = CLAMP(n - 1, 0, d->npages - 1);
+	view_push_jump(d);
+	int row = d->pages[page].row;
+	if (d->fit == FIT_PAGE) { view_goto(d, (Pos){d->rows[row], 0}, false); float w, h; page_size(d, d->rows[row], &w, &h); view_goto_y(d, d->pages[page].ly - (vh / d->ts - h) / 2); }
+	else view_goto(d, (Pos){page, 0}, false);
+	show_pill();
+}
+static void c_first(int n, char c) { DOC; app_goto_page_number(N); }
+static void c_last(int n, char c)
+{
+	DOC;
+	if (n) { app_goto_page_number(n); return; }
+	view_push_jump(d);
+	view_goto_y(d, d->total_h);
+	show_pill();
+}
+static void c_percent(int n, char c) { DOC; if (n) { view_push_jump(d); view_goto_y(d, d->total_h * CLAMP(n, 0, 100) / 100.); show_pill(); } }
+static void c_back(int n, char c) { DOC; for (int i = 0; i < N; i++) view_jump(d, -1); show_pill(); }
+static void c_forward(int n, char c) { DOC; for (int i = 0; i < N; i++) view_jump(d, 1); show_pill(); }
+
+static double toc_y(const Doc *d, int i)
+{
+	const Page *p = &d->pages[d->toc[i].page];
+	return p->ly + (d->rot ? 0 : CLAMP(d->toc[i].y - p->oy, 0, p->h));
+}
+static void section(int dir)
+{
+	Doc *d = ready();
+	if (!d) return;
+	if (!d->ntoc) { app_toast("This document has no contents list"); return; }
+	double best = 0; bool found = false;
+	for (int i = 0; i < d->ntoc; i++) {
+		double y = MIN(toc_y(d, i), view_max_y(d));
+		if (dir > 0 ? y > d->ty + 3 && (!found || y < best) : y < d->ty - 3 && (!found || y > best)) { best = y; found = true; }
+	}
+	if (found) { view_push_jump(d); view_goto_y(d, best); show_pill(); }
+}
+static void c_next_section(int n, char c) { APP; for (int i = 0; i < N; i++) section(1); }
+static void c_prev_section(int n, char c) { APP; for (int i = 0; i < N; i++) section(-1); }
+
+static void c_mark(int n, char c) { DOC; if (c >= 'a' && c <= 'z') { d->marks[c - 'a'] = view_pos(d); app_toast("Mark %c set", c); } }
+static void c_to_mark(int n, char c)
+{
+	DOC;
+	if (c == '\'' || c == '`') { view_jump(d, -1); return; }
+	if (c < 'a' || c > 'z') return;
+	Pos p = d->marks[c - 'a'];
+	if (p.page < 0) app_toast("Mark %c is not set", c);
+	else { view_goto(d, p, true); show_pill(); }
+}
+
+static void zoom_by(double f, float x, float y)
+{
+	Doc *d = ready();
+	if (!d) return;
+	view_zoom(d, d->ts * f, x, y);
+}
+static void zoom_note(void) { Doc *d = ready(); if (d) app_toast("%d%%", (int)(d->ts / view_zoom100() * 100 + .5)); }
+static void c_zoom_in(int n, char c) { APP; zoom_by(pow(1.18, N), vw / 2.f, vh / 2.f); zoom_note(); }
+static void c_zoom_out(int n, char c) { APP; zoom_by(pow(1 / 1.18, N), vw / 2.f, vh / 2.f); zoom_note(); }
+static void c_zoom_100(int n, char c) { DOC; view_zoom(d, view_zoom100() * (n ? n / 100. : 1), vw / 2.f, vh / 2.f); zoom_note(); }
+static void c_fit_width(int n, char c) { DOC; view_fit(d, FIT_WIDTH); app_toast("Fit width"); }
+static void c_fit_page(int n, char c) { DOC; view_fit(d, FIT_PAGE); app_toast("Fit page"); }
+static void c_fit_content(int n, char c) { DOC; view_fit(d, FIT_CONTENT); app_toast("Fit text, margins hidden"); }
+static void c_rotate(int n, char c) { DOC; view_rotate(d, N); }
+static void c_spread(int n, char c)
+{
+	DOC;
+	static const char *const names[] = {"Single pages", "Two pages side by side", "Two pages, first one alone"};
+	Pos at = view_pos(d);
+	d->spread = (d->spread + 1) % 3;
+	view_layout(d, false);
+	if (d->fit != FIT_NONE) { d->ty = d->pages[at.page].ly; view_fit(d, d->fit); }
+	view_goto(d, at, false);
+	d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d->vy = 0;
+	app_toast("%s", names[d->spread]);
+}
+static void set_theme(int t) { app.theme = t; app.dirty = true; }
+static void c_invert(int n, char c)
+{
+	APP;
+	bool want = !is_dark();
+	/* Flipping back to what the desktop uses means following it again. */
+	set_theme(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
+}
+static void c_theme_auto(int n, char c) { APP; set_theme(THEME_AUTO); app_toast("Following the desktop theme"); }
+static void c_theme_light(int n, char c) { APP; set_theme(THEME_LIGHT); }
+static void c_theme_dark(int n, char c) { APP; set_theme(THEME_DARK); }
+static void c_images(int n, char c)
+{
+	APP;
+	cfg.keep_images = !cfg.keep_images;
+	app_toast(cfg.keep_images ? "Photos keep their colours" : "Photos follow the page");
+}
+static void c_fullscreen(int n, char c) { APP; app.fullscreen = !app.fullscreen; SDL_SetWindowFullscreen(app.win, app.fullscreen); }
+
+static void start_search(bool back)
+{
+	Doc *d = ready();
+	if (!d) return;
+	app.search_back = back;
+	app.search_from = view_pos(d);
+	field_set(&search_field, "");
+	view_push_jump(d);
+	set_mode(MODE_SEARCH);
+}
+static void c_search(int n, char c) { APP; start_search(false); }
+static void c_search_back(int n, char c) { APP; start_search(true); }
+static void c_next_hit(int n, char c) { DOC; for (int i = 0; i < N; i++) next_hit(d, app.search_back ? -1 : 1); }
+static void c_prev_hit(int n, char c) { DOC; for (int i = 0; i < N; i++) next_hit(d, app.search_back ? 1 : -1); }
+static void c_clear(int n, char c)
+{
+	DOC;
+	d->has_sel = false;
+	if (d->hits_total || d->searching) { app.search_gen++; search_start(NULL, "", 0, 1, app.search_gen); clear_hits(d); }
+	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+	app.toast_until = app.now;
+	app.dirty = true;
+}
+
+static bool enter_visual(Doc *d)
+{
+	if (d->has_sel) return true;
+	if (d->cur_page >= 0 && d->pages[d->cur_page].text) {
+		Range r = d->pages[d->cur_page].hits[d->cur_hit];
+		d->sel_a = (TextPos){d->cur_page, r.a};
+		d->sel_b = (TextPos){d->cur_page, r.b};
+		return d->has_sel = true;
+	}
+	int last = d->npages;
+	for (int i = view_pos(d).page; i < last; i++) {
+		const PageText *t = d->pages[i].text;
+		Rect pr = view_page_rect(d, i);
+		if (pr.y0 >= vh) break;
+		for (int k = 0; t && k < t->n; k++) {
+			Rect r = view_to_px(d, i, char_rect(t, k));
+			if (r.y0 < 0 || r.y1 > vh || t->ch[k].cp == ' ') continue;
+			d->sel_a = d->sel_b = (TextPos){i, k};
+			return d->has_sel = true;
+		}
+	}
+	app_toast("No selectable text here");
+	return false;
+}
+static void visual(bool line)
+{
+	Doc *d = ready();
+	if (!d) return;
+	if (app.mode == MODE_VISUAL && app.visual_line == line) { d->has_sel = false; set_mode(MODE_NORMAL); return; }
+	if (!enter_visual(d)) return;
+	app.visual_line = line;
+	set_mode(MODE_VISUAL);
+}
+static void c_visual(int n, char c) { APP; visual(false); }
+static void c_visual_line(int n, char c) { APP; visual(true); }
+static void c_copy(int n, char c)
+{
+	DOC;
+	if (!d->has_sel) { app_toast("Nothing selected"); return; }
+	char *s = sel_copy(d);
+	int chars = (int)SDL_utf8strlen(s);
+	if (SDL_SetClipboardText(s)) app_toast("Copied %d character%s", chars, chars == 1 ? "" : "s");
+	else app_toast("Copy failed: %s", SDL_GetError());
+	free(s);
+	d->has_sel = false;
+	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+}
+static void c_search_selection(int n, char c)
+{
+	DOC;
+	if (!d->has_sel) return;
+	char *s = sel_copy(d);
+	for (char *p = s; *p; p++) if (*p == '\n') *p = ' ';
+	if (strlen(s) < sizeof app.query) {
+		d->has_sel = false;
+		if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+		app.search_back = false;
+		app.search_from = view_pos(d);
+		app_search(s, false);
+	}
+	free(s);
+}
+
+static void c_hints(int n, char c)
+{
+	DOC;
+	ui_hints_build(d);
+	if (!ui_hint_count()) { app_toast("No links on screen"); return; }
+	app.hint[0] = 0;
+	set_mode(MODE_HINTS);
+}
+
+static void c_files(int n, char c) { APP; ui_find(FIND_FILES); }
+static void c_tabs(int n, char c) { APP; ui_find(FIND_TABS); }
+static void c_toc(int n, char c) { DOC; if (d->ntoc) ui_find(FIND_TOC); else app_toast("This document has no contents list"); }
+static void c_commands(int n, char c) { APP; ui_find(FIND_COMMANDS); }
+static void c_next_tab(int n, char c) { APP; if (app.ndocs) app_focus(n ? n - 1 : (app.cur + 1) % app.ndocs); }
+static void c_prev_tab(int n, char c) { APP; if (app.ndocs) app_focus((app.cur - N % app.ndocs + app.ndocs) % app.ndocs); }
+static void c_close_tab(int n, char c) { APP; app_close_tab(app.cur); }
+static void c_reopen(int n, char c)
+{
+	APP;
+	if (!nclosed) { app_toast("No closed tab to bring back"); return; }
+	char *p = closed[--nclosed].path;
+	app_open(p, true);
+	free(p);
+}
+static void c_reload(int n, char c)
+{
+	DOC;
+	plat_stat(d->path, &d->mtime, &d->size, NULL);
+	doc_unref(doc_open(d->path, d->password, d), main_ctx);
+}
+static void c_help(int n, char c) { APP; ui_help_reset(); set_mode(MODE_HELP); }
+static void c_quit(int n, char c) { APP; app.quit = true; }
+
+const char *const group_names[] = {"Move", "Jump", "Search and select", "View", "Files"};
+const int ngroups = COUNT(group_names);
+enum { G_MOVE, G_JUMP, G_FIND, G_VIEW, G_FILE };
+
+const Command commands[] = {
+	{"scroll-down", "Scroll down", c_down, G_MOVE, false},
+	{"scroll-up", "Scroll up", c_up, G_MOVE, false},
+	{"scroll-left", "Scroll left", c_left, G_MOVE, false},
+	{"scroll-right", "Scroll right", c_right, G_MOVE, false},
+	{"half-down", "Half a screen down", c_half_down, G_MOVE, false},
+	{"half-up", "Half a screen up", c_half_up, G_MOVE, false},
+	{"screen-down", "One screen down", c_full_down, G_MOVE, false},
+	{"screen-up", "One screen up", c_full_up, G_MOVE, false},
+	{"next-page", "Next page", c_next_page, G_MOVE, false},
+	{"previous-page", "Previous page", c_prev_page, G_MOVE, false},
+	{"left-edge", "Left edge", c_left_edge, G_MOVE, false},
+	{"right-edge", "Right edge", c_right_edge, G_MOVE, false},
+	{"first-page", "First page, or page {n}", c_first, G_JUMP, true},
+	{"last-page", "End, or page {n}", c_last, G_JUMP, true},
+	{"percent", "Go to {n} percent", c_percent, G_JUMP, false},
+	{"next-section", "Next section", c_next_section, G_JUMP, true},
+	{"previous-section", "Previous section", c_prev_section, G_JUMP, true},
+	{"contents", "Find in contents", c_toc, G_JUMP, true},
+	{"back", "Back to where you were", c_back, G_JUMP, true},
+	{"forward", "Forward again", c_forward, G_JUMP, true},
+	{"mark", "Set a mark", c_mark, G_JUMP, false},
+	{"go-to-mark", "Go to a mark", c_to_mark, G_JUMP, false},
+	{"follow-link", "Follow a link by letters", c_hints, G_JUMP, true},
+	{"search", "Search", c_search, G_FIND, true},
+	{"search-back", "Search backwards", c_search_back, G_FIND, true},
+	{"next-match", "Next match", c_next_hit, G_FIND, false},
+	{"previous-match", "Previous match", c_prev_hit, G_FIND, false},
+	{"clear", "Clear search and selection", c_clear, G_FIND, true},
+	{"select", "Select text with Vim motions", c_visual, G_FIND, true},
+	{"select-lines", "Select whole lines", c_visual_line, G_FIND, true},
+	{"copy", "Copy the selection", c_copy, G_FIND, true},
+	{"search-selection", "Search for the selection", c_search_selection, G_FIND, false},
+	{"zoom-in", "Zoom in", c_zoom_in, G_VIEW, true},
+	{"zoom-out", "Zoom out", c_zoom_out, G_VIEW, true},
+	{"zoom-reset", "Zoom to 100%, or {n}%", c_zoom_100, G_VIEW, true},
+	{"fit-width", "Fit width", c_fit_width, G_VIEW, true},
+	{"fit-page", "Fit page", c_fit_page, G_VIEW, true},
+	{"fit-text", "Fit text, hiding margins", c_fit_content, G_VIEW, true},
+	{"invert", "Switch dark and light pages", c_invert, G_VIEW, true},
+	{"photos", "Photos keep their colours", c_images, G_VIEW, true},
+	{"two-pages", "One or two pages across", c_spread, G_VIEW, true},
+	{"rotate", "Rotate", c_rotate, G_VIEW, true},
+	{"fullscreen", "Fullscreen", c_fullscreen, G_VIEW, true},
+	{"theme-auto", "Theme: follow the desktop", c_theme_auto, G_VIEW, true},
+	{"theme-light", "Theme: light", c_theme_light, G_VIEW, true},
+	{"theme-dark", "Theme: dark", c_theme_dark, G_VIEW, true},
+	{"open", "Find and open a file", c_files, G_FILE, true},
+	{"tabs", "Find an open tab", c_tabs, G_FILE, true},
+	{"commands", "Run a command, or go to a page", c_commands, G_FILE, false},
+	{"next-tab", "Next tab, or tab {n}", c_next_tab, G_FILE, false},
+	{"previous-tab", "Previous tab", c_prev_tab, G_FILE, false},
+	{"close-tab", "Close tab", c_close_tab, G_FILE, true},
+	{"reopen-tab", "Reopen the closed tab", c_reopen, G_FILE, true},
+	{"reload", "Reload from disk", c_reload, G_FILE, true},
+	{"help", "Show all keys", c_help, G_FILE, true},
+	{"quit", "Quit", c_quit, G_FILE, true},
+};
+const int ncommands = COUNT(commands);
+
+const Command *cmd_find(const char *name)
+{
+	for (int i = 0; i < ncommands; i++) if (!strcmp(commands[i].name, name)) return &commands[i];
+	return NULL;
+}
+
+void cmd_run(const Command *c, int count, char arg) { c->fn(count, arg); app.dirty = true; }
+
+/* ---- bindings ---- */
+
+static const char *const defaults[][2] = {
+	{"j", "scroll-down"}, {"<Down>", "scroll-down"}, {"<C-e>", "scroll-down"},
+	{"k", "scroll-up"}, {"<Up>", "scroll-up"}, {"<C-y>", "scroll-up"},
+	{"h", "scroll-left"}, {"<Left>", "scroll-left"}, {"l", "scroll-right"}, {"<Right>", "scroll-right"},
+	{"d", "half-down"}, {"<C-d>", "half-down"}, {"u", "half-up"}, {"<C-u>", "half-up"},
+	{"<Space>", "screen-down"}, {"<C-f>", "screen-down"}, {"<PageDown>", "screen-down"},
+	{"<S-Space>", "screen-up"}, {"<C-b>", "screen-up"}, {"<PageUp>", "screen-up"},
+	{"J", "next-page"}, {"K", "previous-page"}, {"0", "left-edge"}, {"^", "left-edge"}, {"$", "right-edge"},
+	{"gg", "first-page"}, {"<Home>", "first-page"}, {"G", "last-page"}, {"<End>", "last-page"}, {"%", "percent"},
+	{"]]", "next-section"}, {"[[", "previous-section"}, {"t", "contents"},
+	{"<C-o>", "back"}, {"<A-Left>", "back"}, {"<BS>", "back"}, {"<C-i>", "forward"}, {"<Tab>", "forward"}, {"<A-Right>", "forward"},
+	{"m{a-z}", "mark"}, {"'{a-z}", "go-to-mark"}, {"`{a-z}", "go-to-mark"}, {"f", "follow-link"},
+	{"/", "search"}, {"?", "search-back"}, {"n", "next-match"}, {"N", "previous-match"}, {"<Esc>", "clear"},
+	{"v", "select"}, {"V", "select-lines"}, {"y", "copy"}, {"<C-c>", "copy"}, {"*", "search-selection"},
+	{"+", "zoom-in"}, {"=", "zoom-in"}, {"<C-=>", "zoom-in"}, {"<C-+>", "zoom-in"}, {"zi", "zoom-in"},
+	{"-", "zoom-out"}, {"<C-->", "zoom-out"}, {"zo", "zoom-out"}, {"zz", "zoom-reset"}, {"<C-0>", "zoom-reset"},
+	{"s", "fit-width"}, {"zw", "fit-width"}, {"a", "fit-page"}, {"zp", "fit-page"}, {"c", "fit-text"}, {"zc", "fit-text"},
+	{"i", "invert"}, {"I", "photos"}, {"D", "two-pages"}, {"r", "rotate"}, {"<F11>", "fullscreen"},
+	{"o", "open"}, {"<C-p>", "open"}, {"b", "tabs"}, {":", "commands"},
+	{"gt", "next-tab"}, {"<C-Tab>", "next-tab"}, {"gT", "previous-tab"}, {"<C-S-Tab>", "previous-tab"},
+	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"},
+	{"g?", "help"}, {"<F1>", "help"}, {"q", "quit"}, {"ZZ", "quit"}, {"<C-q>", "quit"},
+};
+
+bool bind_remove(const char *keys)
+{
+	for (int i = 0; i < nbinds; i++) if (!strcmp(binds[i].keys, keys)) {
+		free(binds[i].keys);
+		memmove(binds + i, binds + i + 1, (size_t)(--nbinds - i) * sizeof *binds);
+		return true;
+	}
+	return false;
+}
+
+const char *bind_error(const char *keys, const char *command)
+{
+	const Command *c = cmd_find(command);
+	if (!*keys || strlen(keys) >= sizeof app.pending) return "bad key";
+	if (!c) return "unknown command";
+	bind_remove(keys);
+	/* A mapping that starts another one would make it unreachable: newest wins. */
+	for (int i = 0; i < nbinds; i++) {
+		size_t a = strlen(keys), b = strlen(binds[i].keys);
+		if (!strncmp(keys, binds[i].keys, MIN(a, b))) { bind_remove(binds[i].keys); i--; }
+	}
+	Binding b = {xstrdup(keys), c};
+	VEC_PUSH(binds, nbinds, cbinds, b);
+	return NULL;
+}
+
+void binds_default(void)
+{
+	for (int i = 0; i < COUNT(defaults); i++) {
+		Binding b = {xstrdup(defaults[i][0]), cmd_find(defaults[i][1])};
+		SDL_assert(b.cmd);
+		VEC_PUSH(binds, nbinds, cbinds, b);
+	}
+}
+
+const char *binds_for(const Command *c, char *out, size_t cap)
+{
+	int n = 0;
+	*out = 0;
+	for (int i = 0; i < nbinds && n < 3; i++) if (binds[i].cmd == c) {
+		if (n++) SDL_strlcat(out, "  ", cap);
+		SDL_strlcat(out, binds[i].keys, cap);
+	}
+	return out;
+}
+
+/* Turns a key press into Vim notation: j, G, <C-d>, <S-Space>, <PageDown>. */
+static bool key_token(const SDL_KeyboardEvent *k, char out[24], bool *plain)
+{
+	static const struct { SDL_Keycode key; const char *name; } special[] = {
+		{SDLK_UP, "Up"}, {SDLK_DOWN, "Down"}, {SDLK_LEFT, "Left"}, {SDLK_RIGHT, "Right"}, {SDLK_PAGEUP, "PageUp"},
+		{SDLK_PAGEDOWN, "PageDown"}, {SDLK_HOME, "Home"}, {SDLK_END, "End"}, {SDLK_SPACE, "Space"}, {SDLK_TAB, "Tab"},
+		{SDLK_RETURN, "CR"}, {SDLK_KP_ENTER, "CR"}, {SDLK_ESCAPE, "Esc"}, {SDLK_BACKSPACE, "BS"}, {SDLK_DELETE, "Del"},
+		{SDLK_INSERT, "Insert"}, {SDLK_F1, "F1"}, {SDLK_F2, "F2"}, {SDLK_F3, "F3"}, {SDLK_F4, "F4"}, {SDLK_F5, "F5"}, {SDLK_F6, "F6"},
+		{SDLK_F7, "F7"}, {SDLK_F8, "F8"}, {SDLK_F9, "F9"}, {SDLK_F10, "F10"}, {SDLK_F11, "F11"}, {SDLK_F12, "F12"}};
+	bool ctrl = k->mod & SDL_KMOD_CTRL, alt = k->mod & SDL_KMOD_LALT, shift = k->mod & SDL_KMOD_SHIFT;
+	const char *name = NULL;
+	*plain = false;
+	for (int i = 0; i < COUNT(special) && !name; i++) if (k->key == special[i].key) name = special[i].name;
+	if (k->key == SDLK_LEFTBRACKET && ctrl) { name = "Esc"; ctrl = false; }
+	if (name) {
+		if (!ctrl && !alt && !shift) SDL_snprintf(out, 24, "<%s>", name);
+		else SDL_snprintf(out, 24, "<%s%s%s%s>", ctrl ? "C-" : "", alt ? "A-" : "", shift ? "S-" : "", name);
+		return true;
+	}
+	SDL_Keycode c = SDL_GetKeyFromScancode(k->scancode, k->mod & (SDL_KMOD_SHIFT | SDL_KMOD_CAPS | SDL_KMOD_MODE), false);
+	if (c >= 0x80 || c <= 32) { /* a layout without Latin letters: use the key's position */
+		static const char low[] = "abcdefghijklmnopqrstuvwxyz1234567890", up[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()";
+		static const struct { SDL_Scancode s; char lo, hi; } rest[] = {{SDL_SCANCODE_MINUS, '-', '_'}, {SDL_SCANCODE_EQUALS, '=', '+'},
+			{SDL_SCANCODE_LEFTBRACKET, '[', '{'}, {SDL_SCANCODE_RIGHTBRACKET, ']', '}'}, {SDL_SCANCODE_SEMICOLON, ';', ':'},
+			{SDL_SCANCODE_APOSTROPHE, '\'', '"'}, {SDL_SCANCODE_GRAVE, '`', '~'}, {SDL_SCANCODE_COMMA, ',', '<'},
+			{SDL_SCANCODE_PERIOD, '.', '>'}, {SDL_SCANCODE_SLASH, '/', '?'}};
+		c = 0;
+		if (k->scancode >= SDL_SCANCODE_A && k->scancode <= SDL_SCANCODE_0) c = (SDL_Keycode)(shift ? up : low)[k->scancode - SDL_SCANCODE_A];
+		for (int i = 0; i < COUNT(rest); i++) if (rest[i].s == k->scancode) c = (SDL_Keycode)(shift ? rest[i].hi : rest[i].lo);
+		if (!c) return false;
+	}
+	bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+	if (ctrl || alt) {
+		if (letter) c |= 32;
+		SDL_snprintf(out, 24, "<%s%s%s%c>", ctrl ? "C-" : "", alt ? "A-" : "", letter && shift ? "S-" : "", (char)c);
+	} else {
+		out[0] = (char)c; out[1] = 0;
+		*plain = true;
+	}
+	return true;
+}
+
+static bool visual_key(Doc *d, const char *tok, bool plain)
+{
+	if (!plain || strlen(tok) != 1 || app.pending[0]) {
+		static const char *const arrows[][2] = {{"<Left>", "h"}, {"<Right>", "l"}, {"<Up>", "k"}, {"<Down>", "j"}};
+		for (int i = 0; i < 4; i++) if (!strcmp(tok, arrows[i][0])) return visual_key(d, arrows[i][1], true);
+		if (strcmp(app.pending, "g") || strcmp(tok, "g")) return false;
+	}
+	char m = tok[0];
+	if (m == 'o') { TextPos t = d->sel_a; d->sel_a = d->sel_b; d->sel_b = t; }
+	else if (!strchr("hjklwbe0^$gG{}", m)) return false;
+	if (m == 'g' && !app.pending[0]) { SDL_strlcpy(app.pending, "g", sizeof app.pending); return true; }
+	if (m == '0' && app.count) return false;
+	int n = MAX(1, app.count);
+	app.count = 0; app.pending[0] = 0;
+	if (m != 'o' && !sel_motion(d, &d->sel_b, m, n)) {
+		/* the next page's text is still loading: bring that page closer */
+		int p = CLAMP(d->sel_b.page + (strchr("jlwe}", m) ? 1 : -1), 0, d->npages - 1);
+		view_goto(d, (Pos){p, strchr("jlwe}", m) ? -.3f : .6f}, false);
+		return true;
+	}
+	const PageText *t = d->pages[d->sel_b.page].text;
+	if (t && d->sel_b.ch < t->n) view_reveal(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+	app.dirty = true;
+	return true;
+}
+
+static void follow(Doc *d, const Link *l)
+{
+	if (l->page >= 0) {
+		const Page *p = &d->pages[l->page];
+		view_push_jump(d);
+		view_goto_y(d, p->ly + (d->rot ? 0 : CLAMP(l->y - p->oy, 0, p->h)));
+		show_pill();
+		return;
+	}
+	/* A PDF must not be able to launch anything but a browser or mail program. */
+	if (!SDL_strncasecmp(l->uri, "https://", 8) || !SDL_strncasecmp(l->uri, "http://", 7) || !SDL_strncasecmp(l->uri, "mailto:", 7)) {
+		if (!SDL_OpenURL(l->uri)) app_toast("Could not open the link");
+	} else {
+		app_toast("Blocked link: %s", l->uri);
+	}
+}
+
+static void hint_key(Doc *d, const SDL_KeyboardEvent *k)
+{
+	size_t n = strlen(app.hint);
+	bool partial = false;
+	if (k->key == SDLK_BACKSPACE && n) { app.hint[n - 1] = 0; app.dirty = true; return; }
+	if (k->key < 'a' || k->key > 'z' || n + 1 >= sizeof app.hint) { if (k->key < SDLK_CAPSLOCK) set_mode(MODE_NORMAL); return; }
+	app.hint[n] = (char)k->key; app.hint[n + 1] = 0;
+	app.dirty = true;
+	const Link *l = ui_hint_match(app.hint, &partial);
+	if (l) { set_mode(MODE_NORMAL); follow(d, l); }
+	else if (!partial) set_mode(MODE_NORMAL);
+}
+
+static void normal_key(const SDL_KeyboardEvent *k)
+{
+	char tok[24], cand[64];
+	bool plain;
+	if (!key_token(k, tok, &plain)) return;
+	Doc *d = ready();
+	if (cur_doc() && cur_doc()->state == DOC_LOCKED && !strcmp(tok, "<CR>")) { ui_find(FIND_PASSWORD); return; }
+	if (app.mode == MODE_VISUAL && d && !k->repeat && !strcmp(tok, "<Esc>")) { c_clear(0, 0); return; }
+	if (app.mode == MODE_VISUAL && d && visual_key(d, tok, plain)) return;
+	if (plain && !app.pending[0] && tok[0] >= '0' && tok[0] <= '9' && (tok[0] != '0' || app.count)) {
+		app.count = MIN(app.count * 10 + tok[0] - '0', 9999999);
+		app.dirty = true;
+		return;
+	}
+	SDL_snprintf(cand, sizeof cand, "%s%s", app.pending, tok);
+	const Command *run = NULL;
+	char arg = 0;
+	bool prefix = false;
+	size_t len = strlen(cand);
+	for (int i = 0; i < nbinds && !run; i++) {
+		const char *b = binds[i].keys, *any = strstr(b, "{a-z}");
+		if (any && any != b) {
+			size_t base = (size_t)(any - b);
+			if (plain && len == base + 1 && !strncmp(b, cand, base)) { run = binds[i].cmd; arg = cand[base]; }
+			prefix |= len <= base && !strncmp(b, cand, len);
+		} else if (!strcmp(b, cand)) {
+			run = binds[i].cmd;
+		} else {
+			prefix |= !strncmp(b, cand, len);
+		}
+	}
+	if (run) {
+		int count = app.count;
+		app.pending[0] = 0; app.count = 0;
+		static const struct { const char *name; float dx, dy; } held[] = {
+			{"scroll-down", 0, 1}, {"scroll-up", 0, -1}, {"scroll-left", -1, 0}, {"scroll-right", 1, 0}};
+		if (k->repeat) { /* key repeat is jerky: glide at constant speed instead */
+			for (int i = 0; i < COUNT(held); i++) if (!strcmp(run->name, held[i].name)) {
+				app.hold.code = k->scancode; app.hold.dx = held[i].dx; app.hold.dy = held[i].dy;
+				app.dirty = true;
+				return;
+			}
+			if (run->group != G_MOVE && strcmp(run->name, "zoom-in") && strcmp(run->name, "zoom-out") &&
+				strcmp(run->name, "next-match") && strcmp(run->name, "previous-match")) return;
+		}
+		cmd_run(run, count, arg);
+	} else if (prefix && len < sizeof app.pending) {
+		SDL_strlcpy(app.pending, cand, sizeof app.pending);
+	} else {
+		app.pending[0] = 0; app.count = 0;
+	}
+	app.dirty = true;
+}
+
+/* ---- mouse ---- */
+
+static struct { bool sel, pan, moved, fling; float x, y; double vel, last, flick_until; int clicks; Range word; } ptr;
+
+static const Link *link_at(Doc *d, float x, float y)
+{
+	int page; float px, py;
+	if (!view_hit(d, x, y, &page, &px, &py)) return NULL;
+	const Page *p = &d->pages[page];
+	for (int i = 0; i < p->nlinks; i++) if (rect_has(p->links[i].r, px, py)) return &p->links[i];
+	return NULL;
+}
+
+static bool text_at(Doc *d, float x, float y, float slack, TextPos *out)
+{
+	int page; float px, py, dist;
+	view_hit(d, x, y, &page, &px, &py);
+	const PageText *t = d->pages[page].text;
+	if (!t || !t->n) return false;
+	*out = (TextPos){page, text_nearest(t, px, py, &dist)};
+	return slack < 0 || dist * d->s <= slack;
+}
+
+static void set_cursor(SDL_SystemCursor kind)
+{
+	static SDL_Cursor *cache[SDL_SYSTEM_CURSOR_COUNT];
+	static int now = -1;
+	if ((int)kind == now) return;
+	if (!cache[kind]) cache[kind] = SDL_CreateSystemCursor(kind);
+	SDL_SetCursor(cache[kind]);
+	now = (int)kind;
+}
+
+static void mouse_move(float x, float y)
+{
+	app.mouse_x = x; app.mouse_y = y; app.mouse_in = true;
+	SDL_ShowCursor();
+	if (app.mode == MODE_FINDER) { ui_find_mouse(x, y, false, 0); set_cursor(SDL_SYSTEM_CURSOR_DEFAULT); return; }
+	if (app.ndocs > 1 && y < 30 * dpi && !ptr.sel && !ptr.pan) show_tabs();
+	Doc *d = ready();
+	if (!d || app.mode == MODE_HELP) { set_cursor(SDL_SYSTEM_CURSOR_DEFAULT); return; }
+	if (x > vw - 14 * dpi && !ptr.sel && !ptr.pan) show_pill();
+	if (app.drag_scrollbar) {
+		Rect bar = ui_scrollbar(d);
+		float h = bar.y1 - bar.y0;
+		double f = CLAMP((y - ptr.y) / MAX(vh - h, 1.f), 0, 1);
+		d->ty = f * view_max_y(d); d->y = d->ty; d->vy = 0;
+		show_pill();
+		return;
+	}
+	if (ptr.pan) { view_scroll(d, ptr.x - x, ptr.y - y, true); ptr.x = x; ptr.y = y; show_pill(); return; }
+	if (ptr.sel) {
+		TextPos at;
+		if (!ptr.moved && hypotf(x - ptr.x, y - ptr.y) < 3 * dpi) return;
+		ptr.moved = true;
+		if (!text_at(d, x, y, -1, &at)) return;
+		d->has_sel = true;
+		d->sel_b = at;
+		if (ptr.clicks > 1) { /* extend by words or lines */
+			const PageText *t = d->pages[at.page].text;
+			int a, b;
+			if (ptr.clicks == 2) sel_word(t, at.ch, &a, &b); else sel_line(t, at.ch, &a, &b);
+			bool before = at.page < d->sel_a.page || (at.page == d->sel_a.page && at.ch < ptr.word.a);
+			d->sel_a.ch = before ? ptr.word.b : ptr.word.a;
+			d->sel_b.ch = before ? a : b;
+		}
+		app.dirty = true;
+		return;
+	}
+	const Link *l = link_at(d, x, y);
+	const char *uri = l && l->page < 0 ? l->uri : NULL;
+	if (uri != app.hover_uri) { app.hover_uri = uri; app.dirty = true; }
+	TextPos t;
+	if (l || ui_tab_at(x, y) >= 0) set_cursor(SDL_SYSTEM_CURSOR_POINTER);
+	else if (x < vw - 10 * dpi && text_at(d, x, y, 6 * dpi, &t)) set_cursor(SDL_SYSTEM_CURSOR_TEXT);
+	else set_cursor(SDL_SYSTEM_CURSOR_DEFAULT);
+}
+
+/* Some X servers report one press through two devices, which would turn every
+ * click into a double click. Nobody presses twice within a few milliseconds. */
+static bool echo;
+static int count_clicks(const SDL_MouseButtonEvent *b, float x, float y)
+{
+	static double at; static float px, py; static int button, n;
+	double t = (double)b->timestamp / 1e9, gap = t - at;
+	bool same = b->button == button && hypotf(x - px, y - py) < 5 * dpi;
+	echo = same && gap < .012;
+	if (echo) return n;
+	n = same && gap < .4 ? n % 3 + 1 : 1;
+	at = t; px = x; py = y; button = b->button;
+	return n;
+}
+
+static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
+{
+	int clicks = count_clicks(b, x, y);
+	if (echo) return;
+	ptr.fling = false;
+	if (app.mode == MODE_FINDER) { if (b->button == SDL_BUTTON_LEFT) ui_find_mouse(x, y, true, 0); return; }
+	if (app.mode == MODE_HELP || app.mode == MODE_HINTS) { set_mode(MODE_NORMAL); return; }
+	if (app.mode == MODE_SEARCH) app_search_done(true);
+	int tab = ui_tab_at(x, y);
+	if (tab >= 0) { if (b->button == SDL_BUTTON_MIDDLE) app_close_tab(tab); else app_focus(tab); return; }
+	Doc *d = ready();
+	if (!d) return;
+	if (b->button == SDL_BUTTON_X1) { cmd_run(cmd_find("back"), 0, 0); return; }
+	if (b->button == SDL_BUTTON_X2) { cmd_run(cmd_find("forward"), 0, 0); return; }
+	view_stop(d);
+	ptr.x = x; ptr.y = y; ptr.moved = false; ptr.clicks = clicks;
+	if (b->button == SDL_BUTTON_MIDDLE) { ptr.pan = true; set_cursor(SDL_SYSTEM_CURSOR_MOVE); return; }
+	if (b->button != SDL_BUTTON_LEFT) return;
+	if (x > vw - 12 * dpi) {
+		Rect bar = ui_scrollbar(d);
+		if (y < bar.y0 || y > bar.y1) { double f = CLAMP((y - (bar.y1 - bar.y0) / 2) / MAX(vh - (bar.y1 - bar.y0), 1.f), 0, 1); view_push_jump(d); view_goto_y(d, f * view_max_y(d)); ptr.y = (bar.y1 - bar.y0) / 2; }
+		else ptr.y = y - bar.y0;
+		app.drag_scrollbar = true;
+		SDL_CaptureMouse(true);
+		return;
+	}
+	d->has_sel = false;
+	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+	TextPos at;
+	if (!text_at(d, x, y, 24 * dpi, &at)) { ptr.pan = true; set_cursor(SDL_SYSTEM_CURSOR_MOVE); }
+	else {
+		ptr.sel = true;
+		d->sel_a = d->sel_b = at;
+		if (clicks >= 2) {
+			const PageText *t = d->pages[at.page].text;
+			if (clicks == 2) sel_word(t, at.ch, &ptr.word.a, &ptr.word.b);
+			else sel_line(t, at.ch, &ptr.word.a, &ptr.word.b);
+			d->sel_a.ch = ptr.word.a; d->sel_b.ch = ptr.word.b;
+			d->has_sel = true;
+		}
+	}
+	SDL_CaptureMouse(true);
+	app.dirty = true;
+}
+
+static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
+{
+	(void)b;
+	Doc *d = ready();
+	bool click = (ptr.sel || ptr.pan) && !ptr.moved && ptr.clicks == 1 && b->button == SDL_BUTTON_LEFT && hypotf(x - ptr.x, y - ptr.y) < 3 * dpi;
+	bool selected = ptr.sel && d && d->has_sel;
+	ptr.sel = ptr.pan = app.drag_scrollbar = false;
+	SDL_CaptureMouse(false);
+	if (!d) return;
+	if (selected) { char *s = sel_copy(d); SDL_SetPrimarySelectionText(s); free(s); }
+	if (click) { const Link *l = link_at(d, x, y); if (l) follow(d, l); }
+	mouse_move(x, y);
+}
+
+static void wheel(const SDL_MouseWheelEvent *w)
+{
+	float dx = w->x, dy = w->y;
+	if (app.mode == MODE_FINDER) { ui_find_mouse(app.mouse_x, app.mouse_y, false, dy); return; }
+	if (app.mode == MODE_HELP) { ui_help_scroll(-dy * 60 * dpi); return; }
+	Doc *d = ready();
+	if (!d) return;
+	SDL_Keymod mod = SDL_GetModState();
+	if (mod & SDL_KMOD_CTRL) { zoom_by(pow(1.15, dy), app.mouse_x, app.mouse_y); return; }
+	if (mod & SDL_KMOD_SHIFT && dx == 0) { dx = -dy; dy = 0; }
+	/* Fractions mean a touchpad; keep treating it as one through whole numbers. */
+	if (dy != floorf(dy) || dx != floorf(dx)) ptr.flick_until = app.now + .5;
+	if (app.now < ptr.flick_until) {
+		double k = 14 * app.density * cfg.scroll_speed, dt = CLAMP(app.now - ptr.last, .004, .1);
+		if (fabsf(dy) > 2 * fabsf(dx)) dx = 0; /* do not drift sideways */
+		view_scroll(d, dx * k, -dy * k, true);
+		double v = -dy * k / dt;
+		ptr.vel = app.now - ptr.last > .1 ? v * .5 : ptr.vel * .6 + v * .4;
+		ptr.last = app.now;
+		ptr.fling = false;
+	} else {
+		view_scroll(d, dx * line_px() * 1.4, -dy * line_px() * 1.4, false);
+		ptr.fling = false; ptr.vel = 0;
+	}
+	show_pill();
+}
+
+/* ---- events ---- */
+
+void app_event(const SDL_Event *e)
+{
+	float k = (float)app.density;
+	switch (e->type) {
+	case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: app.quit = true; break;
+	case SDL_EVENT_SYSTEM_THEME_CHANGED: app_refresh_theme(); break;
+	case SDL_EVENT_WINDOW_FOCUS_GAINED: if (SDL_GetSystemTheme() == SDL_SYSTEM_THEME_UNKNOWN) app_refresh_theme(); break;
+	case SDL_EVENT_WINDOW_FOCUS_LOST: app.hold.code = 0; break;
+	case SDL_EVENT_WINDOW_EXPOSED: app.dirty = true; break;
+	case SDL_EVENT_WINDOW_MOUSE_LEAVE: app.mouse_in = false; app.hover_uri = NULL; app.dirty = true; break;
+	case SDL_EVENT_DROP_FILE: if (e->drop.data) app_open(e->drop.data, true); break;
+	case SDL_EVENT_KEY_UP: if ((int)e->key.scancode == app.hold.code) app.hold.code = 0; break;
+	case SDL_EVENT_KEY_DOWN: {
+		ptr.fling = false;
+		if (e->key.scancode != (SDL_Scancode)app.hold.code) app.hold.code = 0;
+		if (app.mode == MODE_FINDER) { ui_find_key(&e->key); break; }
+		if (app.mode == MODE_HELP) { if (!ui_help_key(&e->key)) set_mode(MODE_NORMAL); break; }
+		if (app.mode == MODE_SEARCH) {
+			SDL_Keycode c = e->key.key;
+			bool ctrl = e->key.mod & SDL_KMOD_CTRL;
+			if (c == SDLK_RETURN || c == SDLK_KP_ENTER) app_search_done(true);
+			else if (c == SDLK_ESCAPE || (ctrl && (c == SDLK_C || c == SDLK_LEFTBRACKET)) || (c == SDLK_BACKSPACE && !search_field.len)) app_search_done(false);
+			else if (ctrl && (c == SDLK_G || c == SDLK_N)) { Doc *d = ready(); if (d) next_hit(d, 1); }
+			else if (ctrl && (c == SDLK_T || c == SDLK_P)) { Doc *d = ready(); if (d) next_hit(d, -1); }
+			else if (field_key(&search_field, &e->key)) app_search(search_field.buf, true);
+			app.dirty = true;
+			break;
+		}
+		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
+		if (!(e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) && e->key.key < SDLK_CAPSLOCK) SDL_HideCursor();
+		normal_key(&e->key);
+		break;
+	}
+	case SDL_EVENT_TEXT_INPUT:
+		if (app.mode == MODE_FINDER) ui_find_text(e->text.text);
+		else if (app.mode == MODE_SEARCH && field_text(&search_field, e->text.text)) app_search(search_field.buf, true);
+		app.dirty = true;
+		break;
+	case SDL_EVENT_MOUSE_MOTION: mouse_move(e->motion.x * k, e->motion.y * k); break;
+	case SDL_EVENT_MOUSE_BUTTON_DOWN: mouse_down(&e->button, e->button.x * k, e->button.y * k); break;
+	case SDL_EVENT_MOUSE_BUTTON_UP: mouse_up(&e->button, e->button.x * k, e->button.y * k); break;
+	case SDL_EVENT_MOUSE_WHEEL: wheel(&e->wheel); break;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+	case SDL_EVENT_PINCH_UPDATE: {
+		Doc *d = ready();
+		if (d && e->pinch.scale > 0) { zoom_by(e->pinch.scale, app.mouse_x, app.mouse_y); }
+		break;
+	}
+#endif
+	}
+}
+
+bool app_step(double dt)
+{
+	Doc *d = ready();
+	bool moving = false;
+	float want = is_dark() ? 1 : 0;
+	if (app.dark != want) {
+		float step = (float)dt / .18f;
+		if (!cfg.animations || fabsf(app.dark - want) <= step) app.dark = want;
+		else app.dark += app.dark < want ? step : -step;
+		moving = true;
+	}
+	if (!d) return moving;
+	if (app.hold.code && app.mode != MODE_VISUAL) {
+		double v = MAX(vh * 1.15, 700 * dpi) * cfg.scroll_speed * dt;
+		view_scroll(d, app.hold.dx * v, app.hold.dy * v, false);
+		show_pill();
+		moving = true;
+	}
+	/* Let go of a touchpad mid-swipe and the page keeps gliding. macOS sends
+	 * its own momentum events. */
+#ifndef __APPLE__
+	if (cfg.kinetic && cfg.animations && !ptr.fling && fabs(ptr.vel) > 250 * dpi && app.now - ptr.last > .032) {
+		if (app.now - ptr.last < .12) ptr.fling = true; else ptr.vel = 0;
+	}
+	if (ptr.fling) {
+		view_scroll(d, 0, ptr.vel * dt, true);
+		ptr.vel *= exp(-3.6 * dt);
+		show_pill();
+		if (fabs(ptr.vel) < 25 * dpi) { ptr.fling = false; ptr.vel = 0; }
+		moving = true;
+	} else if (fabs(ptr.vel) > 250 * dpi) moving = true; /* waiting for the fingers to lift */
+#endif
+	if (ptr.sel && ptr.moved) { /* dragging past the edge scrolls */
+		float edge = app.mouse_y < 0 ? app.mouse_y : app.mouse_y > vh ? app.mouse_y - vh : 0;
+		if (edge != 0) { view_scroll(d, 0, edge * 12 * dt, false); mouse_move(app.mouse_x, app.mouse_y); moving = true; }
+	}
+	return view_step(d, dt) || moving;
+}
+
+double app_deadline(void)
+{
+	/* SDL only notices a desktop theme change when it is asked for events, so
+	 * look a few times a second while the window can be seen. */
+	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+	double t = app.now + (hidden ? 1 : .2);
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until};
+	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
+	Doc *d = cur_doc();
+	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);
+	return t;
+}
+
+/* ---- text field ---- */
+
+void field_set(Field *f, const char *s) { f->len = f->cur = (int)SDL_strlcpy(f->buf, s, sizeof f->buf); f->len = f->cur = MIN(f->len, (int)sizeof f->buf - 1); }
+
+bool field_text(Field *f, const char *s)
+{
+	int n = (int)strcspn(s, "\r\n");
+	if (!n || f->len + n >= (int)sizeof f->buf) return false;
+	memmove(f->buf + f->cur + n, f->buf + f->cur, (size_t)(f->len - f->cur) + 1);
+	memcpy(f->buf + f->cur, s, (size_t)n);
+	f->len += n; f->cur += n;
+	return true;
+}
+
+static int prev_char(const Field *f, int i) { do i--; while (i > 0 && ((uint8_t)f->buf[i] & 0xc0) == 0x80); return MAX(i, 0); }
+static bool cut(Field *f, int from)
+{
+	if (from >= f->cur) return false;
+	memmove(f->buf + from, f->buf + f->cur, (size_t)(f->len - f->cur) + 1);
+	f->len -= f->cur - from;
+	f->cur = from;
+	return true;
+}
+
+bool field_key(Field *f, const SDL_KeyboardEvent *k)
+{
+	bool ctrl = k->mod & SDL_KMOD_CTRL;
+	uint32_t cp;
+	switch (k->key) {
+	case SDLK_BACKSPACE: if (!ctrl) return f->cur && cut(f, prev_char(f, f->cur)); SDL_FALLTHROUGH;
+	case SDLK_W: {
+		if (!ctrl) return false;
+		int i = f->cur;
+		while (i && strchr(" /", f->buf[i - 1])) i--;
+		while (i && !strchr(" /", f->buf[i - 1])) i--;
+		return cut(f, i);
+	}
+	case SDLK_H: return ctrl && f->cur && cut(f, prev_char(f, f->cur));
+	case SDLK_U: return ctrl && cut(f, 0);
+	case SDLK_DELETE: {
+		if (f->cur >= f->len) return false;
+		int at = f->cur;
+		f->cur += utf8_decode(f->buf + f->cur, &cp);
+		return cut(f, at);
+	}
+	case SDLK_V: if (ctrl) { char *s = SDL_GetClipboardText(); bool r = s && field_text(f, s); SDL_free(s); return r; } return false;
+	case SDLK_LEFT: if (f->cur) f->cur = prev_char(f, f->cur); return false;
+	case SDLK_RIGHT: f->cur += utf8_decode(f->buf + f->cur, &cp); return false;
+	case SDLK_HOME: f->cur = 0; return false;
+	case SDLK_END: f->cur = f->len; return false;
+	case SDLK_A: if (ctrl) f->cur = 0; return false;
+	case SDLK_E: if (ctrl) f->cur = f->len; return false;
+	default: return false;
+	}
+}

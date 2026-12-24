@@ -1,0 +1,177 @@
+/* Unit tests for the parts that work without a window. */
+#include "pagemoth.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int failed, passed;
+#define CHECK(x) do { if (x) passed++; else { failed++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static void temp_name(char *out, size_t cap, const char *what)
+{
+	const char *dir = getenv("TMPDIR");
+	SDL_snprintf(out, cap, "%s/pagemoth-%s-XXXXXX", dir && *dir ? dir : "/tmp", what);
+}
+
+static int score(const char *q, const char *t) { return fuzzy_match(q, t, NULL, NULL); }
+
+static void test_fuzzy(void)
+{
+	int pos[FUZZY_MAX_HITS], n;
+	CHECK(score("abc", "xaybzc") >= 0);
+	CHECK(score("abc", "acb") < 0);
+	CHECK(score("", "anything") >= 0);
+	CHECK(score("rust book", "~/books/The Rust Programming Book.pdf") >= 0);
+	CHECK(score("book rust", "~/books/The Rust Programming Book.pdf") >= 0); /* any order */
+	CHECK(score("Rust", "rust.pdf") < 0 && score("rust", "RUST.pdf") >= 0);  /* smart case */
+	CHECK(score("net", "~/x/networking.pdf") > score("net", "~/x/kinetics.pdf"));
+	CHECK(score("tcp", "~/a/tcp.pdf") > score("tcp", "~/tcp/other.pdf"));    /* file name beats folder */
+	CHECK(score("ddia", "~/Designing-Data-Intensive-Applications.pdf") > score("ddia", "~/x/odd-linguistic-data.pdf"));
+	CHECK(fuzzy_match("bp", "big.pdf", pos, &n) >= 0 && n == 2 && pos[0] == 0 && pos[1] == 4);
+	char longer[3000];
+	memset(longer, 'a', sizeof longer - 1); longer[sizeof longer - 1] = 0;
+	strcpy(longer + 2990, "zebra");
+	CHECK(fuzzy_match("zebra", longer, pos, &n) >= 0 && n == 5 && pos[0] == 2990);
+	memset(longer, 'a', 2000); longer[2000] = 0;
+	CHECK(score(longer, longer) >= 0);
+}
+
+static void test_utf8(void)
+{
+	uint32_t c; char b[4];
+	CHECK(utf8_decode("\xe0\xa4\xae", &c) == 3 && c == 0x92e);
+	CHECK(utf8_decode("\xff", &c) == 1 && c == 0xfffd);
+	CHECK(utf8_decode("\xe0\xa4", &c) == 1 && c == 0xfffd);
+	CHECK(utf8_decode("\xc0\x80", &c) == 1 && c == 0xfffd);
+	CHECK(utf8_encode(0x1f600, b) == 4 && !memcmp(b, "\xf0\x9f\x98\x80", 4));
+	CHECK(fold_char('Q') == 'q' && fold_char(0xc9) == 0xe9 && fold_char(0x2019) == '\'' && fold_char(0x416) == 0x436);
+}
+
+static PageText *make_text(const char *const *lines, int nlines, int block_every)
+{
+	PageText *t = xcalloc(1, sizeof *t + 4096 * sizeof(Char));
+	t->unit = 1;
+	for (int l = 0; l < nlines; l++) {
+		for (int i = 0; lines[l][i]; i++)
+			t->ch[t->n++] = (Char){(uint16_t)(i * 10), (uint16_t)(l * 20), (uint16_t)(i * 10 + 10), (uint16_t)(l * 20 + 15), (uint8_t)lines[l][i], 0, 0};
+		t->ch[t->n - 1].eol = 1;
+		if (l % block_every == block_every - 1) t->ch[t->n - 1].eob = 1;
+	}
+	return t;
+}
+
+static int find(const PageText *t, const char *q, Range *first)
+{
+	uint32_t u[64]; int n = 0; bool exact = false; Range *r;
+	for (; *q; q++) { u[n++] = (uint8_t)*q; exact |= *q >= 'A' && *q <= 'Z'; }
+	n = text_find(t, u, n, exact, &r);
+	if (n && first) *first = r[0];
+	free(r);
+	return n;
+}
+
+static void test_text(void)
+{
+	static const char *const lines[] = {"Shared queues need a sched-", "uler. The scheduler picks", "work  for each Worker."};
+	PageText *t = make_text(lines, 3, 3);
+	Range r;
+	CHECK(find(t, "scheduler", &r) == 2);                 /* one is split by a hyphen */
+	CHECK(r.a == 21 && t->ch[r.b].cp == 'r');
+	CHECK(find(t, "picks work for", NULL) == 1);          /* across lines, extra spaces */
+	CHECK(find(t, "worker", NULL) == 1 && find(t, "WORKER", NULL) == 0);
+	CHECK(find(t, "Worker", NULL) == 1);
+	CHECK(find(t, "nothing", NULL) == 0);
+	int a, b;
+	sel_word(t, 2, &a, &b); CHECK(a == 0 && b == 5);
+	sel_line(t, 30, &a, &b); CHECK(a == 27 && t->ch[b].eol);
+	CHECK(text_nearest(t, 5, 22, NULL) == 27);
+	Rect rects[8];
+	CHECK(sel_rects(t, 0, t->n - 1, rects, 8) == 3);
+
+	Doc d = {.npages = 1};
+	Page p = {.w = 400, .h = 100, .text = t};
+	d.pages = &p;
+	TextPos at = {0, 0};
+	CHECK(sel_motion(&d, &at, 'w', 1) && at.ch == 7);
+	CHECK(sel_motion(&d, &at, 'e', 1) && at.ch == 12);
+	CHECK(sel_motion(&d, &at, 'b', 2) && at.ch == 0);
+	CHECK(sel_motion(&d, &at, 'j', 1) && at.ch == 27);
+	CHECK(sel_motion(&d, &at, '$', 1) && t->ch[at.ch].eol);
+	CHECK(sel_motion(&d, &at, 'k', 1) && at.ch < 27);
+	CHECK(sel_motion(&d, &at, 'G', 1) && at.ch == t->n - 1);
+	CHECK(sel_motion(&d, &at, 'l', 50) && at.ch == t->n - 1);
+	d.sel_a = (TextPos){0, 0}; d.sel_b = (TextPos){0, 32}; d.has_sel = true;
+	char *s = sel_copy(&d);
+	CHECK(!strcmp(s, "Shared queues need a sched-\nuler. "));
+	free(s); free(t);
+}
+
+static void test_history(void)
+{
+	char path[256], file[300];
+	temp_name(path, sizeof path, "hist");
+	CHECK(mkdtemp(path) != NULL);
+	SDL_snprintf(file, sizeof file, "%s/history", path);
+	hist_set_file(file);
+	hist_load();
+	HistEntry *e = hist_touch("/a/tab\there 100%.pdf");
+	e->page = 41; e->npages = 300; e->yfrac = .25f; e->zoom = 1.5f; e->opened = 1000; e->fit = FIT_CONTENT;
+	free(e->title); e->title = xstrdup("Title\nwith %0a breaks");
+	e->marks[2].page = 7; e->marks[2].yfrac = .5f;
+	hist_touch("/b.pdf")->opened = 2000;
+	hist_save();
+
+	/* another window saves a different file; neither may be lost */
+	FILE *f = fopen(file, "a");
+	fputs("/other.pdf\topened=3000\tpage=5\npage=9\ngarbage\n/bad.pdf\tzoom=abc\trot=99\tm.!=x\n", f);
+	fclose(f);
+	e = hist_touch("/b.pdf"); e->page = 12;
+	hist_save();
+	hist_load();
+	CHECK(nhist == 4);
+	CHECK(!strcmp(hist[0].path, "/other.pdf") && hist[0].page == 5);
+	e = hist_find("/a/tab\there 100%.pdf");
+	CHECK(e && e->page == 41 && e->npages == 300 && e->yfrac == .25f && e->zoom == 1.5f && e->fit == FIT_CONTENT);
+	CHECK(e && !strcmp(e->title, "Title\nwith %0a breaks"));
+	CHECK(e && e->marks[2].page == 7 && e->marks[2].yfrac == .5f && e->marks[0].page == -1);
+	e = hist_find("/bad.pdf");
+	CHECK(e && e->zoom == 1 && e->rot >= 0 && e->rot <= 3);
+	CHECK(hist_find("/b.pdf")->page == 12);
+	hist_remove("/b.pdf");
+	hist_save(); hist_load();
+	CHECK(!hist_find("/b.pdf") && nhist == 3);
+	char lock[310];
+	SDL_snprintf(lock, sizeof lock, "%s.lock", file);
+	CHECK(!unlink(file) && !unlink(lock) && !rmdir(path)); /* nothing else was left behind */
+}
+
+static void test_config(void)
+{
+	char path[256];
+	temp_name(path, sizeof path, "conf");
+	int fd = mkstemp(path);
+	FILE *f = fdopen(fd, "w");
+	fputs("# comment\ntheme = dark\nscroll_speed=2.5\ndark_bg = #102030\nkeep_images = no\nbogus = 1\nfit = sideways\n"
+		"map H previous-tab\nunmap q\nmap <C-x> nonsense\nmap g half-down\nsearch_dir = ~/papers\n", f);
+	fclose(f);
+	binds_default();
+	int before = nbinds;
+	config_load(path);
+	unlink(path);
+	CHECK(cfg.theme == THEME_DARK && cfg.scroll_speed == 2.5f && cfg.dark_bg == 0x102030ff && !cfg.keep_images);
+	CHECK(cfg.nerrors == 3);
+	CHECK(cfg.nsearch == 1 && strstr(cfg.search_dirs[0], "/papers") && cfg.search_dirs[0][0] == '/');
+	bool q = false, gg = false, h = false;
+	for (int i = 0; i < nbinds; i++) { q |= !strcmp(binds[i].keys, "q"); gg |= !strcmp(binds[i].keys, "gg"); h |= !strcmp(binds[i].keys, "H"); }
+	CHECK(!q && !gg && h && nbinds < before);
+	Color c;
+	CHECK(parse_color("#fff", &c) == false && parse_color("ff8000", &c) && c == 0xff8000ff);
+}
+
+int main(void)
+{
+	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config();
+	printf("%d passed, %d failed\n", passed, failed);
+	return failed != 0;
+}

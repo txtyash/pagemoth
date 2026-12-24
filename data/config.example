@@ -1,0 +1,41 @@
+# Copy this to ~/.config/pagemoth/config and change what you like.
+# Every setting is optional. The values shown are the defaults.
+
+# auto follows the desktop (GTK) light/dark preference as it changes.
+# Choices: auto, light, dark
+theme = auto
+
+# How a document first appears: width, page, or content (margins hidden)
+fit = width
+
+# Photos keep their colours on dark pages
+keep_images = yes
+
+# Page colours. "paper" tints light pages; try #f4ecd8 for sepia.
+paper = #ffffff
+dark_bg = #1a1b1e
+dark_fg = #dcdad5
+accent = #e2583e
+
+# Movement
+scroll_speed = 1.0
+animations = yes
+kinetic = yes
+
+# Interface size, on top of the display's own scaling
+ui_scale = 1.0
+
+# Reload a document when its file changes
+watch = yes
+
+# Where the file finder looks. Repeat for more folders. Without any,
+# it looks through your home folder.
+# search_dir = ~/Documents
+# search_dir = ~/papers
+
+# Keys: "map <keys> <command>" and "unmap <keys>", in Vim notation.
+# F1 inside pagemoth lists the keys, and man pagemoth lists the commands.
+# map H previous-tab
+# map L next-tab
+# map <C-n> next-page
+# unmap q
