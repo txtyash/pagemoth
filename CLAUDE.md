@@ -11,6 +11,7 @@ add any without being asked.
     make BUNDLED=1 -j4               # build/pagemoth
     make BUNDLED=1 check check-ui    # unit tests, UI scripts on Xvfb
     scripts/verify.sh                # everything CI checks on Linux
+    scripts/demo.sh                  # build/demo.webp, the README's video (ffmpeg)
 
 ## Where things are
 
@@ -49,4 +50,5 @@ add any without being asked.
 Set VERSION, merge to main, then tag `v<VERSION>` and push the tag (only when the
 owner asks). `.github/workflows/release.yml` builds, tests and publishes.
 
-When the UI changes, retake `docs/screenshot.png` before a release.
+The README's video is filmed by `scripts/demo.sh` from `docs/demo.script`; CI publishes
+it on every push to main. A new feature or look gets a step in that script.

@@ -1,0 +1,139 @@
+# The tour in the README: scripts/demo.sh films it. Update it when the look changes.
+wait
+record film
+expect window 800x600
+glide 0.62 0.45
+sleep 900
+wheel -1
+sleep 130
+wheel -1
+sleep 130
+wheel -1
+sleep 130
+wheel -1
+sleep 130
+wheel -1
+sleep 130
+wheel -1
+sleep 130
+sleep 600
+wheel 1
+sleep 130
+wheel 1
+sleep 130
+wheel 1
+sleep 130
+wheel 1
+sleep 130
+wheel 1
+sleep 130
+wheel 1
+sleep 130
+sleep 700
+# the menu, and the themes in it
+glide menu
+sleep 1300
+glide theme-dark
+down
+up
+sleep 1400
+glide theme-sepia
+down
+up
+sleep 1200
+glide theme-light
+down
+up
+sleep 500
+glide 0.6 0.35
+sleep 500
+# a tab shows its whole name under the pointer
+glide tab-3
+sleep 1500
+down
+up
+sleep 700
+glide tab-1
+down
+up
+sleep 700
+# select, and Copy is right there
+glide 0.14 0.55
+down
+glide 0.62 0.585
+up
+sleep 500
+glide copy
+sleep 500
+down
+up
+sleep 900
+# search
+key /
+sleep 500
+text s
+sleep 110
+text c
+sleep 110
+text h
+sleep 110
+text e
+sleep 110
+text d
+sleep 110
+text u
+sleep 110
+text l
+sleep 110
+text e
+sleep 110
+sleep 700
+key Return
+sleep 800
+key N
+sleep 500
+key N
+sleep 800
+key Escape
+sleep 400
+# files and sections
+cmd open
+sleep 900
+text n
+sleep 160
+text o
+sleep 160
+text t
+sleep 160
+text e
+sleep 160
+sleep 1200
+key Escape
+sleep 300
+cmd contents
+sleep 1100
+key Down
+sleep 350
+key Down
+sleep 450
+key Return
+sleep 1100
+key g
+key g
+sleep 800
+# the bar goes to any edge
+glide menu
+sleep 700
+glide bar-left
+down
+up
+glide 0.6 0.4
+sleep 1600
+glide menu
+sleep 700
+glide bar-bottom
+down
+up
+glide 0.62 0.45
+sleep 1300
+quit

@@ -17,7 +17,11 @@
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
  *   drop FILE               as if dropped on the window
  *   shot FILE.bmp
- *   expect page|past-page|tabs|hits N, expect mode|button|no-button NAME,
+ *   record FILE             raw RGBA frames from here on, RECORD_FPS a second,
+ *                           with the pointer drawn in (scripts/demo.sh)
+ *   glide X Y | glide NAME  move the pointer there the way a hand would
+ *   down, up                the mouse button, where the pointer is
+ *   expect window WxH, page|past-page|tabs|hits N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -32,6 +36,10 @@ static double resume, started;
 static double vclock = 1; /* see script_clock() */
 static char shot_path[PATH_CAP];
 static struct { SDL_Event e[8]; int n, next; } queue;
+#define RECORD_FPS 20 /* a third of the frames drawn: evenly spaced, small files */
+static FILE *film;
+static double film_next; /* script time of the next frame to keep */
+static struct { float x0, y0, x1, y1; double t0, secs; bool on; } glide;
 
 bool script_open(const char *path)
 {
@@ -132,6 +140,12 @@ static void expect(char *args)
 			fail("covered:", value);
 		return;
 	}
+	if (!strcmp(what, "window")) { /* a film has one size from start to end */
+		char size[32];
+		SDL_snprintf(size, sizeof size, "%dx%d", vw, vh);
+		if (strcmp(value, size)) fail("window is", size);
+		return;
+	}
 	if (!strcmp(what, "page")) got = d && d->placed ? view_page(d) + 1 : 0;
 	else if (!strcmp(what, "past-page")) {
 		got = d && d->placed ? view_page(d) + 1 : 0;
@@ -197,7 +211,24 @@ static void run(char *s)
 		e.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
 		e.window.windowID = SDL_GetWindowID(app.win);
 		later(e);
-	} else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
+	} else if (!strcmp(s, "record")) {
+		if (film) fclose(film);
+		film = fopen(args, "wb");
+		if (!film) fail("cannot write", args);
+		film_next = vclock;
+	} else if (!strcmp(s, "glide")) {
+		Rect r;
+		if (nv >= 2) { glide.x1 = v[0] * vw; glide.y1 = v[1] * vh; }
+		else if (w_find(args, &r)) { glide.x1 = (r.x0 + r.x1) / 2; glide.y1 = (r.y0 + r.y1) / 2; }
+		else { fail("no button", args); return; }
+		bool away = app.mouse_x < 0 || app.mouse_y < 0;
+		glide.x0 = away ? vw / 2.f : app.mouse_x; glide.y0 = away ? vh / 2.f : app.mouse_y;
+		glide.t0 = vclock;
+		glide.secs = CLAMP(hypotf(glide.x1 - glide.x0, glide.y1 - glide.y0) / (900 * dpi), .25f, .9f);
+		glide.on = true;
+	} else if (!strcmp(s, "down")) mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, app.mouse_x, app.mouse_y, false);
+	else if (!strcmp(s, "up")) mouse(SDL_EVENT_MOUSE_BUTTON_UP, app.mouse_x, app.mouse_y, false);
+	else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
 	else if (!strcmp(s, "click")) click(v[0] * vw, v[1] * vh);
 	else if (!strcmp(s, "tap")) {
 		mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, true); /* SDL sends this first */
@@ -217,7 +248,11 @@ static void run(char *s)
 	} else if (!strcmp(s, "drop")) app_open(args, true);
 	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);
 	else if (!strcmp(s, "expect")) expect(args);
-	else if (!strcmp(s, "quit")) { fclose(script); script = NULL; app.quit = true; }
+	else if (!strcmp(s, "quit")) {
+		if (film) fclose(film);
+		film = NULL;
+		fclose(script); script = NULL; app.quit = true;
+	}
 	else fail("unknown command", s);
 }
 
@@ -231,12 +266,19 @@ void script_step(bool busy)
 {
 	if (!script) return;
 	app.dirty = true; /* keep the frames coming */
-	if (!work_pending()) vclock += app.now < resume ? 1 / 20. : 1 / 60.;
+	if (!work_pending()) vclock += app.now < resume && !film ? 1 / 20. : 1 / 60.;
 	/* giving up is the one thing that goes by the wall clock */
 	if (!started) started = SDL_GetTicks();
 	if (SDL_GetTicks() - started > 600000) { fail("timed out", ""); app.quit = true; return; }
 	if (queue.next < queue.n) { SDL_PushEvent(&queue.e[queue.next++]); settled = 0; return; }
 	queue.n = queue.next = 0;
+	if (glide.on) {
+		float t = (float)CLAMP((vclock - glide.t0) / glide.secs, 0, 1), k = t * t * (3 - 2 * t);
+		mouse(SDL_EVENT_MOUSE_MOTION, glide.x0 + (glide.x1 - glide.x0) * k, glide.y0 + (glide.y1 - glide.y0) * k, false);
+		glide.on = t < 1;
+		settled = 0;
+		return;
+	}
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
 	settled = !busy && app_idle() && !work_pending() ? settled + 1 : 0;
@@ -251,21 +293,55 @@ void script_step(bool busy)
 	if (*s && *s != '#') run(s);
 }
 
+/* The frame in the back buffer, top row first and opaque. */
+static uint8_t *read_frame(void)
+{
+	size_t stride = (size_t)vw * 4;
+	uint8_t *px = xrealloc(NULL, stride * (size_t)vh), *out = xrealloc(NULL, stride * (size_t)vh);
+	gfx_read(px);
+	for (int y = 0; y < vh; y++) memcpy(out + (size_t)y * stride, px + (size_t)(vh - 1 - y) * stride, stride);
+	for (size_t i = 3; i < stride * (size_t)vh; i += 4) out[i] = 255;
+	free(px);
+	return out;
+}
+
+/* The system draws the real pointer over the window, so a film has to draw one. */
+static void draw_pointer(uint8_t *px)
+{
+	static const char *const arrow[] = {
+		"#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#", "#.......#", "#........#",
+		"#.....#####", "#..#..#", "#.# #..#", "##  #..#", "#    #..#", "     #..#", "      ##",
+	};
+	int k = MAX(1, (int)(dpi + .5f));
+	for (int y = 0; y < COUNT(arrow) * k; y++) {
+		const char *row = arrow[y / k];
+		for (int x = 0; x < (int)strlen(row) * k; x++) {
+			int px_x = (int)app.mouse_x + x, px_y = (int)app.mouse_y + y;
+			char c = row[x / k];
+			if (c == ' ' || px_x < 0 || px_y < 0 || px_x >= vw || px_y >= vh) continue;
+			uint8_t *at = px + ((size_t)px_y * (size_t)vw + (size_t)px_x) * 4;
+			at[0] = at[1] = at[2] = c == '#' ? 20 : 250;
+		}
+	}
+}
+
 /* Called with a finished frame still in the back buffer. */
 void script_frame(void)
 {
-	if (!*shot_path) return;
-	SDL_Surface *s = SDL_CreateSurface(vw, vh, SDL_PIXELFORMAT_RGBA32);
-	uint8_t *px = xrealloc(NULL, (size_t)vw * (size_t)vh * 4);
-	gfx_read(px);
-	for (int y = 0; s && y < vh; y++) {
-		uint8_t *row = (uint8_t *)s->pixels + (size_t)y * (size_t)s->pitch;
-		memcpy(row, px + (size_t)(vh - 1 - y) * (size_t)vw * 4, (size_t)vw * 4);
-		for (int x = 0; x < vw; x++) row[x * 4 + 3] = 255;
+	bool filming = film && vclock >= film_next - 1e-6;
+	if (!*shot_path && !filming) return;
+	uint8_t *px = read_frame();
+	if (*shot_path) {
+		SDL_Surface *s = SDL_CreateSurfaceFrom(vw, vh, SDL_PIXELFORMAT_RGBA32, px, vw * 4);
+		if (!s || !SDL_SaveBMP(s, shot_path)) fail("cannot save", shot_path);
+		SDL_DestroySurface(s);
+		shot_path[0] = 0;
+		frames++;
 	}
-	if (!s || !SDL_SaveBMP(s, shot_path)) fail("cannot save", shot_path);
-	SDL_DestroySurface(s);
+	if (filming) {
+		film_next += 1. / RECORD_FPS;
+		draw_pointer(px);
+		if (fwrite(px, 4, (size_t)vw * (size_t)vh, film) != (size_t)vw * (size_t)vh) fail("cannot write", "the film");
+	}
 	free(px);
-	shot_path[0] = 0;
-	frames++;
 }

@@ -5,7 +5,7 @@ The page gets the whole window, with no title bar. A glass bar with the menu, zo
 tabs and page number sits at the bottom, search and the finder open at the top where
 you are already looking, and all of it fades away again.
 
-![Pagemoth with its glass bar under a light page, a dark page whose picture keeps its colours, and the file finder](docs/screenshot.png)
+![A tour of Pagemoth: scrolling, the menu and themes, tabs, selecting text, search, the file finder, contents and moving the bar](https://raw.githubusercontent.com/txtyash/pagemoth/media/demo.webp)
 
 - **Linux, macOS and Windows.** SDL3 opens the window (native Wayland and X11), MuPDF
   renders pages, and a small OpenGL renderer draws them. No Qt, no GTK.
@@ -48,13 +48,14 @@ The [releases page](https://github.com/txtyash/pagemoth/releases) has, for each 
 | Debian, Ubuntu (22.04 or newer) | `pagemoth-*-linux-x86_64.deb` or `-aarch64.deb` |
 | Other Linux (glibc 2.35 or newer) | `pagemoth-*-linux-*.tar.gz` |
 | macOS 11 or newer, Apple silicon | `pagemoth-*-macos-arm64.dmg` |
-| Windows 10 1903 or newer | `pagemoth-*-windows-x86_64.zip` |
+| Windows 10 1903 or newer | `pagemoth-*-windows-x86_64-setup.exe` (installer, no administrator needed) or `.zip` |
 
 `SHA256SUMS` lists their checksums. The binaries are not signed with a paid developer
 certificate, so the first time:
 
 - macOS: open Pagemoth, then allow it under System Settings → Privacy & Security.
-- Windows: in the SmartScreen notice choose More info → Run anyway.
+- Windows: in the SmartScreen notice choose More info → Run anyway. A managed work
+  computer may refuse unsigned programs altogether; its IT department can allow this one. See [signing](docs/windows-signing.md).
 
 ### NixOS and Nix
 

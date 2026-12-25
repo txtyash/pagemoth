@@ -4,7 +4,11 @@
 #   scripts/package.sh            writes to dist/
 #
 # Linux: a .tar.gz and a .deb. macOS: a .zip and a .dmg holding Pagemoth.app.
-# Windows (from an MSYS2 shell): a .zip.
+# Windows (from an MSYS2 shell, with NSIS): a .zip and a setup .exe.
+#
+# Also on Windows, dist/store/ gets the files of the Microsoft Store package,
+# for makeappx. MSIX_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_NAME are the values
+# Partner Center gives; without them the package only proves that it packs.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(cat VERSION)
@@ -72,6 +76,16 @@ MINGW* | MSYS*)
 	cp README.md data/config.example "$root/"
 	licences "$root/licences"
 	(cd dist/stage && zip -qr "../$name.zip" "$name")
+	makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$version" -DSOURCE="$(cygpath -w "$PWD/$root")" \
+		-DOUTFILE="$(cygpath -w "$PWD/dist/$name-setup.exe")" data/windows/pagemoth.nsi
+	store=dist/store
+	mkdir -p "$store/logos"
+	cp -r "$root/pagemoth.exe" "$root/licences" "$store/"
+	cp data/windows/logos/*.png "$store/logos/"
+	sed -e "s|@VERSION@|$version|" -e "s|@NAME@|${MSIX_NAME:-Pagemoth}|" \
+		-e "s|@PUBLISHER@|${MSIX_PUBLISHER:-CN=Pagemoth}|" \
+		-e "s|@PUBLISHER_NAME@|${MSIX_PUBLISHER_NAME:-Pagemoth contributors}|" \
+		data/windows/AppxManifest.xml >"$store/AppxManifest.xml"
 	;;
 *)
 	echo "package.sh: unknown system $(uname -s)" >&2

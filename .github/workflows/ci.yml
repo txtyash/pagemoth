@@ -106,6 +106,7 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-mesa
+            mingw-w64-ucrt-x86_64-nsis
       - uses: actions/cache@v6
         with:
           path: deps/prefix
@@ -119,10 +120,42 @@ jobs:
           cp build/pagemoth.exe /ucrt64/bin/opengl32.dll /ucrt64/bin/libgallium_wgl.dll build/glsw/
           GALLIUM_DRIVER=llvmpipe tests/ui/run.sh build/glsw/pagemoth.exe
       - run: scripts/package.sh
+        env:
+          MSIX_NAME: ${{ vars.MSIX_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
+      - name: The installer installs and uninstalls
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/pagemoth-*-setup.exe
+          $dir = "$env:LOCALAPPDATA\Programs\Pagemoth"
+          Start-Process $setup -ArgumentList '/S' -Wait
+          foreach ($f in 'pagemoth.exe', 'uninstall.exe', 'licences') {
+            if (-not (Test-Path "$dir\$f")) { throw "not installed: $f" }
+          }
+          $p = Start-Process "$dir\pagemoth.exe" -ArgumentList '--version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installed program failed: $($p.ExitCode)" }
+          # The uninstaller runs from a copy of itself: _?= makes it wait.
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          if (Test-Path "$dir\pagemoth.exe") { throw 'not uninstalled' }
+      - name: Microsoft Store package
+        shell: pwsh
+        run: |
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |
+            Sort-Object FullName | Select-Object -Last 1
+          & $makeappx pack /d dist/store /p store/pagemoth.msix /o
+          if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
+          Remove-Item -Recurse dist/store
       - uses: actions/upload-artifact@v7
         with:
           name: pagemoth-windows-x86_64
           path: dist/*
+          if-no-files-found: error
+      # Not part of a release: it installs only once the Store has signed it.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: microsoft-store-package
+          path: store/pagemoth.msix
           if-no-files-found: error
 
   nix:
