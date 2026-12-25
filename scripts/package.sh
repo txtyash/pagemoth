@@ -82,9 +82,13 @@ MINGW* | MSYS*)
 	mkdir -p "$store/logos"
 	cp -r "$root/pagemoth.exe" "$root/licences" "$store/"
 	cp data/windows/logos/*.png "$store/logos/"
-	sed -e "s|@VERSION@|$version|" -e "s|@NAME@|${MSIX_NAME:-Pagemoth}|" \
-		-e "s|@PUBLISHER@|${MSIX_PUBLISHER:-CN=Pagemoth}|" \
-		-e "s|@PUBLISHER_NAME@|${MSIX_PUBLISHER_NAME:-Pagemoth contributors}|" \
+	# The Store takes no version that starts with 0: its 1.2.0 is our 0.2.0.
+	store_version=$((${version%%.*} + 1)).${version#*.}
+	# For XML, then for the replacement side of sed.
+	value() { printf '%s' "$1" | sed -e 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g' -e 's/[\&|]/\\&/g'; }
+	sed -e "s|@VERSION@|$store_version|" -e "s|@NAME@|$(value "${MSIX_NAME:-Pagemoth}")|" \
+		-e "s|@PUBLISHER@|$(value "${MSIX_PUBLISHER:-CN=Pagemoth}")|" \
+		-e "s|@PUBLISHER_NAME@|$(value "${MSIX_PUBLISHER_NAME:-Pagemoth contributors}")|" \
 		data/windows/AppxManifest.xml >"$store/AppxManifest.xml"
 	;;
 *)

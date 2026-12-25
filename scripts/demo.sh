@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 out=${1:-build/demo.webp}
 case $out in /*) ;; *) out=$root/$out ;; esac
+command -v ffmpeg >/dev/null || { echo "demo.sh: needs ffmpeg" >&2; exit 1; }
 width=800 height=600
 dir=$root/build/demo
 rm -rf "$dir"
@@ -26,7 +27,7 @@ ffmpeg -loglevel error -y -f rawvideo -pixel_format rgba -video_size "${width}x$
 encoder=$!
 trap 'kill $encoder 2>/dev/null || :' EXIT
 wrap=
-[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || wrap='xvfb-run -a -s "-screen 0 1280x1024x24"'
+[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "$(uname)" != Linux ] || wrap='xvfb-run -a -s "-screen 0 1280x1024x24"'
 (
 	export HOME="$dir/home" XDG_STATE_HOME="$dir/home/state" XDG_CONFIG_HOME="$dir/home/config"
 	eval "$wrap \"\$root/build/pagemoth\" --theme light --script demo.script 'home/Books/Shared Queues.pdf' home/Books/Notes.pdf 'home/Books/Scheduling work fairly across many shared queues.pdf'"

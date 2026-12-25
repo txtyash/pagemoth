@@ -136,6 +136,11 @@ jobs:
           $p = Start-Process "$dir\pagemoth.exe" -ArgumentList '--version' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installed program failed: $($p.ExitCode)" }
           # The uninstaller runs from a copy of itself: _?= makes it wait.
+          # With the program in use, nothing may be removed.
+          $held = [IO.File]::Open("$dir\pagemoth.exe", 'Open', 'Read', 'Read')
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          $held.Close()
+          if (-not (Test-Path "$dir\licences")) { throw 'removed while in use' }
           Start-Process "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir" -Wait
           if (Test-Path "$dir\pagemoth.exe") { throw 'not uninstalled' }
       - name: Microsoft Store package
@@ -143,6 +148,7 @@ jobs:
         run: |
           $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |
             Sort-Object FullName | Select-Object -Last 1
+          New-Item -ItemType Directory -Force store | Out-Null
           & $makeappx pack /d dist/store /p store/pagemoth.msix /o
           if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
           Remove-Item -Recurse dist/store

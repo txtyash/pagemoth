@@ -21,7 +21,8 @@ VIAddVersionKey "LegalCopyright" "GNU AGPL v3 or later"
 !define MUI_ICON "pagemoth.ico"
 !define MUI_UNICON "pagemoth.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\pagemoth.exe"
-!insertmacro MUI_PAGE_DIRECTORY
+; No page for choosing the folder: it is Pagemoth's own, so uninstalling cannot
+; take anything of the user's with it.
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -33,6 +34,13 @@ VIAddVersionKey "LegalCopyright" "GNU AGPL v3 or later"
 
 Section
 	SetOutPath "$INSTDIR"
+	ClearErrors
+	Delete "$INSTDIR\pagemoth.exe"
+	IfErrors 0 free
+		MessageBox MB_ICONEXCLAMATION "Close Pagemoth, then run the setup again." /SD IDOK
+		SetErrorLevel 2
+		Abort
+	free:
 	File /r "${SOURCE}\*"
 	WriteUninstaller "$INSTDIR\uninstall.exe"
 	CreateShortcut "$SMPROGRAMS\Pagemoth.lnk" "$INSTDIR\pagemoth.exe"
@@ -57,8 +65,14 @@ Section
 SectionEnd
 
 Section "Uninstall"
-	; Only what was installed: the folder may be one the user chose.
+	; A running program cannot be deleted: stop before anything else is.
+	ClearErrors
 	Delete "$INSTDIR\pagemoth.exe"
+	IfErrors 0 closed
+		MessageBox MB_ICONEXCLAMATION "Close Pagemoth, then uninstall again." /SD IDOK
+		SetErrorLevel 2
+		Abort
+	closed:
 	Delete "$INSTDIR\README.md"
 	Delete "$INSTDIR\config.example"
 	RMDir /r "$INSTDIR\licences"
