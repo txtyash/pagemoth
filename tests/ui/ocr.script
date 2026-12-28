@@ -1,5 +1,4 @@
 # A scanned page has no text until it is asked to be read.
-#system Linux Darwin MINGW64_NT UCRT64_NT
 #window 900 700
 #open docs/scan.pdf
 wait
