@@ -27,15 +27,16 @@ void cheer_start(void)
 
 /* Called as the view moves: `page` is the one being looked at, `end` whether the
  * last page's foot, or the page itself, has come into view. */
-bool cheer_page(Reading *r, int page, int npages, bool end, double now)
+bool cheer_page(Reading *r, int page, int last, int npages, bool end, double now)
 {
 	if (page != r->page) {
 		if (now - r->since >= READ_SECONDS && r->page >= 0 && r->page <= r->read + 1)
-			r->read = MAX(r->read, r->page + 1);
+			r->read = MAX(r->read, r->last + 1);
 		if (page == 0 && r->read >= npages) r->read = 0; /* starting over */
 		r->page = page;
 		r->since = now;
 	}
+	r->last = last;
 	if (!end || npages < 3 || r->read >= npages || r->read < npages - 2) return false;
 	r->read = npages;
 	return true;

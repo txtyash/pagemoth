@@ -187,9 +187,9 @@ bool dict_loading(void);
 void dict_quit(void);
 
 /* ---- cheer.c: a book read to its end ---- */
-typedef struct { int page, read; double since; } Reading; /* read: pages read in order */
+typedef struct { int page, last, read; double since; } Reading; /* page to last are on screen; read: pages read in order */
 #define CHEERS 5
-bool cheer_page(Reading *r, int page, int npages, bool end, double now);
+bool cheer_page(Reading *r, int page, int last, int npages, bool end, double now);
 void cheer_start(void);
 void cheer_stop(void);
 bool cheer_on(void);
@@ -316,6 +316,7 @@ typedef struct Doc {
 
 	/* search */
 	int hits_total; bool searching;
+	int at_row; /* the row a book lies open at */
 	bool dressed; int plain_fit, plain_spread; double plain_ts; /* laid out as a book, and how before */
 	Reading reading;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
@@ -418,6 +419,7 @@ void view_place(Doc *d); /* first placement after opening */
 void view_resize(Doc *d);
 bool view_step(Doc *d, double dt); /* true while moving */
 void view_draw(Doc *d, double now, bool *busy);
+bool view_off_leaf(const Doc *d, int page); /* a page of a book that is not open */
 extern int view_only_row; /* draw just this row of pages; -1 for all that show */
 void view_wants(Doc *d);
 void view_forget(Doc *d); /* drop cached tiles */
@@ -564,6 +566,8 @@ void book_draw(Doc *d, double now, bool *busy);
 bool book_turning(void);
 void book_quit(void);
 void sound_turn(void);
+void sound_step(void);
+double sound_until(void); /* 0 when silent */
 
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);

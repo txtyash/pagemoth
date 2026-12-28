@@ -117,7 +117,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 			else if (!strcmp(tok, "fit")) e.fit = CLAMP(atoi(val), -1, FIT_CONTENT);
 			else if (!strcmp(tok, "rot")) e.rot = atoi(val) & 3;
 			else if (!strcmp(tok, "spread")) e.spread = CLAMP(atoi(val), 0, 2);
-			else if (!strcmp(tok, "read")) e.read = MAX(0, atoi(val));
+			else if (!strcmp(tok, "read")) e.read = CLAMP(atoi(val), 0, 1 << 30);
 			else if (!strncmp(tok, "m.", 2) && tok[2] >= 'a' && tok[2] <= 'z') {
 				char *colon = strchr(val, ':');
 				if (!colon) continue;

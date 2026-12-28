@@ -495,7 +495,7 @@ static void section(int dir)
 	if (!d->ntoc) { app_toast("This document has no contents list"); return; }
 	double best = 0; bool found = false;
 	for (int i = 0; i < d->ntoc; i++) {
-		double y = MIN(toc_y(d, i), view_max_y(d));
+		double y = book_turns(d) ? toc_y(d, i) : MIN(toc_y(d, i), view_max_y(d));
 		if (dir > 0 ? y > d->ty + 3 && (!found || y < best) : y < d->ty - 3 && (!found || y > best)) { best = y; found = true; }
 	}
 	if (found) { view_push_jump(d); view_goto_y(d, best); show_pill(); }
@@ -1892,7 +1892,8 @@ static void mouse_move(float x, float y, bool finger)
 		Rect bar = ui_scrollbar(d);
 		float h = bar.y1 - bar.y0;
 		double f = CLAMP((y - ptr.y) / MAX(vh - h, 1.f), 0, 1);
-		d->ty = view_min_y(d) + f * (view_max_y(d) - view_min_y(d)); d->y = d->ty; d->vy = 0;
+		view_goto_y(d, view_min_y(d) + f * (view_max_y(d) - view_min_y(d)));
+		d->y = d->ty; d->vy = 0;
 		show_pill();
 		return;
 	}
@@ -2050,12 +2051,16 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		return;
 	}
 	if (!d) return;
-	if (ptr.pan_was && book_turns(d)) { /* a swipe turns the leaf; a touch near an edge does too */
+	if (ptr.pan_was && book_turns(d)) {
+		/* a swipe turns the leaf; so does a click on the desk, or a tap near an
+		 * edge (a mouse there is for the words) */
 		float by = x - ptr.from_x;
-		int page; float px, py;
-		if (fabsf(by) > 50 * dpi) { book_turn(d, by < 0 ? 1 : -1); return; }
-		if (still && click && !link_at(d, x, y) && !view_hit(d, x, y, &page, &px, &py)) book_turn(d, x > vw / 2.f ? 1 : -1);
-		else if (still && click && !link_at(d, x, y) && (x > vw * .84f || x < vw * .16f)) book_turn(d, x > vw / 2.f ? 1 : -1);
+		int page; float px, py, side = x > vw / 2.f ? 1 : -1;
+		bool turn = fabsf(by) > 50 * dpi;
+		if (turn) side = by < 0 ? 1 : -1;
+		else if (click && !link_at(d, x, y))
+			turn = !view_hit(d, x, y, &page, &px, &py) || (ptr.touch && (x > vw * .84f || x < vw * .16f));
+		if (turn) { book_turn(d, (int)side); app.dirty = true; return; } /* the click is spent */
 	}
 	if (selected) { char *s = sel_copy(d); SDL_SetPrimarySelectionText(s); free(s); }
 	if (click) {
@@ -2065,7 +2070,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		else if (l && view_hit(d, x, y, &page, &px, &py)) follow(d, l, page);
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
-	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
+	ptr.fling = fling && !book_turns(d) && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
 	if (!ptr.fling) ptr.vel = 0;
 	app.dirty = true;
 	if (!ptr.touch) mouse_move(x, y, false);
@@ -2212,7 +2217,8 @@ static void reading(Doc *d)
 	int page = view_page(d), last = d->npages - 1;
 	Rect end = view_page_rect(d, last);
 	bool at_end = page == last || (end.y1 <= vh + 1 && end.y1 > 0);
-	if (cheer_page(&d->reading, page, d->npages, at_end, app.now) && cfg.celebrations) {
+	int shown = d->rows[d->pages[page].row + 1] - 1; /* two pages may lie side by side */
+	if (cheer_page(&d->reading, page, shown, d->npages, at_end, app.now) && cfg.celebrations) {
 		cheer_start();
 		app_toast("The end \u2014 you read it all");
 		app.toast_until += 2;
@@ -2266,6 +2272,7 @@ bool app_step(double dt)
 	}
 	moving |= view_step(d, dt);
 	reading(d);
+	sound_step();
 	return moving;
 }
 
@@ -2275,7 +2282,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until, sound_until()};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);

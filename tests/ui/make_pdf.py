@@ -193,6 +193,21 @@ def greedy():
     ])
 
 
+def slides():
+    """Ten wide, short slides; every one after the first is wholly a link to the last."""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = [4 + 2 * i for i in range(10)]
+    for i, page in enumerate(kids):
+        text = f"BT /R 40 Tf 60 270 Td (Slide {i + 1}) Tj ET"
+        link = (f"/Annots [<< /Type /Annot /Subtype /Link /Rect [0 0 960 540] /Border [0 0 0] "
+                f"/Dest [{kids[-1]} 0 R /Fit] >>]") if i else ""
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Contents {page + 1} 0 R {link} "
+                    "/Resources << /Font << /R 3 0 R >> >> >>")
+        objs.append(f"<< /Length {len(text)} >>\nstream\n{text}\nendstream")
+    objs[1] = f"<< /Type /Pages /Count 10 /Kids [{' '.join(f'{k} 0 R' for k in kids)}] >>"
+    return assemble([o.encode() for o in objs])
+
+
 def assemble(objs):
     out = bytearray(b"%PDF-1.7\n")
     offsets = []
@@ -215,6 +230,7 @@ if __name__ == "__main__":
     (where / "scan.pdf").write_bytes(scan())
     (where / "tiny.pdf").write_bytes(tiny(600))
     (where / "greedy.pdf").write_bytes(greedy())
+    (where / "slides.pdf").write_bytes(slides())
     synctex(where)
     (where / "a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf").write_bytes(build(2))
     (where / "many").mkdir(exist_ok=True)

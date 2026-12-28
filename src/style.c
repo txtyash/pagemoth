@@ -21,7 +21,7 @@ int style_find(const char *name)
 static struct {
 	const Doc *doc; /* only compared */
 	double since, from_y, to_y;
-	int dir;
+	int dir, from_row;
 	unsigned old_tex, new_tex; int ow, oh, nw, nh;
 	Rect old_box[2], new_box[2]; int old_n, new_n; /* the pages of each spread */
 	bool have_old;
@@ -34,6 +34,7 @@ void book_turn(Doc *d, int by)
 	if (!book_turns(d) || !d->nrows) return;
 	int row = d->pages[view_page(d)].row, to = CLAMP(row + by, 0, d->nrows - 1);
 	if (to == row) return;
+	int from_row = d->at_row;
 	double from = d->y = d->ty;
 	view_goto_y(d, view_row_top(d, to));
 	d->y = d->ty; /* there is no sliding between the pages of a book */
@@ -44,6 +45,7 @@ void book_turn(Doc *d, int by)
 	leaf.doc = d;
 	leaf.since = app.now;
 	leaf.from_y = from;
+	leaf.from_row = from_row;
 	leaf.to_y = d->y;
 	leaf.dir = by > 0 ? 1 : -1;
 	leaf.have_old = false;
@@ -184,10 +186,12 @@ void book_draw(Doc *d, double now, bool *busy)
 	*busy = true;
 	if (!leaf.have_old) { /* once: the spread being left, as a picture */
 		double y = d->y, ty = d->ty;
+		int row = d->at_row;
 		d->y = d->ty = leaf.from_y;
+		d->at_row = leaf.from_row;
 		leaf.old_n = still(d, now, busy, leaf.old_box);
 		gfx_snapshot(&leaf.old_tex, &leaf.ow, &leaf.oh);
-		d->y = y; d->ty = ty;
+		d->y = y; d->ty = ty; d->at_row = row;
 		leaf.have_old = true;
 	}
 	leaf.new_n = still(d, now, busy, leaf.new_box);
@@ -218,6 +222,7 @@ void book_draw(Doc *d, double now, bool *busy)
 
 #define RATE 44100
 static SDL_AudioStream *audio;
+static double heard; /* when the device can be let go */
 static float rustle[RATE * 2 / 5];
 
 /* Paper is a burst of filtered noise: a soft lift, the slide, the settle. */
@@ -246,11 +251,20 @@ void sound_turn(void)
 		const SDL_AudioSpec spec = {SDL_AUDIO_F32, 1, RATE};
 		audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
 		if (!audio) return;
-		make_rustle();
+		if (!rustle[COUNT(rustle) / 2]) make_rustle();
 		SDL_ResumeAudioStreamDevice(audio);
 	}
 	SDL_ClearAudioStream(audio);
 	SDL_PutAudioStreamData(audio, rustle, sizeof rustle);
+	heard = app.now + 1.5;
+}
+
+double sound_until(void) { return audio ? heard : 0; }
+
+/* An open device keeps a thread awake mixing silence. */
+void sound_step(void)
+{
+	if (audio && (app.now >= heard || !cfg.sound || app.style != STYLE_BOOK)) book_quit();
 }
 
 void book_quit(void)

@@ -62,6 +62,14 @@ const char *dict_line(const char *data, size_t len, const char *word)
 	return NULL;
 }
 
+/* strlcpy would walk to the end of the whole file to report a length. */
+static void copy_piece(char *to, size_t size, const char *from, size_t n)
+{
+	n = MIN(n, size - 1);
+	memcpy(to, from, n);
+	to[n] = 0;
+}
+
 /* One line, "offset ... words | gloss", as a sense. */
 bool dict_sense(const char *line, size_t len, const char *word, Sense *out)
 {
@@ -97,10 +105,10 @@ bool dict_sense(const char *line, size_t len, const char *word, Sense *out)
 	const char *quote = g < end ? memchr(g, '"', (size_t)(end - g)) : NULL;
 	const char *stop = quote ? quote : end;
 	while (stop > g && (stop[-1] == ' ' || stop[-1] == ';')) stop--;
-	SDL_strlcpy(out->def, g, MIN((size_t)(stop - g) + 1, sizeof out->def));
+	copy_piece(out->def, sizeof out->def, g, (size_t)(stop - g));
 	if (quote) {
 		const char *q = memchr(quote + 1, '"', (size_t)(end - quote - 1));
-		if (q) SDL_strlcpy(out->example, quote + 1, MIN((size_t)(q - quote), sizeof out->example));
+		if (q) copy_piece(out->example, sizeof out->example, quote + 1, (size_t)(q - quote - 1));
 	}
 	return *out->def != 0;
 }

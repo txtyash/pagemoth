@@ -711,7 +711,7 @@ void ui_hints_build(Doc *d)
 	float off = (float)((d->y - d->ty) * d->s); /* a scroll may still be under way */
 	for (int i = 0; i < d->npages; i++) {
 		const Page *p = &d->pages[i];
-		if (!p->nlinks) continue;
+		if (!p->nlinks || view_off_leaf(d, i)) continue;
 		for (int j = 0; j < p->nlinks && nhints < k * k; j++) {
 			Rect r = view_to_px(d, i, p->links[j].r);
 			r.y0 += off; r.y1 += off;

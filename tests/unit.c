@@ -557,18 +557,31 @@ static void test_reading(void)
 	/* five pages, each looked at for five seconds */
 	Reading r = {0};
 	bool done = false;
-	for (int i = 0; i < 4; i++) CHECK(!cheer_page(&r, i, 5, false, i * 5.0));
-	CHECK(cheer_page(&r, 4, 5, true, 20) && r.read == 5);
-	CHECK(!cheer_page(&r, 4, 5, true, 30)); /* once */
-	cheer_page(&r, 0, 5, false, 40);
+	for (int i = 0; i < 4; i++) CHECK(!cheer_page(&r, i, i, 5, false, i * 5.0));
+	CHECK(cheer_page(&r, 4, 4, 5, true, 20) && r.read == 5);
+	CHECK(!cheer_page(&r, 4, 4, 5, true, 30)); /* once */
+	cheer_page(&r, 0, 0, 5, false, 40);
 	CHECK(r.read == 0); /* from the start again */
 	/* leafed through, or jumped to: nothing to celebrate */
-	for (int i = 0; i < 5; i++) done |= cheer_page(&r, i, 5, i == 4, 50 + i);
+	for (int i = 0; i < 5; i++) done |= cheer_page(&r, i, i, 5, i == 4, 50 + i);
 	CHECK(!done && r.read < 3);
 	Reading jump = {0};
-	CHECK(!cheer_page(&jump, 0, 100, false, 0) && !cheer_page(&jump, 99, 100, true, 60) && jump.read == 1);
+	CHECK(!cheer_page(&jump, 0, 0, 100, false, 0) && !cheer_page(&jump, 99, 99, 100, true, 60) && jump.read == 1);
 	Reading two = {0};
-	CHECK(!cheer_page(&two, 0, 2, false, 0) && !cheer_page(&two, 1, 2, true, 10)); /* too short to be a book */
+	CHECK(!cheer_page(&two, 0, 0, 2, false, 0) && !cheer_page(&two, 1, 1, 2, true, 10)); /* too short to be a book */
+	/* two pages side by side, odd and even books, all reach the end */
+	for (int spread = 1; spread <= 2; spread++)
+		for (int n = 10; n <= 13; n++) {
+			Reading wide = {0};
+			bool cheered = false;
+			double now = 0;
+			for (int page = 0; page < n; now += 10) {
+				int last = page == 0 && spread == 2 ? 0 : MIN(page + 1, n - 1);
+				cheered |= cheer_page(&wide, page, last, n, last == n - 1, now);
+				page = last + 1;
+			}
+			CHECK(cheered);
+		}
 }
 
 static void test_dict(void)
