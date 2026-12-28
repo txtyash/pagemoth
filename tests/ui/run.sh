@@ -54,6 +54,10 @@ for script; do
 	mkdir -p "$dir/bin"
 	printf '#!/bin/sh\necho "$@" >>"%s/printed"\n' "$dir" >"$dir/bin/lp"
 	chmod +x "$dir/bin/lp"
+	# A curl of our own, so that no test goes to the network: it answers for
+	# Merriam-Webster and writes down what it was given.
+	cp tests/ui/fake-curl.sh "$dir/bin/curl"
+	chmod +x "$dir/bin/curl"
 	# shellcheck disable=SC2086
 	if (cd "$dir" && isolate "$dir/home" && export PATH="$dir/bin:$PATH" &&
 		eval "$limit $wrap \"\$app\" --theme light --script test.script $files") >"$dir/log" 2>&1; then

@@ -312,11 +312,14 @@ bool ui_find_has(const char *text)
 	return false;
 }
 
+static bool ask_secretly; /* the question now asked is for a key */
+
 void ui_find(int kind)
 {
 	app_end_present();
 	fd.kind = kind;
 	fd.in_dir = false;
+	ask_secretly = false;
 	rest_pointer();
 	field_set(&fd.in, "");
 	if (kind == FIND_FILES) { app_note_positions(); if (scan_start()) disk_fresh = true; }
@@ -333,6 +336,12 @@ void ui_find(int kind)
 	scroll_y = sel_y = -1; /* snap to the selection on the first frame */
 	if (app.mode != MODE_FINDER) { app.mode = MODE_FINDER; app.pending[0] = 0; app.count = 0; app.hold.code = 0; SDL_StartTextInput(app.win); }
 	app.dirty = true;
+}
+
+void ui_ask_secret(const char *hint, Answer done)
+{
+	ui_ask(hint, "", done);
+	ask_secretly = true;
 }
 
 void ui_ask(const char *hint, const char *value, Answer done)
@@ -389,8 +398,10 @@ static void accept(void)
 		if (fd.kind == FIND_CHOICE && !it) return;
 		int choice = fd.kind == FIND_CHOICE && it ? it->id : -1;
 		char *text = xstrdup(fd.kind == FIND_CHOICE && it ? it->main : q);
+		if (ask_secretly) memset(&fd.in, 0, sizeof fd.in);
 		ui_find_close();
 		answer(text, choice);
+		memset(text, 0, strlen(text));
 		free(text);
 		return;
 	}
@@ -643,6 +654,14 @@ static void draw_row(const Item *it, Rect r, bool sel, float a)
 
 static void act_end_present(int i) { (void)i; cmd_run(cmd_find("present"), 0, 0); }
 
+static void act_paste(int unused)
+{
+	(void)unused;
+	char *s = SDL_GetClipboardText();
+	if (s) ui_find_text(s);
+	SDL_free(s);
+}
+
 static void draw_find(void)
 {
 	if (a_find < .01f) return;
@@ -667,12 +686,17 @@ static void draw_find(void)
 		Rect go = {right - 72 * u, close.y0, right, close.y1};
 		w_button("save", go, -1, "Save", true, live ? a : 0, act_unlock, 0);
 		right = go.x0 - 8 * u;
+		if (ask_secretly) { /* a key is copied from a web page, also by a finger */
+			Rect paste = {right - 72 * u, close.y0, right, close.y1};
+			w_button("paste", paste, -1, "Paste", false, live ? a : 0, act_paste, 0);
+			right = paste.x0 - 8 * u;
+		}
 	}
 	char count[64] = "";
 	if (fd.kind != FIND_PASSWORD && fd.kind != FIND_INPUT) SDL_snprintf(count, sizeof count, "%d%s", fd.nfound, fd.kind == FIND_FILES && !disk_done && !fd.in_dir ? " \xe2\x80\xa6" : "");
 	float cw = gfx_text_width(FONT_REGULAR, 12 * u, count);
 	gfx_text(FONT_REGULAR, 12 * u, right - cw, base, with_alpha(theme.faint, a), count);
-	draw_field(&fd.in, b.x0 + 20 * u, base, right - cw - 12 * u - b.x0 - 20 * u, size, fd.kind == FIND_PASSWORD, a, fd.kind >= FIND_INPUT ? ask_hint : hints[fd.kind]);
+	draw_field(&fd.in, b.x0 + 20 * u, base, right - cw - 12 * u - b.x0 - 20 * u, size, fd.kind == FIND_PASSWORD || (fd.kind == FIND_INPUT && ask_secretly), a, fd.kind >= FIND_INPUT ? ask_hint : hints[fd.kind]);
 	int n = rows_visible();
 	if (!n) return;
 	gfx_rect((Rect){b.x0 + 14 * u, b.y0 + HEAD - u, b.x1 - 14 * u, b.y0 + HEAD}, 0, with_alpha(theme.border, a));
@@ -1562,6 +1586,8 @@ static void act_define_close(int unused)
 	app.dirty = true;
 }
 static void act_wiktionary(int unused) { (void)unused; cmd_run(cmd_find("wiktionary"), 0, 0); }
+static void act_webster(int unused) { (void)unused; cmd_run(cmd_find("webster"), 0, 0); }
+static void act_webster_key(int unused) { (void)unused; cmd_run(cmd_find("webster-key"), 0, 0); }
 
 /* The selection, when it is a word or a short phrase taken whole. */
 bool ui_selected_word(Doc *d, char *out, size_t cap)
@@ -1630,6 +1656,40 @@ static float senses(const Entry *e, float x, float y, float w, float limit, bool
 	return h;
 }
 
+static int webster_shown; /* what the panel last had from it */
+int ui_webster(void) { return webster_shown; }
+
+/* Merriam-Webster's answer: how it is said, what it means, where it is from. */
+static float webster_body(const Webster *m, float x, float y, float w, float limit, bool draw)
+{
+	float h = 0;
+	char s[480];
+	if (*m->say) {
+		SDL_snprintf(s, sizeof s, "\\%s\\", m->say);
+		h += paragraph(x, y + h, w, 12 * u, theme.dim, s, 1, draw) + 3 * u;
+	}
+	/* the origin is wanted even when the meanings are long: keep it room */
+	float origin = *m->origin ? paragraph(x, 0, w, 12 * u, theme.dim, m->origin, 3, false) + 18 * u : 0;
+	for (int i = 0; i < m->n; i++) {
+		const WebsterUse *use = &m->use[i];
+		if (i && h + 40 * u + origin > limit) break;
+		if (draw) gfx_text(FONT_BOLD, 11 * u, x, floorf(y + h + 13 * u), theme.accent, use->part);
+		h += 19 * u;
+		for (int k = 0; k < use->n; k++) {
+			float need = paragraph(x + 14 * u, 0, w - 14 * u, 13 * u, theme.text, use->def[k], 3, false);
+			if ((i || k) && h + need + origin > limit) break;
+			if (draw) gfx_text(FONT_REGULAR, 13 * u, x, floorf(y + h + 13 * u), theme.faint, "\u2022");
+			h += paragraph(x + 14 * u, y + h, w - 14 * u, 13 * u, theme.text, use->def[k], 3, draw) + 3 * u;
+		}
+	}
+	if (origin > 0 && h + origin <= limit + 20 * u) {
+		if (draw) gfx_text(FONT_BOLD, 11 * u, x, floorf(y + h + 13 * u), theme.accent, "origin");
+		h += 18 * u;
+		h += paragraph(x, y + h, w, 12 * u, theme.dim, m->origin, 3, draw);
+	}
+	return h;
+}
+
 /* A panel by the selected word: its meanings, or that they are on their way. */
 static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *busy)
 {
@@ -1641,6 +1701,7 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 		SDL_strlcpy(defined.word, w, sizeof defined.word);
 		defined.a = lo; defined.b = hi;
 		defined.closed = false;
+		mw_retry(); /* a new selection is a new try */
 	}
 	if (defined.closed) return;
 	static Entry e;
@@ -1649,13 +1710,25 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 	if (state == DICT_OFF || (strchr(w, ' ') && state != DICT_FOUND)) return;
 
 	float pad = 14 * u, width = MIN(340 * u, vw - 2 * EDGE), inner = width - 2 * pad, head = 40 * u;
+	/* the built-in answer shows at once; Merriam-Webster's takes its place */
+	static Webster m;
+	int web = hist_ui_webster != 0 && state != DICT_LOADING ? mw_ask(w, &m) : MW_OFF;
+	bool wide = web == MW_FOUND;
+	webster_shown = web;
+	static const char *const trouble[] = {[MW_FAILED] = "Merriam-Webster cannot be reached", [MW_BADKEY] = "Merriam-Webster refused the key",
+		[MW_LIMIT] = "Merriam-Webster: too many look-ups today", [MW_NOCURL] = "Merriam-Webster needs curl installed",
+		[MW_NONE] = "Not in Merriam-Webster", [MW_LOADING] = "Asking Merriam-Webster\u2026"};
+	const char *note = web > MW_OFF && web != MW_FOUND ? trouble[web] : NULL;
+
 	float bar = reserved(), below = MAX(word.y1, chips_y + 30 * u) + 8 * u, above = MIN(word.y0, chips_y) - 8 * u;
 	float room_below = vh - EDGE - bar - below, room_above = above - EDGE;
 	bool under = room_below >= 220 * u || room_below >= room_above;
-	float room = MIN(under ? room_below : room_above, 330 * u) - head - 26 * u;
+	float foot = 36 * u, extra = note ? 20 * u : 0;
+	float room = MIN(under ? room_below : room_above, (wide ? 420 : 340) * u) - head - foot - extra - 8 * u;
 	if (room < 60 * u) return;
-	float body = state == DICT_FOUND ? senses(&e, 0, 0, inner, room, false) : 26 * u;
-	float h = head + body + 24 * u;
+	float body = wide ? webster_body(&m, 0, 0, inner, room, false)
+		: state == DICT_FOUND ? senses(&e, 0, 0, inner, room, false) : 26 * u;
+	float h = head + body + extra + foot + 4 * u;
 	float x = CLAMP((word.x0 + word.x1 - width) / 2, EDGE + (app.bar == BAR_LEFT ? a_tool * (BAR_H + 14 * u) : 0),
 		MAX(EDGE, vw - width - EDGE - (app.bar == BAR_RIGHT ? a_tool * (BAR_H + 14 * u) : 0)));
 	float y = floorf(under ? below : above - h);
@@ -1663,20 +1736,32 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 	gfx_backdrop(20 * u, 3); /* it is read: what is under it is blurred as under a sheet */
 	w_glass(b, 18 * u, 1, GLASS_SHEET);
 	w_block(b);
-	gfx_text_fit(FONT_BOLD, 16 * u, b.x0 + pad, floorf(y + 26 * u), inner - 130 * u, false, theme.text, state == DICT_FOUND ? e.word : w);
+	gfx_text_fit(FONT_BOLD, 16 * u, b.x0 + pad, floorf(y + 26 * u), inner - 130 * u, false, theme.text,
+		wide ? m.word : state == DICT_FOUND ? e.word : w);
 	Rect close = {b.x1 - 36 * u, y + 5 * u, b.x1 - 6 * u, y + 35 * u};
 	w_button("define-close", close, ICON_CLOSE, NULL, false, 1, act_define_close, 0);
 	w_button("define-online", (Rect){close.x0 - 90 * u, close.y0, close.x0 - 4 * u, close.y1}, -1, "Wiktionary", false, 1, act_wiktionary, 0);
-	if (state == DICT_FOUND) senses(&e, b.x0 + pad, y + head, inner, room, true);
+	if (wide) webster_body(&m, b.x0 + pad, y + head, inner, room, true);
+	else if (state == DICT_FOUND) senses(&e, b.x0 + pad, y + head, inner, room, true);
 	else if (state == DICT_NONE) gfx_text(FONT_REGULAR, 13 * u, b.x0 + pad, floorf(y + head + 14 * u), theme.dim, "Not in the dictionary built in.");
-	else {
-		gfx_text(FONT_REGULAR, 13 * u, b.x0 + pad, floorf(y + head + 10 * u), theme.dim, "Looking it up\u2026");
-		float lw = inner, t = (float)fmod(now, 1.2) / 1.2f, k = .5f - .5f * cosf(t * 6.2831853f), ly = y + head + 20 * u;
+	else gfx_text(FONT_REGULAR, 13 * u, b.x0 + pad, floorf(y + head + 10 * u), theme.dim, "Looking it up\u2026");
+	if (note) gfx_text(FONT_REGULAR, 11 * u, b.x0 + pad, floorf(y + head + body + 13 * u), theme.dim, note);
+	if (state == DICT_LOADING || web == MW_LOADING) {
+		float lw = inner, t = (float)fmod(now, 1.2) / 1.2f, k = .5f - .5f * cosf(t * 6.2831853f);
+		float ly = state == DICT_LOADING ? y + head + 20 * u : y + head + body + 17 * u;
 		gfx_rect((Rect){b.x0 + pad, ly, b.x0 + pad + lw, ly + 2 * u}, u, with_alpha(theme.text, .1f));
 		gfx_rect((Rect){b.x0 + pad + (lw - 60 * u) * k, ly, b.x0 + pad + (lw - 60 * u) * k + 60 * u, ly + 2 * u}, u, theme.accent);
 		*busy = true;
 	}
-	gfx_text(FONT_REGULAR, 10 * u, b.x0 + pad, floorf(b.y1 - 9 * u), theme.faint, "Open English WordNet");
+	/* whose words these are, and the way to the other dictionary or to a key */
+	gfx_text(FONT_REGULAR, 10 * u, b.x0 + pad, floorf(b.y1 - 14 * u), theme.faint, wide ? "Merriam-Webster\u2019s Collegiate" : "Open English WordNet");
+	bool key = mw_has_key();
+	const char *other = !key ? "Add Merriam-Webster key" : hist_ui_webster == 0 ? "Use Merriam-Webster" : "Use WordNet";
+	if (key && web == MW_BADKEY) other = "Change key";
+	float ow = gfx_text_width(FONT_BOLD, 13 * u, other) + 24 * u;
+	Rect r = {b.x1 - ow - 8 * u, b.y1 - 32 * u, b.x1 - 8 * u, b.y1 - 6 * u};
+	w_button(!key || web == MW_BADKEY ? "define-key" : "define-source", r, -1, other, false, 1,
+		!key || web == MW_BADKEY ? act_webster_key : act_webster, 0);
 }
 
 static void draw_copy(Doc *d, double now, bool *busy)

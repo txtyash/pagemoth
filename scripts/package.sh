@@ -42,7 +42,7 @@ Version: $version
 Architecture: $(dpkg --print-architecture)
 Maintainer: Pagemoth contributors <noreply@github.com>
 Depends: libc6 (>= 2.35), libgl1, libegl1
-Recommends: libwayland-client0, libxkbcommon0, libx11-6, libxext6, libxcursor1, libxi6, libxrandr2, libdbus-1-3
+Recommends: libwayland-client0, libxkbcommon0, libx11-6, libxext6, libxcursor1, libxi6, libxrandr2, libdbus-1-3, curl
 Section: text
 Priority: optional
 Homepage: https://github.com/txtyash/pagemoth

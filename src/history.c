@@ -12,12 +12,14 @@ char hist_ui_theme[24];
 char hist_ui_toolbar[320];
 char hist_ui_style[24];
 int hist_ui_sound = -1;
+int hist_ui_webster = -1;
 /* what the file said when last read or written: anything else was chosen here */
 static int bar_was = -1;
 static char theme_was[24];
 static char toolbar_was[320];
 static char style_was[24];
 static int sound_was = -1;
+static int webster_was = -1;
 static int chist;
 static char file[PATH_CAP];
 static char **touched; static int ntouched, ctouched;
@@ -83,7 +85,7 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-typedef struct { int bar; char theme[24], toolbar[320], style[24]; int sound; } Choices;
+typedef struct { int bar; char theme[24], toolbar[320], style[24]; int sound, webster; } Choices;
 
 static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
@@ -96,6 +98,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
 		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); continue; }
 		if (ui && !strncmp(line, "#style ", 7)) { SDL_strlcpy(ui->style, line + 7, sizeof ui->style); continue; }
+		if (ui && !strncmp(line, "#webster ", 9)) { ui->webster = atoi(line + 9) != 0; continue; }
 		if (ui && !strncmp(line, "#sound ", 7)) { ui->sound = atoi(line + 7) != 0; continue; }
 		if (ui && !strncmp(line, "#theme ", 7)) { SDL_strlcpy(ui->theme, line + 7, sizeof ui->theme); continue; }
 		if (*line == '#' || !*line) continue;
@@ -151,7 +154,7 @@ void hist_load(void)
 	}
 	for (int i = 0; i < nhist; i++) entry_free(&hist[i]);
 	free(hist);
-	Choices ui = {.bar = -1, .sound = -1};
+	Choices ui = {.bar = -1, .sound = -1, .webster = -1};
 	nhist = chist = load(&hist, &hist_win_w, &hist_win_h, &ui);
 	hist_ui_bar = ui.bar;
 	SDL_strlcpy(hist_ui_theme, ui.theme, sizeof hist_ui_theme);
@@ -162,6 +165,7 @@ void hist_load(void)
 	SDL_strlcpy(hist_ui_style, ui.style, sizeof hist_ui_style);
 	SDL_strlcpy(style_was, ui.style, sizeof style_was);
 	hist_ui_sound = sound_was = ui.sound;
+	hist_ui_webster = webster_was = ui.webster;
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
 }
 
@@ -238,6 +242,7 @@ static uint64_t ours(void)
 	h = fnv(h, hist_ui_toolbar, strlen(hist_ui_toolbar) + 1);
 	h = fnv(h, hist_ui_style, strlen(hist_ui_style) + 1);
 	h = fnv(h, &hist_ui_sound, sizeof hist_ui_sound);
+	h = fnv(h, &hist_ui_webster, sizeof hist_ui_webster);
 	h = fnv(h, &hist_win_w, sizeof hist_win_w);
 	return fnv(h, &hist_win_h, sizeof hist_win_h);
 }
@@ -256,13 +261,14 @@ void hist_save(void)
 	/* Other windows may have saved since: keep their entries, ours win only
 	 * for files this window actually had open. */
 	HistEntry *disk;
-	Choices ui = {.bar = -1, .sound = -1};
+	Choices ui = {.bar = -1, .sound = -1, .webster = -1};
 	int n = load(&disk, NULL, NULL, &ui), cap = n;
 	/* A choice made here wins; otherwise keep what another window chose. */
 	if (hist_ui_bar != bar_was) ui.bar = bar_was = hist_ui_bar;
 	if (strcmp(hist_ui_toolbar, toolbar_was)) { SDL_strlcpy(ui.toolbar, hist_ui_toolbar, sizeof ui.toolbar); SDL_strlcpy(toolbar_was, hist_ui_toolbar, sizeof toolbar_was); }
 	if (strcmp(hist_ui_style, style_was)) { SDL_strlcpy(ui.style, hist_ui_style, sizeof ui.style); SDL_strlcpy(style_was, hist_ui_style, sizeof style_was); }
 	if (hist_ui_sound != sound_was) ui.sound = sound_was = hist_ui_sound;
+	if (hist_ui_webster != webster_was) ui.webster = webster_was = hist_ui_webster;
 	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
 	for (int i = 0; i < n; i++) {
 		if (listed(touched, ntouched, disk[i].path) || listed(removed, nremoved, disk[i].path)) {
@@ -288,6 +294,7 @@ void hist_save(void)
 		if (*ui.toolbar) fprintf(f, "#toolbar %s\n", ui.toolbar);
 		if (*ui.style) fprintf(f, "#style %s\n", ui.style);
 		if (ui.sound >= 0) fprintf(f, "#sound %d\n", ui.sound);
+		if (ui.webster >= 0) fprintf(f, "#webster %d\n", ui.webster);
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);
 		bool ok = !ferror(f);
 		ok = !fclose(f) && ok;

@@ -27,6 +27,8 @@ you are already looking, and all of it fades away again.
   visual mode with motions for selecting text. Every key can be remapped.
 - **A dictionary at hand.** Select a word and its meaning appears beside it, from
   [Open English WordNet](https://en-word.net) built into the program, offline.
+  Want Merriam-Webster's? Paste a key of your own ([how](#merriam-webster)) and the panel shows its
+  definition, pronunciation and word origin, falling back to the built-in one.
 - **The end of a book.** Read one through, page by page, and the last page is
   celebrated: confetti, fireworks, balloons, petals or a flight of moths.
 - **Three styles.** Liquid glass, an ukiyo-e woodblock print, or an open book on
@@ -162,6 +164,20 @@ no undo; deleting asks you to press twice. The same actions are buttons under th
 pictures of the pages (`T`).
 
 While presenting, `Space`, the arrows, a click or the wheel change page, and `Esc` ends it.
+
+### Merriam-Webster
+
+The dictionary built in works offline and needs nothing. To see Merriam-Webster's
+definitions, pronunciation and word origin instead, register at
+[dictionaryapi.com](https://dictionaryapi.com) for a free, non-commercial key to the
+Collegiate Dictionary, select a word, press **Add Merriam-Webster key** (or run
+`:webster-key`) and paste it.
+
+With a key, each word you select is sent to dictionaryapi.com, using the system's
+`curl`. The built-in meaning shows at once and Merriam-Webster's takes its place when
+it arrives; offline, over the daily limit or with a refused key, the built-in one
+stays. **Use WordNet** switches back, and saving an empty key removes it. The key is
+kept in a file of its own beside the history, readable by you alone.
 
 ### Scanned pages
 

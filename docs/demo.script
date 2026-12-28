@@ -123,6 +123,11 @@ key Return
 sleep 500
 key v
 sleep 2600
+# or Merriam-Webster's, with a key of one's own
+press define-key
+sleep 1800
+press close
+sleep 600
 press define-close
 sleep 300
 key Escape
