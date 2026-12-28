@@ -52,6 +52,11 @@ add any without being asked.
   commands, help, about, messages) opens at the top. Buttons sit in the bar, at the
   bottom unless moved, and inside its menu.
 - MuPDF calls that can fail go inside `fz_try`; each thread uses its own context.
+- Workers render and read text (`work_want`, then messages). The main thread touches
+  `d->fz` only for short operations (permissions, metadata, edits), with `d->lock` held.
+- C11 with GNU extensions, tabs, no warnings. Chrome fades when not needed: the page
+  comes first.
+- Commands and default keys are two tables in `src/app.c`; help is built from them.
 - Pointers into `Doc` data do not survive a tab close, reload or eviction: copy.
 - A new command, key or setting is added to README.md, data/pagemoth.1,
   data/config.example and the shell completions where they list it.

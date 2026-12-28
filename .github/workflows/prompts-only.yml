@@ -1,0 +1,28 @@
+# Contributions are prompts, not code: a pull request from outside is closed with
+# a pointer to the ticket form. Nothing from the pull request is checked out or run.
+name: Prompts only
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    # branches of this repository are only pushed by those with write access
+    if: >-
+      github.event.pull_request.head.repo.full_name != github.repository
+      && !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body="Thanks for your interest. pagemoth takes contributions as prompts, not code, so this pull request is being closed. Please describe the change you want in a ticket: https://github.com/$REPO/issues/new?template=prompt.yml"
+          gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$body"
+          gh api -X PATCH "repos/$REPO/pulls/$NUMBER" -f state=closed
