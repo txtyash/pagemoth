@@ -1,0 +1,36 @@
+name: CodeQL
+
+# Looks through our own C for vulnerabilities. The libraries are built before
+# the analysis starts, so it does not cover them.
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 3" # Wednesdays: its queries improve while the code rests
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze C
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/linux-deps.sh
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-ubuntu-24.04-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+      - run: make -j4 BUNDLED=1
+      - uses: github/codeql-action/analyze@v4

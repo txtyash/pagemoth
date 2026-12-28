@@ -1,0 +1,46 @@
+name: Fuzz
+
+# Every night, everything that parses what others wrote. The inputs that reached
+# new code are kept, so each night starts where the last one ended.
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long to fuzz
+        default: "1800"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/linux-deps.sh
+      - uses: actions/cache@v6
+        with:
+          path: deps/prefix
+          key: deps-ubuntu-24.04-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - uses: actions/cache@v6
+        with:
+          path: build/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: make BUNDLED=1 fuzz FUZZ_SECONDS="$SECONDS_TO_FUZZ"
+        env:
+          SECONDS_TO_FUZZ: ${{ inputs.seconds || '1800' }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-crash
+          path: build/fuzz/crash-*
+          if-no-files-found: ignore

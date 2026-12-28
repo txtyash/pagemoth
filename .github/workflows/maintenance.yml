@@ -1,11 +1,14 @@
 name: Maintenance
 
 # A failure here is a reminder, sent by GitHub to the maintainer: a dependency
-# has a newer release, or a long fuzzing run found something.
+# has a newer release or a known vulnerability, or the reader got slower,
+# hungrier or restless.
 on:
   schedule:
-    - cron: "23 4 3 * *" # monthly
+    - cron: "23 4 * * 1" # Mondays
   workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/maintenance.yml, scripts/bench.sh, scripts/check-vulns.sh, scripts/vulns-seen.txt]
 
 permissions:
   contents: read
@@ -13,22 +16,31 @@ permissions:
 jobs:
   upstream:
     name: Dependencies are current
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: scripts/check-upstream.sh
 
-  fuzz:
-    name: Long fuzzing run
+  vulnerabilities:
+    name: No known vulnerability in the pinned libraries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/check-vulns.sh
+
+  performance:
+    name: Speed, memory and idleness
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: scripts/linux-deps.sh
-      - run: scripts/build-deps.sh
-      - run: make BUNDLED=1 fuzz FUZZ_SECONDS=1800
-      - uses: actions/upload-artifact@v7
-        if: failure()
+      - run: sudo apt-get install -y time
+      - uses: actions/cache@v6
         with:
-          name: fuzz-crash
-          path: build/fuzz/crash-*
-          if-no-files-found: ignore
+          path: deps/prefix
+          key: deps-ubuntu-24.04-${{ hashFiles('scripts/build-deps.sh') }}
+      - run: scripts/build-deps.sh
+      - run: make -j4 BUNDLED=1
+      - run: scripts/bench.sh

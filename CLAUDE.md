@@ -12,6 +12,8 @@ add any without being asked.
     make BUNDLED=1 -j4               # build/pagemoth
     make BUNDLED=1 check check-ui    # unit tests, UI scripts on Xvfb
     scripts/verify.sh                # everything CI checks on Linux
+    scripts/bench.sh                 # budgets for speed, memory and idle time
+    scripts/check-vulns.sh           # known vulnerabilities in the pinned libraries
     scripts/demo.sh                  # build/demo.webp, the README's video (ffmpeg)
 
 ## Where things are
@@ -50,6 +52,12 @@ add any without being asked.
 - A new command, key or setting is added to README.md, data/pagemoth.1,
   data/config.example and the shell completions where they list it.
 - Idle means idle: no redraws or wakeups when nothing changes.
+
+## What runs by itself
+
+`ci.yml` on every push; `codeql.yml` on pushes and weekly; `fuzz.yml` nightly, keeping
+its corpus; `maintenance.yml` weekly (newer or vulnerable libraries, `bench.sh`);
+Dependabot monthly for the actions. A red one is work to do, not noise to silence.
 
 ## Releasing
 

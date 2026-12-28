@@ -1,6 +1,11 @@
+# The actions the workflows run. MuPDF and SDL3 are pinned in scripts/build-deps.sh
+# and watched by the Maintenance workflow.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

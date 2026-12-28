@@ -1,0 +1,2 @@
+# OSV ids that were looked into and do not call for a change, one a line:
+# ID  reason
