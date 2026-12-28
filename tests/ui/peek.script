@@ -1,0 +1,53 @@
+# Resting on the page number shows the pages, as T does; leaving puts them away.
+#window 1200 800
+#open docs/book.pdf
+wait
+move 0.5 0.5
+wait
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+expect mode pages
+shot peek.bmp
+leave
+sleep 700
+wait
+expect mode normal
+# a picture goes straight to its page
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+press thumb-5
+wait
+expect mode normal
+expect page 5
+# T keeps the sheet that hovering opened
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+key S-T
+wait
+leave
+sleep 700
+wait
+expect mode pages
+key Escape
+wait
+expect mode normal
+# a click beside it puts it away
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+expect mode pages
+click 0.05 0.2
+wait
+expect mode normal
+quit

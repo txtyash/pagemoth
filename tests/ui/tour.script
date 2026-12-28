@@ -1,0 +1,68 @@
+# The tour moves on only when the thing on its card is done.
+#window 900 700
+#open docs/book.pdf
+wait
+expect tour 0
+press menu
+wait
+press tutorial
+wait
+expect tour 1
+shot tour.bmp
+# something else does not count
+key S-G
+wait
+expect tour 1
+key g
+key g
+key j
+wait
+expect tour 2
+key d
+wait
+expect tour 3
+key S-G
+wait
+expect tour 4
+key g
+key g
+wait
+expect tour 5
+# a number is needed here
+key S-J
+wait
+expect tour 5
+key 3
+key S-J
+wait
+expect tour 6
+press tour-next
+wait
+expect tour 7
+press tour-back
+wait
+expect tour 6
+key g
+key .
+wait
+expect tour 7
+key =
+wait
+expect tour 8
+key S-T
+wait
+expect tour 9
+key Escape
+wait
+cmd commands
+wait
+expect mode finder
+key Escape
+wait
+expect tour 10
+shot tour-late.bmp
+key g
+key h
+wait
+expect tour 0
+quit

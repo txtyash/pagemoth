@@ -33,27 +33,45 @@ static bool to_bool(const char *v, bool *out)
 	return false;
 }
 
+/* Only themes that come in both: the light and dark switch picks the side. */
 const Look looks[] = {
-	{"sepia", false, 0xf4ecd8ff, 0x3a2f22ff, 0xd8cdb4ff, 0xfbf5e8ff, 0xb5552bff},
-	{"mint", false, 0xe5f1e3ff, 0x1f2b22ff, 0xc3d5c2ff, 0xf3f9f2ff, 0x2f7d4fff},
-	{"solarized-light", false, 0xfdf6e3ff, 0x44565cff, 0xe3dcc5ff, 0xfdf6e3ff, 0xcb4b16ff},
-	{"solarized-dark", true, 0x002b36ff, 0xa9b7b7ff, 0x001f27ff, 0x073642ff, 0x2aa198ff},
-	{"nord", true, 0x2e3440ff, 0xd8dee9ff, 0x222730ff, 0x3b4252ff, 0x88c0d0ff},
+	{"solarized", false, 0xfdf6e3ff, 0x44565cff, 0xe3dcc5ff, 0xfdf6e3ff, 0xcb4b16ff},
+	{"solarized", true, 0x002b36ff, 0xa9b7b7ff, 0x001f27ff, 0x073642ff, 0x2aa198ff},
+	{"gruvbox", false, 0xfbf1c7ff, 0x3c3836ff, 0xebdbb2ff, 0xf9f5d7ff, 0xaf3a03ff},
 	{"gruvbox", true, 0x282828ff, 0xebdbb2ff, 0x1b1d1eff, 0x3c3836ff, 0xfe8019ff},
-	{"rose", true, 0x232136ff, 0xe0def4ff, 0x17151fff, 0x2a273fff, 0xea9a97ff},
-	{"black", true, 0x000000ff, 0xc9c9c9ff, 0x000000ff, 0x17171aff, 0xe2583eff},
+	{"kanagawa", false, 0xf2ecbcff, 0x545464ff, 0xd5cea3ff, 0xe7dba0ff, 0x4d699bff},
+	{"kanagawa", true, 0x1f1f28ff, 0xdcd7baff, 0x16161dff, 0x2a2a37ff, 0x7e9cd8ff},
+	{"rose-pine", false, 0xfaf4edff, 0x575279ff, 0xf2e9e1ff, 0xfffaf3ff, 0xb4637aff},
+	{"rose-pine", true, 0x232136ff, 0xe0def4ff, 0x17151fff, 0x2a273fff, 0xea9a97ff},
 };
-const int nlooks = COUNT(looks);
-static const char *const base_themes[] = {"auto", "light", "dark"};
+const int nfamilies = 1 + COUNT(looks) / 2;
 
+const Look *theme_look(int t, bool dark)
+{
+	int family = t / THEME_MODES;
+	return family > 0 && family < nfamilies ? &looks[(family - 1) * 2 + dark] : NULL;
+}
+
+/* "auto", "light" and "dark" for the plain family; "gruvbox", "gruvbox-light"
+ * and "gruvbox-dark" for another. */
 const char *theme_name(int t)
 {
-	return t >= THEME_NAMED && t - THEME_NAMED < nlooks ? looks[t - THEME_NAMED].name : base_themes[CLAMP(t, 0, THEME_DARK)];
+	static const char *const plain[] = {"auto", "light", "dark"};
+	static char named[COUNT(looks) / 2][THEME_MODES][24];
+	int family = t / THEME_MODES, mode = t % THEME_MODES;
+	if (family <= 0 || family >= nfamilies) return plain[CLAMP(t, 0, THEME_DARK)];
+	char *out = named[family - 1][mode];
+	if (!*out) SDL_snprintf(out, 24, "%s%s%s", looks[(family - 1) * 2].name, mode ? "-" : "", mode ? plain[mode] : "");
+	return out;
 }
 
 int theme_find(const char *name)
 {
-	for (int t = 0; t < THEME_NAMED + nlooks; t++) if (!strcmp(name, theme_name(t))) return t;
+	for (int t = 0; t < nfamilies * THEME_MODES; t++) if (!strcmp(name, theme_name(t))) return t;
+	/* themes of before, which had one side only: that side, in a near colour */
+	if (!strcmp(name, "sepia") || !strcmp(name, "mint")) return THEME_LIGHT;
+	if (!strcmp(name, "nord") || !strcmp(name, "black")) return THEME_DARK;
+	if (!strcmp(name, "rose")) return theme_find("rose-pine-dark");
 	return -1;
 }
 
@@ -99,6 +117,12 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "watch")) return to_bool(v, &cfg.watch);
 	if (!strcmp(k, "titlebar")) return to_bool(v, &cfg.titlebar);
 	if (!strcmp(k, "ocr")) return to_bool(v, &cfg.ocr);
+	if (!strcmp(k, "buttons")) {
+		Bar b;
+		if (!bar_parse(&b, v)) return false;
+		free(cfg.buttons); cfg.buttons = xstrdup(v);
+		return true;
+	}
 	if (!strcmp(k, "editor")) { free(cfg.editor); cfg.editor = *v ? xstrdup(v) : NULL; return true; }
 	if (!strcmp(k, "scroll_speed")) return to_float(v, .1f, 10, &cfg.scroll_speed);
 	if (!strcmp(k, "ui_scale")) return to_float(v, .5f, 4, &cfg.ui_scale);
@@ -120,7 +144,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "editor", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

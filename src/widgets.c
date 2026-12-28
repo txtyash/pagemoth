@@ -104,15 +104,25 @@ static const float icons[ICON_COUNT][40] = {
 	[ICON_CLOSE] = {6, 6, 18, 18, -1, 18, 6, 6, 18, -2},
 	[ICON_MENU] = {4, 7, 20, 7, -1, 4, 12, 20, 12, -1, 4, 17, 20, 17, -2},
 	[ICON_MAXIMIZE] = {6, 6, 18, 6, 18, 18, 6, 18, 6, 6, -2},
+	[ICON_PENCIL] = {4, 20, 5, 15, 16, 4, 20, 8, 9, 19, 4, 20, -1, 14, 6, 18, 10, -2},
+	[ICON_PAGES] = {4, 4, 10, 4, 10, 11, 4, 11, 4, 4, -1, 14, 4, 20, 4, 20, 11, 14, 11, 14, 4, -1, 4, 14, 10, 14, 10, 20, 4, 20, 4, 14, -2},
+	[ICON_PRESENT] = {3, 5, 21, 5, 21, 16, 3, 16, 3, 5, -1, 12, 16, 12, 20, -1, 8, 20, 16, 20, -2},
+	[ICON_PRINT] = {7, 8, 7, 3, 17, 3, 17, 8, -1, 7, 17, 4, 17, 4, 9, 20, 9, 20, 17, 17, 17, -1, 7, 14, 17, 14, 17, 21, 7, 21, 7, 14, -2},
+	[ICON_ROTATE] = {19, 8, 16, 5, 12, 4, 8, 5, 5, 8, 4, 12, 5, 16, 8, 19, 12, 20, 16, 19, 19, 16, -1, 19, 3, 19, 8, 14, 8, -2},
 };
 
-void w_icon(int icon, float cx, float cy, float size, Color c)
+void w_icon(int icon, float cx, float cy, float size, Color c) { w_icon_turned(icon, cx, cy, size, 0, c); }
+
+void w_icon_turned(int icon, float cx, float cy, float size, float angle, Color c)
 {
+	const float sn = sinf(angle), cs = cosf(angle);
 	const float *p = icons[icon], k = size / 24, width = (icon == ICON_MORE ? 3 : 1.8f) * k;
 	for (int i = 0; p[i] != -2;) {
 		if (p[i] == -1) { i++; continue; }
-		if (p[i + 2] >= 0)
-			gfx_line(cx + (p[i] - 12) * k, cy + (p[i + 1] - 12) * k, cx + (p[i + 2] - 12) * k, cy + (p[i + 3] - 12) * k, width, c);
+		if (p[i + 2] >= 0) {
+			float ax = (p[i] - 12) * k, ay = (p[i + 1] - 12) * k, bx = (p[i + 2] - 12) * k, by = (p[i + 3] - 12) * k;
+			gfx_line(cx + ax * cs - ay * sn, cy + ax * sn + ay * cs, cx + bx * cs - by * sn, cy + bx * sn + by * cs, width, c);
+		}
 		i += 2;
 	}
 }

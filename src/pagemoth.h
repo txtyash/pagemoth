@@ -114,12 +114,16 @@ void plat_scan(const char *root, int depth, ScanFn fn, void *user);
 int fuzzy_match(const char *query, const char *text, int *pos, int *npos);
 
 /* ---- config.c ---- */
-enum { THEME_AUTO, THEME_LIGHT, THEME_DARK, THEME_NAMED }; /* THEME_NAMED + i is looks[i] */
+/* A theme is a family, each with a light and a dark side, and which side to
+ * show: theme = family * THEME_MODES + mode. Family 0 is the plain one, whose
+ * colours are the config's, so THEME_AUTO, THEME_LIGHT and THEME_DARK are it. */
+enum { THEME_AUTO, THEME_LIGHT, THEME_DARK, THEME_MODES };
 enum { BAR_BOTTOM, BAR_TOP, BAR_LEFT, BAR_RIGHT };
-/* A named colour theme: how pages are tinted and what the interface is made of. */
+/* One side of a named family: how pages are tinted and what the interface is made of. */
 typedef struct { const char *name; bool dark; Color paper, fg, canvas, panel, accent; } Look; /* paper is the background of a dark one */
-extern const Look looks[];
-extern const int nlooks;
+extern const Look looks[]; /* light then dark of family 1, of family 2, ... */
+extern const int nfamilies; /* counting the plain one */
+const Look *theme_look(int theme, bool dark); /* NULL for the plain family */
 int theme_find(const char *name);   /* -1 when there is no such theme */
 const char *theme_name(int theme);
 enum { FIT_NONE, FIT_WIDTH, FIT_PAGE, FIT_CONTENT };
@@ -131,11 +135,32 @@ typedef struct {
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
 	bool ocr;     /* read the text in scanned pages */
+	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
 } Config;
 extern Config cfg;
 void config_load(const char *path); /* NULL for the default location */
+
+/* ---- toolbar.c: what the bar holds ---- */
+#define BAR_MAX 24
+typedef struct { const char *name, *label, *command; int icon; } Tool;
+extern const Tool tools[];
+extern const int ntools;
+typedef struct { int n, item[BAR_MAX]; } Bar; /* indices into tools, left to right */
+#define BAR_DEFAULT "zoom-out,zoom,zoom-in,page"
+int tool_find(const char *name);
+int bar_index(const Bar *b, int tool);      /* -1 when not on the bar */
+void bar_add(Bar *b, int tool, int at);     /* moves it when already there; at < 0 appends */
+void bar_remove(Bar *b, int tool);
+bool bar_parse(Bar *b, const char *list);   /* false when a name was not known */
+void bar_format(const Bar *b, char *out, size_t cap);
+
+/* ---- tutor.c: the tour ---- */
+typedef struct { const char *title, *text, *commands; bool counted; } TourStep; /* counted: needs a number first */
+extern const TourStep tour[];
+extern const int ntour;
+bool tour_done_by(int step, const char *command, int count);
 
 /* ---- history.c ---- */
 typedef struct {
@@ -152,6 +177,7 @@ extern int hist_win_w, hist_win_h;
 /* What was chosen in the menu, remembered between runs: -1 and "" when nothing. */
 extern int hist_ui_bar;
 extern char hist_ui_theme[24];
+extern char hist_ui_toolbar[320];
 void hist_load(void);
 void hist_save(void); /* merges with what other windows saved */
 HistEntry *hist_find(const char *path);
@@ -334,7 +360,10 @@ bool synctex_inverse(fz_context *ctx, const char *pdf, int page, float x, float 
 bool synctex_forward(fz_context *ctx, const char *pdf, const char *file, int line, int *page, Rect *r);
 
 /* ---- pages.c: the sheet of page pictures ---- */
-void pages_open(void);
+void pages_open(bool peek); /* a peek: shown while the pointer rests on it */
+bool pages_peeking(void);
+void pages_pin(void);
+Rect pages_bounds(void);
 void pages_draw(float alpha, bool *busy);
 bool pages_step(double dt);
 bool pages_key(const SDL_KeyboardEvent *k); /* false: it should close */
@@ -400,7 +429,7 @@ void script_frame(void);
 int script_failures(void);
 
 /* ---- app.c: state, commands, input ---- */
-enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP, MODE_PAGES };
+enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP, MODE_PAGES, MODE_TOOLBAR };
 typedef struct {
 	SDL_Window *win;
 	int mode;
@@ -409,6 +438,8 @@ typedef struct {
 	bool quit, dirty, fullscreen;
 	bool system_dark; int theme; /* THEME_* override */
 	int bar;              /* BAR_* */
+	Bar buttons;          /* what the bar holds */
+	int tour;             /* 1 + the step of the tour shown; 0 when not on it */
 	float dark; /* animated 0..1 */
 	/* pending keys */
 	char pending[32]; int count;
@@ -463,10 +494,13 @@ bool app_idle(void);           /* nothing is moving, loading or waiting */
 void app_refresh_theme(void);
 void app_set_theme(int theme); /* chosen by the reader: remembered */
 void app_set_bar(int bar);
+void app_set_buttons(const Bar *b); /* chosen by the reader: remembered */
 bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
+void app_tour_step(int to); /* 1-based; past either end leaves */
+void app_peek_pages(bool on); /* the sheet, for as long as the page number is hovered */
 void app_end_present(void); /* before anything that would leave it behind */
 /* Show where a line of a TeX source ended up, once that PDF is open. */
 void app_forward(const char *pdf, const char *file, int line);
@@ -475,7 +509,7 @@ bool app_forward_send(const char *pdf, const char *file, int line); /* to a wind
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
 enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
-	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_COUNT };
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_COUNT };
 enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
 void w_begin(void);                 /* forget last frame's buttons */
 void w_layer(void);                 /* what follows covers everything before it */
@@ -489,6 +523,7 @@ void w_glass(Rect r, float radius, float alpha, int kind);
 void w_icon(int icon, float cx, float cy, float size, Color c);
 /* icon < 0 for a text button; label NULL for an icon button. */
 void w_area(const char *name, Rect r, Action fn, int arg); /* clickable, drawn by the caller */
+void w_icon_turned(int icon, float cx, float cy, float size, float angle, Color c);
 void w_button(const char *name, Rect r, int icon, const char *label, bool on, float alpha, Action fn, int arg);
 
 /* ---- ui.c: everything drawn over the page ---- */
@@ -528,6 +563,12 @@ float ui_inset_bottom(void);
 float ui_inset_side(void); /* taken from both sides, so the page stays centred */
 void ui_pointer(float x, float y); /* a mouse moved: what it hovers */
 bool ui_menu_open(void);
+/* The bar being rearranged (MODE_TOOLBAR). Each returns whether it took it. */
+bool ui_edit_press(float x, float y);
+void ui_edit_move(float x, float y);
+bool ui_edit_release(float x, float y);
+bool ui_edit_key(const SDL_KeyboardEvent *k); /* false: leave the mode */
+bool ui_wiggling(void); /* buttons are dancing: keep drawing */
 void ui_menu_close(void);
 bool ui_menu_has(float x, float y); /* the point is in the menu or on its button */
 void ui_about(bool about);          /* what the help sheet shows */

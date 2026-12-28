@@ -37,10 +37,18 @@ glide theme-dark
 down
 up
 sleep 1400
-glide theme-sepia
+glide theme-gruvbox
 down
 up
 sleep 1200
+glide theme-kanagawa
+down
+up
+sleep 1200
+glide theme-default
+down
+up
+sleep 600
 glide theme-light
 down
 up
@@ -132,6 +140,37 @@ sleep 1100
 key g
 key g
 sleep 800
+# resting on the page number shows the pages
+glide page
+sleep 1800
+glide 0.03 0.25
+sleep 900
+# the bar holds what you choose
+glide 0.6 0.9
+glide menu
+sleep 700
+glide edit-toolbar
+down
+up
+sleep 1200
+drag-button add-search item-zoom-out
+sleep 1200
+glide remove-search
+down
+up
+sleep 900
+glide edit-done
+down
+up
+sleep 600
+# a tour that waits for you
+key g
+key h
+sleep 1400
+key j
+sleep 1200
+press tour-end
+sleep 500
 # every page at a glance
 key S-T
 sleep 900

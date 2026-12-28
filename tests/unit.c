@@ -200,8 +200,16 @@ static void test_thumb(void)
 static void test_choices(void)
 {
 	CHECK(theme_find("auto") == THEME_AUTO && theme_find("dark") == THEME_DARK);
-	CHECK(theme_find("sepia") == THEME_NAMED && theme_find("nosuch") < 0 && theme_find("") < 0);
-	for (int i = 0; i < THEME_NAMED + nlooks; i++) CHECK(theme_find(theme_name(i)) == i);
+	CHECK(theme_find("nosuch") < 0 && theme_find("") < 0);
+	for (int i = 0; i < nfamilies * THEME_MODES; i++) CHECK(theme_find(theme_name(i)) == i);
+	/* every family has a light side and a dark one, under one name */
+	for (int f = 1; f < nfamilies; f++) {
+		const Look *l = theme_look(f * THEME_MODES, false), *d = theme_look(f * THEME_MODES, true);
+		CHECK(l && d && !l->dark && d->dark && !strcmp(l->name, d->name));
+	}
+	CHECK(!theme_look(THEME_DARK, true) && theme_find("gruvbox") % THEME_MODES == THEME_AUTO);
+	/* what older configs and histories name still works */
+	CHECK(theme_find("sepia") == THEME_LIGHT && theme_find("nord") == THEME_DARK && theme_find("rose") == theme_find("rose-pine-dark"));
 	char path[256], file[300];
 	temp_name(path, sizeof path, "ui");
 	CHECK(mkdtemp(path) != NULL);
@@ -534,6 +542,37 @@ static void test_hostile_names(void)
 #endif
 }
 
+static void test_tour(void)
+{
+	CHECK(tour_done_by(0, "scroll-down", 0) && !tour_done_by(0, "scroll", 0) && !tour_done_by(0, "down", 0));
+	CHECK(!tour_done_by(ntour - 1, "help", 0) && !tour_done_by(-1, "help", 0) && !tour_done_by(ntour, "help", 0));
+	for (int i = 0; i < ntour; i++) {
+		CHECK(tour[i].counted == !strncmp(tour[i].title, "Numbers", 7));
+		if (tour[i].counted) CHECK(!tour_done_by(i, "next-page", 0) && tour_done_by(i, "next-page", 3));
+		/* every command a step waits for exists */
+		for (const char *p = tour[i].commands; *p;) {
+			char name[32] = {0};
+			size_t n = strcspn(p, " ");
+			memcpy(name, p, MIN(n, sizeof name - 1));
+			CHECK(cmd_find(name) != NULL);
+			p += n;
+			p += strspn(p, " ");
+		}
+	}
+	Bar b;
+	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 4);
+	bar_add(&b, tool_find("search"), 0);
+	bar_add(&b, tool_find("search"), 2); /* moves, never doubles */
+	char list[320];
+	bar_format(&b, list, sizeof list);
+	CHECK(!strcmp(list, "zoom-out,zoom,search,zoom-in,page"));
+	CHECK(!bar_parse(&b, "open, nonsense,open") && b.n == 1);
+	bar_remove(&b, tool_find("open"));
+	bar_format(&b, list, sizeof list);
+	CHECK(!strcmp(list, "none") && bar_parse(&b, list) && !b.n);
+	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
+}
+
 static void test_lines(void)
 {
 	const char *p = "  one two three four\r\nfive";
@@ -562,6 +601,7 @@ int main(void)
 	test_edit_pages();
 	test_synctex();
 	test_lines();
+	test_tour();
 	test_hostile_names();
 	test_synctex_is_quick();
 	test_delete_leaves_nothing();

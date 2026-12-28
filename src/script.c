@@ -113,7 +113,7 @@ static void key(const char *name)
 
 static const char *mode_name(void)
 {
-	static const char *const names[] = {"normal", "visual", "hints", "search", "finder", "help", "pages"};
+	static const char *const names[] = {"normal", "visual", "hints", "search", "finder", "help", "pages", "toolbar"};
 	return names[app.mode];
 }
 
@@ -222,6 +222,13 @@ static void expect(char *args)
 	else if (!strcmp(what, "menu")) got = ui_menu_open();
 	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }
 	else if (!strcmp(what, "bar")) got = app.bar;
+	else if (!strcmp(what, "tour")) got = app.tour;
+	else if (!strcmp(what, "buttons")) {
+		char list[320];
+		bar_format(&app.buttons, list, sizeof list);
+		if (strcmp(value, list)) fail("buttons are", list);
+		return;
+	}
 	else if (!strcmp(what, "selected")) got = ui_find_selected();
 	else if (!strcmp(what, "expanded")) got = ui_tab_expanded() + 1;
 	else if (!strcmp(what, "at-top")) got = d && d->placed && fabsf(view_pos(d).yfrac) < .005f;
@@ -270,6 +277,15 @@ static void run(char *s)
 	} else if (!strcmp(s, "hover")) {
 		Rect r;
 		if (w_find(args, &r)) mouse(SDL_EVENT_MOUSE_MOTION, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, false); else fail("no button", args);
+	} else if (!strcmp(s, "drag-button")) { /* from the middle of one to the middle of another */
+		char from[32] = "", to[32] = "";
+		Rect r, q;
+		if (sscanf(args, "%31s %31s", from, to) == 2 && w_find(from, &r) && w_find(to, &q)) {
+			float x0 = (r.x0 + r.x1) / 2, y0 = (r.y0 + r.y1) / 2, x1 = (q.x0 + q.x1) / 2 - 2, y1 = (q.y0 + q.y1) / 2;
+			mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0, false);
+			for (int i = 1; i <= 4; i++) mouse(SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4, false);
+			mouse(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1, false);
+		} else fail("no buttons", args);
 	} else if (!strcmp(s, "leave")) {
 		SDL_Event e = {0};
 		e.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;

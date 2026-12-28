@@ -9,9 +9,11 @@ HistEntry *hist;
 int nhist, hist_win_w, hist_win_h;
 int hist_ui_bar = -1;
 char hist_ui_theme[24];
+char hist_ui_toolbar[320];
 /* what the file said when last read or written: anything else was chosen here */
 static int bar_was = -1;
 static char theme_was[24];
+static char toolbar_was[320];
 static int chist;
 static char file[PATH_CAP];
 static char **touched; static int ntouched, ctouched;
@@ -77,7 +79,7 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-typedef struct { int bar; char theme[24]; } Choices;
+typedef struct { int bar; char theme[24], toolbar[320]; } Choices;
 
 static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
@@ -88,6 +90,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 	while (read_line(f, &line, &lcap)) {
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
 		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
+		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); continue; }
 		if (ui && !strncmp(line, "#theme ", 7)) { SDL_strlcpy(ui->theme, line + 7, sizeof ui->theme); continue; }
 		if (*line == '#' || !*line) continue;
 		char *save = NULL, *tok = SDL_strtok_r(line, "\t", &save);
@@ -147,6 +150,8 @@ void hist_load(void)
 	SDL_strlcpy(hist_ui_theme, ui.theme, sizeof hist_ui_theme);
 	bar_was = ui.bar;
 	SDL_strlcpy(theme_was, ui.theme, sizeof theme_was);
+	SDL_strlcpy(hist_ui_toolbar, ui.toolbar, sizeof hist_ui_toolbar);
+	SDL_strlcpy(toolbar_was, ui.toolbar, sizeof toolbar_was);
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
 }
 
@@ -219,6 +224,7 @@ static uint64_t ours(void)
 	for (int i = 0; i < nremoved; i++) h = fnv(h, removed[i], strlen(removed[i]) + 1);
 	h = fnv(h, &hist_ui_bar, sizeof hist_ui_bar);
 	h = fnv(h, hist_ui_theme, strlen(hist_ui_theme) + 1);
+	h = fnv(h, hist_ui_toolbar, strlen(hist_ui_toolbar) + 1);
 	h = fnv(h, &hist_win_w, sizeof hist_win_w);
 	return fnv(h, &hist_win_h, sizeof hist_win_h);
 }
@@ -241,6 +247,7 @@ void hist_save(void)
 	int n = load(&disk, NULL, NULL, &ui), cap = n;
 	/* A choice made here wins; otherwise keep what another window chose. */
 	if (hist_ui_bar != bar_was) ui.bar = bar_was = hist_ui_bar;
+	if (strcmp(hist_ui_toolbar, toolbar_was)) { SDL_strlcpy(ui.toolbar, hist_ui_toolbar, sizeof ui.toolbar); SDL_strlcpy(toolbar_was, hist_ui_toolbar, sizeof toolbar_was); }
 	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
 	for (int i = 0; i < n; i++) {
 		if (listed(touched, ntouched, disk[i].path) || listed(removed, nremoved, disk[i].path)) {
@@ -263,6 +270,7 @@ void hist_save(void)
 		if (hist_win_w > 0) fprintf(f, "#window %d %d\n", hist_win_w, hist_win_h);
 		if (ui.bar >= 0) fprintf(f, "#bar %d\n", ui.bar);
 		if (*ui.theme) fprintf(f, "#theme %s\n", ui.theme);
+		if (*ui.toolbar) fprintf(f, "#toolbar %s\n", ui.toolbar);
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);
 		bool ok = !ferror(f);
 		ok = !fclose(f) && ok;

@@ -35,8 +35,8 @@ void app_toast(const char *fmt, ...)
 
 static bool is_dark(void)
 {
-	if (app.theme >= THEME_NAMED) return looks[app.theme - THEME_NAMED].dark;
-	return app.theme == THEME_AUTO ? app.system_dark : app.theme == THEME_DARK;
+	int mode = app.theme % THEME_MODES;
+	return mode == THEME_AUTO ? app.system_dark : mode == THEME_DARK;
 }
 bool app_theme_dark(void) { return is_dark(); }
 
@@ -537,32 +537,53 @@ static void c_spread(int n, char c)
 	d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d->vy = 0;
 	app_toast("%s", names[d->spread]);
 }
-static int inverted_from = -1; /* the theme i left, to flip back to */
 static void set_theme(int t)
 {
-	inverted_from = -1;
 	app.theme = t;
 	SDL_strlcpy(hist_ui_theme, theme_name(t), sizeof hist_ui_theme);
 	app.dirty = true;
 }
 void app_set_theme(int t) { set_theme(t); }
+void app_set_buttons(const Bar *b)
+{
+	app.buttons = *b;
+	bar_format(b, hist_ui_toolbar, sizeof hist_ui_toolbar);
+	app.dirty = true;
+}
+void app_tour_step(int to)
+{
+	app.tour = to >= 1 && to <= ntour ? to : 0;
+	app.dirty = true;
+}
+static void c_tour(int n, char c) { APP; app_tour_step(app.tour ? 0 : 1); ui_menu_close(); }
+static void c_tour_next(int n, char c) { APP; if (app.tour) app_tour_step(app.tour + 1); }
+static void c_tour_back(int n, char c) { APP; if (app.tour > 1) app_tour_step(app.tour - 1); }
+
+static void c_edit_toolbar(int n, char c)
+{
+	APP;
+	if (app.mode == MODE_TOOLBAR) { set_mode(MODE_NORMAL); return; }
+	set_mode(MODE_TOOLBAR);
+}
+/* Light or dark, in the family chosen; or whatever the desktop says. */
+static void set_side(int mode) { set_theme(app.theme / THEME_MODES * THEME_MODES + mode); }
+static void set_family(int family)
+{
+	set_theme(family * THEME_MODES + app.theme % THEME_MODES);
+	app_toast("Theme: %s", family ? looks[(family - 1) * 2].name : "default");
+}
 static void c_invert(int n, char c)
 {
 	APP;
 	bool want = !is_dark();
-	int back = inverted_from, from = app.theme;
-	/* A named theme comes back. Otherwise, flipping back to what the desktop
-	 * uses means following it again. */
-	if (back >= THEME_NAMED && looks[back - THEME_NAMED].dark == want) set_theme(back);
-	else set_theme(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
-	inverted_from = from;
+	/* flipping back to what the desktop uses means following it again */
+	set_side(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
 }
-static void c_theme_auto(int n, char c) { APP; set_theme(THEME_AUTO); app_toast("Following the desktop theme"); }
-static void c_theme_light(int n, char c) { APP; set_theme(THEME_LIGHT); }
-static void c_theme_dark(int n, char c) { APP; set_theme(THEME_DARK); }
-#define NAMED(fn, i) static void fn(int n, char c) { APP; set_theme(THEME_NAMED + i); app_toast("Theme: %s", looks[i].name); }
-NAMED(c_sepia, 0) NAMED(c_mint, 1) NAMED(c_solarized_light, 2) NAMED(c_solarized_dark, 3)
-NAMED(c_nord, 4) NAMED(c_gruvbox, 5) NAMED(c_rose, 6) NAMED(c_black, 7)
+static void c_theme_auto(int n, char c) { APP; set_side(THEME_AUTO); app_toast("Following the desktop theme"); }
+static void c_theme_light(int n, char c) { APP; set_side(THEME_LIGHT); }
+static void c_theme_dark(int n, char c) { APP; set_side(THEME_DARK); }
+#define FAMILY(fn, i) static void fn(int n, char c) { APP; set_family(i); }
+FAMILY(c_default, 0) FAMILY(c_solarized, 1) FAMILY(c_gruvbox, 2) FAMILY(c_kanagawa, 3) FAMILY(c_rose_pine, 4)
 static void c_images(int n, char c)
 {
 	APP;
@@ -1010,7 +1031,7 @@ static void other_chosen(const char *text, int choice)
 	SDL_UnlockMutex(d->lock);
 	save_edit(d, pdf, added > 0, "Pages added");
 	if (added < 0) app_toast("Not added: %s", error);
-	if (others.from_sheet) { pages_open(); pages_select(asked_for.page + 1); set_mode(MODE_PAGES); }
+	if (others.from_sheet) { pages_open(false); pages_select(asked_for.page + 1); set_mode(MODE_PAGES); }
 }
 
 static void c_add_pdf(int n, char c)
@@ -1070,11 +1091,21 @@ static void c_export_image(int n, char c)
 static void c_thumbnails(int n, char c)
 {
 	DOC;
+	if (pages_peeking()) { pages_pin(); return; }
 	if (app.mode == MODE_PAGES) { set_mode(MODE_NORMAL); return; }
 	if (app.present) return;
 	d->has_sel = false;
-	pages_open();
+	pages_open(false);
 	set_mode(MODE_PAGES);
+}
+
+void app_peek_pages(bool on)
+{
+	if (!on) { if (pages_peeking()) set_mode(MODE_NORMAL); return; }
+	if (app.mode != MODE_NORMAL || app.present || !ready()) return;
+	pages_open(true);
+	set_mode(MODE_PAGES);
+	if (app.tour && tour_done_by(app.tour - 1, "thumbnails", 0)) app_tour_step(app.tour + 1); /* resting counts */
 }
 
 static struct { int fit, spread, page; double scale, x; Pos at; } unpresented;
@@ -1393,14 +1424,15 @@ const Command commands[] = {
 	{"theme-light", "Theme: light", c_theme_light, G_VIEW, true},
 	{"theme-dark", "Theme: dark", c_theme_dark, G_VIEW, true},
 	{"toolbar", "Toolbar: when needed, always or never", c_toolbar, G_VIEW, true},
-	{"theme-sepia", "Theme: sepia", c_sepia, G_VIEW, true},
-	{"theme-mint", "Theme: mint", c_mint, G_VIEW, true},
-	{"theme-solarized-light", "Theme: Solarized light", c_solarized_light, G_VIEW, true},
-	{"theme-solarized-dark", "Theme: Solarized dark", c_solarized_dark, G_VIEW, true},
-	{"theme-nord", "Theme: Nord", c_nord, G_VIEW, true},
+	{"theme-default", "Theme: the default colours", c_default, G_VIEW, true},
+	{"theme-solarized", "Theme: Solarized", c_solarized, G_VIEW, true},
 	{"theme-gruvbox", "Theme: Gruvbox", c_gruvbox, G_VIEW, true},
-	{"theme-rose", "Theme: rose", c_rose, G_VIEW, true},
-	{"theme-black", "Theme: black", c_black, G_VIEW, true},
+	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
+	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
+	{"edit-toolbar", "Choose the buttons on the bar", c_edit_toolbar, G_VIEW, true},
+	{"tutorial", "Take the tour, or leave it", c_tour, G_VIEW, true},
+	{"tutorial-next", "Tour: the next step", c_tour_next, G_VIEW, true},
+	{"tutorial-back", "Tour: the step before", c_tour_back, G_VIEW, true},
 	{"bar-bottom", "Put the bar at the bottom", c_bar_bottom, G_VIEW, true},
 	{"bar-top", "Put the bar at the top", c_bar_top, G_VIEW, true},
 	{"bar-left", "Put the bar on the left", c_bar_left, G_VIEW, true},
@@ -1439,7 +1471,14 @@ const Command *cmd_find(const char *name)
 	return NULL;
 }
 
-void cmd_run(const Command *c, int count, char arg) { c->fn(count, arg); app.dirty = true; }
+void cmd_run(const Command *c, int count, char arg)
+{
+	int step = app.tour;
+	c->fn(count, arg);
+	app.dirty = true;
+	/* doing what the card says moves the tour on */
+	if (step && app.tour == step && tour_done_by(step - 1, c->name, count)) app_tour_step(step + 1);
+}
 
 /* ---- bindings ---- */
 
@@ -1464,7 +1503,7 @@ static const char *const defaults[][2] = {
 	{"o", "open"}, {"<C-p>", "open"}, {"b", "tabs"}, {":", "commands"},
 	{"gt", "next-tab"}, {"<C-Tab>", "next-tab"}, {"gT", "previous-tab"}, {"<C-S-Tab>", "previous-tab"},
 	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"}, {"p", "print"}, {"gi", "properties"},
-	{"T", "thumbnails"}, {"P", "present"}, {"go", "recognize-text"}, {"gs", "edit-source"},
+	{"gb", "edit-toolbar"}, {"gh", "tutorial"}, {"g.", "tutorial-next"}, {"g,", "tutorial-back"}, {"T", "thumbnails"}, {"P", "present"}, {"go", "recognize-text"}, {"gs", "edit-source"},
 	{"gr", "turn-page"}, {"gd", "delete-page"}, {"g<", "move-page-earlier"}, {"g>", "move-page-later"}, {"ga", "add-pdf"}, {"ge", "export-image"},
 	{"g?", "help"}, {"<F1>", "help"}, {"q", "quit"}, {"ZZ", "quit"}, {"<C-q>", "quit"},
 };
@@ -1771,6 +1810,7 @@ static void mouse_move(float x, float y, bool finger)
 		return;
 	}
 	if (app.mode == MODE_FINDER) { ui_find_mouse(x, y, false, 0); set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
+	if (app.mode == MODE_TOOLBAR) { ui_edit_move(x, y); set_cursor(SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	Doc *d = ready();
 	if (!d || app.mode == MODE_HELP || app.mode == MODE_PAGES) { set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	bool dragging = ptr.sel || ptr.pan || app.drag_scrollbar;
@@ -1852,9 +1892,15 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 		if (ptr.touch) app.bar_until = app.now + 3;
 		return;
 	}
+	if (app.mode == MODE_TOOLBAR) {
+		if (b->button != SDL_BUTTON_LEFT) return;
+		if (ui_edit_press(x, y)) ptr.held = true;
+		else if (!w_press(x, y)) set_mode(MODE_NORMAL); /* a press beside it all ends it */
+		return;
+	}
 	if (app.mode == MODE_PAGES) {
 		if (b->button != SDL_BUTTON_LEFT) return;
-		w_press(x, y);
+		if (!w_press(x, y) && pages_peeking()) { set_mode(MODE_NORMAL); return; } /* a press beside a peek ends it */
 		ptr.held = ptr.sheet = true; /* a finger may yet drag the list */
 		return;
 	}
@@ -1921,6 +1967,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	if (ptr.touch) app.mouse_in = false; /* a finger does not hover */
 	/* a list that was dragged has not had anything picked from it */
 	if (sheet && !still && app.mode == MODE_PAGES) x = y = -1;
+	if (b->button == SDL_BUTTON_LEFT && app.mode == MODE_TOOLBAR && ui_edit_release(x, y)) return;
 	if (b->button == SDL_BUTTON_LEFT && w_release(x, y)) return;
 	if (sheet) {
 		if (still && app.mode == MODE_FINDER) ui_find_mouse(x, y, true, 0);
@@ -2030,6 +2077,7 @@ void app_event(const SDL_Event *e)
 		}
 		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
 		if (app.mode == MODE_PAGES && pages_key(&e->key)) break;
+		if (app.mode == MODE_TOOLBAR) { if (!ui_edit_key(&e->key)) set_mode(MODE_NORMAL); break; }
 		if (app.present) { Doc *d = ready(); if (d && present_key(d, &e->key)) break; }
 		if (ui_menu_open() && e->key.key == SDLK_ESCAPE) { ui_menu_close(); break; }
 		if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key < SDLK_CAPSLOCK) SDL_HideCursor();

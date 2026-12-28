@@ -1,0 +1,16 @@
+# In a small window too there is somewhere to move to that closes the pages.
+#window 800 600
+#open docs/book.pdf
+wait
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+expect mode pages
+shot small.bmp
+move 0.03 0.2
+sleep 700
+wait
+expect mode normal
+quit

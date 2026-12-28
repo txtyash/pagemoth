@@ -15,6 +15,12 @@ static uint64_t frame;
 static const Doc *shown_doc;
 static float cell_w_px; /* what the pictures were drawn for */
 static bool follow; /* bring the selection into view */
+static bool peek;   /* opened by resting on the page number */
+static Rect bounds;
+
+bool pages_peeking(void) { return peek && app.mode == MODE_PAGES; }
+void pages_pin(void) { peek = false; app.dirty = true; }
+Rect pages_bounds(void) { return bounds; }
 
 void pages_forget(void)
 {
@@ -22,8 +28,9 @@ void pages_forget(void)
 	shown_doc = NULL;
 }
 
-void pages_open(void)
+void pages_open(bool hovering)
 {
+	peek = hovering;
 	Doc *d = cur_doc();
 	sel = d ? view_page(d) : 0;
 	follow = true;
@@ -82,7 +89,7 @@ static bool draw_thumb(Doc *d, int page, float maxw, float maxh)
 
 static void act_thumb(int page)
 {
-	if (page != sel) { sel = page; app.dirty = true; return; }
+	if (page != sel && !peek) { sel = page; app.dirty = true; return; } /* a peek goes at once */
 	Doc *d = cur_doc();
 	app_cancel_mode(); /* a second click opens it */
 	if (d) view_goto(d, (Pos){page, 0}, true);
@@ -105,10 +112,22 @@ void pages_draw(float a, bool *busy)
 	frame++;
 	float w = MIN(920 * u, vw - 2 * edge), x0 = floorf((vw - w) / 2), y0 = floorf(edge - (1 - a) * 10 * u);
 	Rect b = {x0, y0, x0 + w, y0 + vh - 2 * edge};
-	gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
+	if (peek) { /* smaller, beside the number that is pointed at: there is room to leave it */
+		float bar = 62 * u;
+		float pw = MIN(600 * u, vw - 2 * edge - (app.bar >= BAR_LEFT ? bar : 0)), ph = MAX(MIN(vh * .62f, 520 * u), MIN(300 * u, vh - 2 * edge - bar));
+		b.x1 = floorf(vw - edge - (app.bar == BAR_RIGHT ? bar : 0));
+		b.x0 = floorf(b.x1 - pw);
+		if (app.bar == BAR_LEFT) { b.x0 = floorf(edge + bar); b.x1 = floorf(b.x0 + pw); }
+		b.y1 = floorf(vh - edge - (app.bar == BAR_BOTTOM ? bar : 0));
+		b.y0 = floorf(b.y1 - ph);
+		if (app.bar == BAR_TOP) { b.y0 = floorf(edge + bar); b.y1 = floorf(b.y0 + ph); }
+		w = pw; x0 = b.x0; y0 = b.y0;
+	} else gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
+	bounds = b;
 	w_glass(b, 22 * u, a, GLASS_SHEET);
 	bool live = app.mode == MODE_PAGES;
 	float ba = live ? a : 0;
+	if (live && peek) w_block(b);
 
 	/* head: what this is, and the way out */
 	char text[96];

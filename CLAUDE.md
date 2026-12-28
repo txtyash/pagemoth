@@ -25,6 +25,8 @@ add any without being asked.
     src/edit.c      marks, notes, form fields, pages, saving the PDF
     src/pages.c     the sheet of page pictures
     src/synctex.c   between a PDF and its TeX source
+    src/toolbar.c   which buttons the bar holds
+    src/tutor.c     the steps of the tour
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, fuzz/

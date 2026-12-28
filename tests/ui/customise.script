@@ -1,0 +1,61 @@
+# The pencil in the menu: buttons dance, are dragged onto the bar, and taken off
+# with their minus. The keys do the same.
+#window 900 700
+#open docs/book.pdf
+wait
+expect buttons zoom-out,zoom,zoom-in,page
+press menu
+wait
+press edit-toolbar
+sleep 500
+expect mode toolbar
+shot editing.bmp
+# drag from the menu, to before the first button
+drag-button add-search item-zoom-out
+sleep 200
+expect buttons search,zoom-out,zoom,zoom-in,page
+# a tap adds at the end, another takes it off
+press add-open
+sleep 200
+expect buttons search,zoom-out,zoom,zoom-in,page,open
+press add-open
+sleep 200
+# the minus sign
+press remove-zoom
+sleep 200
+expect buttons search,zoom-out,zoom-in,page
+# rearranged by dragging along the bar
+drag-button item-zoom-in item-search
+sleep 200
+expect buttons zoom-in,search,zoom-out,page
+press edit-done
+wait
+expect mode normal
+expect button search
+expect no-button zoom
+shot custom.bmp
+press search
+wait
+expect mode search
+key Escape
+wait
+# by keys: gb, the second tool (contents), Enter, then Escape
+key g
+key b
+sleep 200
+expect mode toolbar
+key l
+key Return
+sleep 200
+expect buttons zoom-in,search,zoom-out,page,contents
+key S-H
+key S-H
+sleep 200
+expect buttons zoom-in,search,contents,zoom-out,page
+key r
+sleep 200
+expect buttons zoom-out,zoom,zoom-in,page
+key Escape
+wait
+expect mode normal
+quit

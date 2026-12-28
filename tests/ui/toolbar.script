@@ -72,16 +72,21 @@ wait
 expect menu 0
 press menu
 wait
-press theme-sepia
+press theme-gruvbox
 wait
-expect theme sepia
+expect theme gruvbox
 expect dark 0
-shot sepia.bmp
-press theme-nord
+shot gruvbox-light.bmp
+press theme-dark
 wait
-expect theme nord
+expect theme gruvbox-dark
 expect dark 1
-shot nord.bmp
+shot gruvbox-dark.bmp
+press theme-kanagawa
+wait
+expect theme kanagawa-dark
+press theme-default
+wait
 press theme-auto
 wait
 press theme-light

@@ -10,10 +10,13 @@ you are already looking, and all of it fades away again.
 - **Linux, macOS and Windows.** SDL3 opens the window (native Wayland and X11), MuPDF
   renders pages, and a small OpenGL renderer draws them. No Qt, no GTK.
 - **Liquid Glass.** The bar, panels and buttons are glass that blurs and bends the page
-  behind it, in light, dark and eight other themes.
+  behind it, in light and dark, with Solarized, Gruvbox, Kanagawa and Rosé Pine.
 - **Mouse and touch.** Every command has a button or is in the command list. On a
   touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the bar.
   Hover or tap the menu button for every button, and move the bar to any edge from there.
+- **Your own bar.** The pencil in the menu (or `gb`) makes the buttons wiggle: drag
+  them onto the bar, along it, and take them off with the minus.
+- **A tour.** `gh`, or Tour in the menu, teaches the keys by having you press them.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
   waits for them. Holding `j` glides at constant speed, touchpads follow your
   fingers and coast, and zooming stays anchored to the pointer.
@@ -140,6 +143,7 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `i I D r` | dark pages, photo colours, two pages, rotate |
 | `gt gT x X` | next and previous tab, close, reopen |
 | `F9`, `F11` | keep or hide the bar, fullscreen |
+| `gb`, `gh` | choose the bar's buttons, take the tour |
 | `F1` | all keys |
 
 Marks, notes and filled-in form fields (click one) are written into the PDF at once.
@@ -175,8 +179,9 @@ There is no title bar. Drag the top edge of the window to move it, drag its edge
 resize, and use the buttons in the menu to minimize, maximize or close it. Set
 `titlebar = yes` to have the system's own back.
 
-The theme and the bar's place chosen in the menu are remembered, and then count over
-`theme` and `bar` in the config file.
+The theme, the bar's place and its buttons, as chosen in the menu, are remembered, and
+then count over `theme`, `bar` and `buttons` in the config file. Resting the pointer on
+the page number shows the pictures of the pages.
 
 Settings live in `~/.config/pagemoth/config`. `data/config.example` explains each one.
 History is in `~/.local/state/pagemoth/history`. On Windows these are

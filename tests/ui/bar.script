@@ -36,12 +36,14 @@ expect no-button menu
 move 0.5 0.99
 wait
 expect button menu
-cmd theme-nord
+cmd theme-solarized
+wait
+cmd theme-dark
 wait
 cmd invert
 wait
 expect dark 0
 cmd invert
 wait
-expect theme nord
+expect theme solarized-dark
 quit

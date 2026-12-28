@@ -2,8 +2,9 @@
 # Every setting is optional. The values shown are the defaults.
 
 # auto follows the desktop (GTK) light/dark preference as it changes.
-# Choices: auto, light, dark, sepia, mint, solarized-light, solarized-dark,
-# nord, gruvbox, rose, black. A theme chosen in the menu counts over this.
+# Choices: auto, light, dark; or a family, which has both sides: solarized,
+# gruvbox, kanagawa, rose-pine. "gruvbox" follows the desktop; "gruvbox-light"
+# and "gruvbox-dark" stay put. A theme chosen in the menu counts over this.
 theme = auto
 
 # How a document first appears: width, page, or content (margins hidden)
@@ -16,6 +17,12 @@ toolbar = auto
 # Where the bar sits: bottom, top, left or right. A place chosen in the menu
 # counts over this.
 bar = bottom
+
+# Which buttons the bar holds, in order. The menu's pencil changes this too, and
+# counts over it. Names: open, contents, search, back, more, previous-page,
+# next-page, fit, theme, fullscreen, zoom-out, zoom, zoom-in, thumbnails,
+# present, print, rotate, page. "none" leaves only the menu and the tabs.
+# buttons = zoom-out,zoom,zoom-in,page
 
 # "yes" keeps the system's own title bar on the window.
 titlebar = no

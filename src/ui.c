@@ -36,15 +36,9 @@ static Theme palette(const Look *l, bool dark)
 	return t;
 }
 
-static const Look *look_of(int id)
-{
-	return id >= THEME_NAMED && id - THEME_NAMED < nlooks ? &looks[id - THEME_NAMED] : NULL;
-}
-
 void ui_theme(float t)
 {
-	const Look *l = look_of(app.theme);
-	Theme from = palette(l && !l->dark ? l : NULL, false), to = palette(l && l->dark ? l : NULL, true);
+	Theme from = palette(theme_look(app.theme, false), false), to = palette(theme_look(app.theme, true), true);
 	const Color *a = (const Color *)&from, *b = (const Color *)&to;
 	Color *o = (Color *)&theme;
 	for (size_t i = 0; i < sizeof theme / sizeof(Color); i++) o[i] = mix_color(a[i], b[i], t);
@@ -60,6 +54,9 @@ static struct { bool pinned, hover, held_off; double until; Rect button, panel; 
 /* A list under a resting pointer must not take the selection from the keys or
  * the wheel: the pointer has to travel before it counts again. */
 static struct { bool resting; float x, y; } rest;
+/* The pages show for as long as the pointer rests on the page number: after a
+ * moment there, until it has left both the number and the sheet. */
+static struct { Rect chip; double arm, leave; } peek;
 static void rest_pointer(void) { rest.resting = true; rest.x = app.mouse_x; rest.y = app.mouse_y; }
 
 static bool ease(float *v, float to, double dt, float rate, float eps)
@@ -919,7 +916,8 @@ static void act_menu(int unused)
 	else menu.pinned = true;
 }
 
-bool ui_menu_open(void) { return menu.pinned || menu.hover; }
+bool ui_menu_open(void) { return menu.pinned || menu.hover || app.mode == MODE_TOOLBAR; }
+bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations; }
 void ui_menu_close(void) { menu.pinned = menu.hover = false; menu.until = 0; app.dirty = true; }
 bool ui_menu_has(float x, float y) { return rect_has(menu.button, x, y) || (ui_menu_open() && rect_has(menu.panel, x, y)); }
 
@@ -944,6 +942,15 @@ int ui_tab_at(float x, float y)
 void ui_pointer(float x, float y)
 {
 	u = dpi;
+	bool on_page = a_tool > .5f && app.mode == MODE_NORMAL && rect_has(peek.chip, x, y);
+	if (!on_page) peek.arm = 0;
+	else if (!peek.arm) peek.arm = app.now + .25;
+	if (pages_peeking()) {
+		Rect b = pages_bounds(), c = peek.chip;
+		Rect both = {MIN(b.x0, c.x0), MIN(b.y0, c.y0), MAX(b.x1, c.x1), MAX(b.y1, c.y1)};
+		if (rect_has(rect_grow(both, 14 * dpi), x, y)) peek.leave = 0;
+		else if (!peek.leave) peek.leave = app.now + .3;
+	}
 	int tab = ui_tab_at(x, y);
 	if (tab != tab_hot) { tab_hot = tab; app.dirty = true; }
 	bool on_button = a_tool > .5f && rect_has(menu.button, x, y);
@@ -1067,6 +1074,157 @@ static void draw_tab_column(float y0, float y1, float x, float a)
 	tab_cross(tab_hot, r, a);
 }
 
+/* ---- the buttons of the bar, and rearranging them ---- */
+
+#define COLS 5
+static Rect item_rects[BAR_MAX], badge_rects[BAR_MAX], cell_rects[32], strip;
+static int item_tools[BAR_MAX], nitems_shown, ncells, edit_cursor;
+static struct { bool on, moved, from_bar; int tool; float x0, y0; } drag;
+
+static void act_nothing(int unused) { (void)unused; }
+
+static void act_remove(int tool)
+{
+	Bar b = app.buttons;
+	bar_remove(&b, tool);
+	app_set_buttons(&b);
+}
+
+static void toggle_tool(int tool)
+{
+	Bar b = app.buttons;
+	if (bar_index(&b, tool) >= 0) bar_remove(&b, tool);
+	else bar_add(&b, tool, -1);
+	app_set_buttons(&b);
+}
+
+static bool tool_usable(int tool, const Doc *d)
+{
+	const char *n = tools[tool].name;
+	if (!strcmp(n, "open") || !strcmp(n, "more") || !strcmp(n, "theme") || !strcmp(n, "fullscreen") || !strcmp(n, "page")) return true;
+	if (!d || !d->placed) return false;
+	if (!strcmp(n, "contents")) return d->ntoc > 0;
+	if (!strcmp(n, "back")) return d->ijump > 0;
+	return true;
+}
+
+/* The picture of a tool, dancing while the bar is rearranged. */
+static void tool_face(int tool, Rect r, const Doc *d, float a, int seat)
+{
+	float cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+	float turn = ui_wiggling() ? (float)sin(app.now * 14 + seat * 1.9) * .11f : 0;
+	if (tools[tool].icon >= 0) { w_icon_turned(tools[tool].icon, cx, cy, 20 * u, turn, with_alpha(theme.text, a)); return; }
+	char s[24];
+	if (!strcmp(tools[tool].name, "zoom")) SDL_snprintf(s, sizeof s, "%d%%", d && d->placed ? (int)(d->ts / view_zoom100() * 100 + .5) : 100);
+	else SDL_strlcpy(s, "1/9", sizeof s);
+	gfx_text(FONT_BOLD, 12 * u, floorf(cx - gfx_text_width(FONT_BOLD, 12 * u, s) / 2 + turn * 8 * u), floorf(cy + 12 * u * .36f), with_alpha(theme.text, a), s);
+}
+
+/* A round minus at a button's corner, as phones have it. */
+static void badge(int i, int tool, Rect r, float a)
+{
+	float s = 16 * u;
+	Rect b = {floorf(r.x1 - s * .7f), floorf(r.y0 - s * .45f), 0, 0};
+	b.x1 = b.x0 + s; b.y1 = b.y0 + s;
+	badge_rects[i] = b;
+	gfx_rect(b, s / 2, with_alpha(theme.text, a));
+	gfx_rect((Rect){b.x0 + 4 * u, (b.y0 + b.y1) / 2 - u, b.x1 - 4 * u, (b.y0 + b.y1) / 2 + u}, u, with_alpha(theme.panel, a));
+	char name[32];
+	SDL_snprintf(name, sizeof name, "remove-%s", tools[tool].name);
+	w_button(name, b, -1, NULL, false, a, act_remove, tool);
+}
+
+/* One button on the bar. */
+static void bar_button(int tool, Rect r, const Doc *d, float a)
+{
+	const Tool *t = &tools[tool];
+	if (app.mode == MODE_TOOLBAR) {
+		int i = nitems_shown++;
+		item_rects[i] = r; item_tools[i] = tool;
+		char name[32];
+		SDL_snprintf(name, sizeof name, "item-%s", t->name);
+		gfx_rect(r, (r.y1 - r.y0) / 2, with_alpha(theme.text, .07f * a));
+		if (!(drag.on && drag.moved && drag.tool == tool)) tool_face(tool, r, d, a, i);
+		w_area(name, r, act_nothing, tool);
+		badge(i, tool, r, a);
+		return;
+	}
+	if (!tool_usable(tool, d)) { tool_face(tool, r, d, .4f * a, 0); return; }
+	if (!strcmp(t->name, "zoom")) {
+		char zoom[16];
+		SDL_snprintf(zoom, sizeof zoom, "%d%%", d && d->placed ? (int)(d->ts / view_zoom100() * 100 + .5) : 100);
+		command_button(t->name, r, -1, zoom, false, a, t->command);
+	} else if (!strcmp(t->name, "fit")) w_button(t->name, r, t->icon, NULL, false, a, act_fit, 0);
+	else command_button(t->name, r, t->icon, NULL, !strcmp(t->name, "fullscreen") && app.fullscreen, a, t->command);
+}
+
+bool ui_edit_press(float x, float y)
+{
+	for (int i = 0; i < nitems_shown; i++) if (rect_has(badge_rects[i], x, y)) return false;
+	for (int i = 0; i < nitems_shown; i++) if (rect_has(item_rects[i], x, y)) {
+		drag.on = true; drag.moved = false; drag.from_bar = true; drag.tool = item_tools[i]; drag.x0 = x; drag.y0 = y;
+		return true;
+	}
+	for (int i = 0; i < ncells; i++) if (rect_has(cell_rects[i], x, y)) {
+		drag.on = true; drag.moved = false; drag.from_bar = false; drag.tool = i; drag.x0 = x; drag.y0 = y;
+		edit_cursor = i;
+		app.dirty = true;
+		return true;
+	}
+	return false;
+}
+
+void ui_edit_move(float x, float y)
+{
+	if (!drag.on) { app.dirty = true; return; }
+	if (hypotf(x - drag.x0, y - drag.y0) > 6 * dpi) drag.moved = true;
+	app.dirty = true;
+}
+
+bool ui_edit_release(float x, float y)
+{
+	if (!drag.on) return false;
+	drag.on = false;
+	app.dirty = true;
+	if (!drag.moved) {
+		if (!drag.from_bar) toggle_tool(drag.tool);
+		return true;
+	}
+	bool up = vertical();
+	if (!rect_has(rect_grow(strip, 18 * u), x, y)) return true; /* dropped elsewhere: as it was */
+	Bar b = app.buttons;
+	bar_remove(&b, drag.tool);
+	int at = -1;
+	for (int i = 0; i < nitems_shown && at < 0; i++) {
+		/* the page number is drawn first but sits past them all */
+		if (item_tools[i] == drag.tool || !strcmp(tools[item_tools[i]].name, "page")) continue;
+		Rect r = item_rects[i];
+		if (up ? y < (r.y0 + r.y1) / 2 : x < (r.x0 + r.x1) / 2) at = bar_index(&b, item_tools[i]);
+	}
+	bar_add(&b, drag.tool, at);
+	app_set_buttons(&b);
+	return true;
+}
+
+bool ui_edit_key(const SDL_KeyboardEvent *k)
+{
+	SDL_Keycode c = k->key;
+	bool shift = k->mod & SDL_KMOD_SHIFT;
+	int dx = c == SDLK_LEFT || c == SDLK_H ? -1 : c == SDLK_RIGHT || c == SDLK_L ? 1 : 0;
+	int dy = c == SDLK_UP || c == SDLK_K ? -1 : c == SDLK_DOWN || c == SDLK_J ? 1 : 0;
+	if (c == SDLK_ESCAPE || c == SDLK_Q) return false;
+	if (dx && shift) { /* move it along the bar */
+		Bar b = app.buttons;
+		int i = bar_index(&b, edit_cursor);
+		if (i >= 0 && i + dx >= 0 && i + dx < b.n) { bar_add(&b, edit_cursor, i + dx); app_set_buttons(&b); }
+	} else if (dx) edit_cursor = (edit_cursor + dx + ntools) % ntools;
+	else if (dy && edit_cursor + dy * COLS >= 0 && edit_cursor + dy * COLS < ntools) edit_cursor += dy * COLS;
+	else if (c == SDLK_RETURN || c == SDLK_KP_ENTER || c == SDLK_SPACE) toggle_tool(edit_cursor);
+	else if (c == SDLK_R) { Bar b; bar_parse(&b, BAR_DEFAULT); app_set_buttons(&b); }
+	app.dirty = true;
+	return true;
+}
+
 static void draw_bar(const Doc *d, float a)
 {
 	float o = bar_origin(a), pad = 4 * u, gap = 8 * u;
@@ -1077,46 +1235,56 @@ static void draw_bar(const Doc *d, float a)
 	menu.button = m;
 	w_button("menu", rect_grow(m, -pad), ICON_MENU, NULL, ui_menu_open(), a, act_menu, 0);
 	float start = (up ? m.y1 : m.x1) + gap, end = (up ? vh : vw) - EDGE;
-	if (live) {
-		int at = view_page(d);
-		char zoom[16], page[48], count[16];
-		SDL_snprintf(zoom, sizeof zoom, "%d%%", (int)(d->ts / view_zoom100() * 100 + .5));
-		SDL_snprintf(page, sizeof page, "%d / %d", at + 1, d->npages);
-		SDL_snprintf(count, sizeof count, "%d", d->npages);
+	bool editing = app.mode == MODE_TOOLBAR;
+	nitems_shown = 0;
+	peek.chip = (Rect){0};
+	strip = up ? (Rect){o, m.y1, o + BAR_H, end} : (Rect){m.x1, o, end, o + BAR_H};
+	/* the page number keeps the far end */
+	if (bar_index(&app.buttons, tool_find("page")) >= 0 && (live || editing)) {
+		int at = live ? view_page(d) : 0, npages = live ? d->npages : 1;
+		char page[48], num[16], count[16];
+		SDL_snprintf(page, sizeof page, "%d / %d", at + 1, npages);
+		SDL_snprintf(num, sizeof num, "%d", at + 1);
+		SDL_snprintf(count, sizeof count, "%d", npages);
+		Rect p;
+		if (up) p = (Rect){o, end - BAR_H - 6 * u, o + BAR_H, end};
+		else p = (Rect){floorf(end - gfx_text_width(FONT_BOLD, 13 * u, page) - 26 * u - pad * 2), o, end, o + BAR_H};
+		capsule(p, a);
+		if (!editing) peek.chip = p;
+		if (editing) w_area("item-page", rect_grow(p, -pad), act_nothing, 0);
+		else command_button("page", rect_grow(p, -pad), -1, up ? NULL : page, false, a, "commands");
 		if (up) {
-			Rect z = {o, start, o + BAR_H, start + BTN * 3 + pad * 2};
-			capsule(z, a);
-			Rect b = {o + pad, z.y0 + pad, o + pad + BTN, z.y0 + pad + BTN};
-			command_button("zoom-in", b, ICON_PLUS, NULL, false, a, "zoom-in");
-			b.y0 += BTN; b.y1 += BTN;
-			command_button("zoom", b, -1, zoom, false, a, "zoom-reset");
-			b.y0 += BTN; b.y1 += BTN;
-			command_button("zoom-out", b, ICON_MINUS, NULL, false, a, "zoom-out");
-			start = z.y1 + gap;
-			Rect p = {o, end - BAR_H - 6 * u, o + BAR_H, end};
-			capsule(p, a);
-			command_button("page", rect_grow(p, -pad), -1, NULL, false, a, "commands");
-			char num[16];
-			SDL_snprintf(num, sizeof num, "%d", at + 1);
 			gfx_text(FONT_BOLD, 13 * u, floorf(o + (BAR_H - gfx_text_width(FONT_BOLD, 13 * u, num)) / 2), floorf(p.y0 + 22 * u), with_alpha(theme.text, a), num);
 			gfx_text(FONT_REGULAR, 11 * u, floorf(o + (BAR_H - gfx_text_width(FONT_REGULAR, 11 * u, count)) / 2), floorf(p.y0 + 39 * u), with_alpha(theme.dim, a), count);
-			end = p.y0 - gap;
-		} else {
-			bool value = vw >= 460 * u; /* a narrow window keeps the two buttons */
-			float zw = BTN * 2 + (value ? 54 * u : 0) + pad * 2;
-			Rect z = {start, o, start + zw, o + BAR_H};
-			capsule(z, a);
-			Rect b = {z.x0 + pad, o + pad, z.x0 + pad + BTN, o + pad + BTN};
-			command_button("zoom-out", b, ICON_MINUS, NULL, false, a, "zoom-out");
-			if (value) command_button("zoom", (Rect){b.x1, b.y0, b.x1 + 54 * u, b.y1}, -1, zoom, false, a, "zoom-reset");
-			command_button("zoom-in", (Rect){z.x1 - pad - BTN, b.y0, z.x1 - pad, b.y1}, ICON_PLUS, NULL, false, a, "zoom-in");
-			start = z.x1 + gap;
-			float pw = gfx_text_width(FONT_BOLD, 13 * u, page) + 26 * u;
-			Rect p = {floorf(end - pw - pad * 2), o, end, o + BAR_H};
-			capsule(p, a);
-			command_button("page", rect_grow(p, -pad), -1, page, false, a, "commands");
-			end = p.x0 - gap;
+		} else if (editing) gfx_text(FONT_BOLD, 13 * u, p.x0 + pad + 13 * u, floorf(o + BAR_H / 2 + 13 * u * .36f), with_alpha(theme.text, a), page);
+		if (editing) {
+			item_rects[nitems_shown] = p; item_tools[nitems_shown] = tool_find("page");
+			badge(nitems_shown, tool_find("page"), p, a);
+			nitems_shown++;
 		}
+		end = (up ? p.y0 : p.x0) - gap;
+	}
+	/* as many of the others as fit, leaving the tabs some room */
+	float room = end - start - (app.ndocs && !editing ? 120 * u : 0) - pad * 2, used = 0, size[BAR_MAX];
+	int ids[BAR_MAX], n = 0;
+	for (int i = 0; i < app.buttons.n; i++) {
+		int t = app.buttons.item[i];
+		if (!strcmp(tools[t].name, "page")) continue;
+		float w = !up && !strcmp(tools[t].name, "zoom") ? 54 * u : BTN;
+		if (!up && vw < 460 * u && !strcmp(tools[t].name, "zoom")) continue; /* a narrow window keeps the buttons */
+		if (used + w > room) break;
+		ids[n] = t; size[n++] = w; used += w;
+	}
+	if (n) {
+		Rect z = up ? (Rect){o, start, o + BAR_H, start + used + pad * 2} : (Rect){start, o, start + used + pad * 2, o + BAR_H};
+		capsule(z, a);
+		float at = (up ? z.y0 : z.x0) + pad;
+		for (int i = 0; i < n; i++) {
+			Rect b = up ? (Rect){o + pad, at, o + pad + BTN, at + BTN} : (Rect){at, o + pad, at + size[i], o + pad + BTN};
+			bar_button(ids[i], b, d, a);
+			at += size[i];
+		}
+		start = (up ? z.y1 : z.x1) + gap;
 	}
 	if (up) draw_tab_column(start, end, o, a);
 	else draw_tab_row(start, end, o, a);
@@ -1124,7 +1292,11 @@ static void draw_bar(const Doc *d, float a)
 
 /* ---- the menu ---- */
 
-static void act_theme(int t) { app_set_theme(t); }
+static void act_theme(int family)
+{
+	cmd_run(cmd_find((const char *[]){"theme-default", "theme-solarized", "theme-gruvbox", "theme-kanagawa", "theme-rose-pine"}[family]), 0, 0);
+}
+static void act_side(int mode) { cmd_run(cmd_find(mode == THEME_AUTO ? "theme-auto" : mode == THEME_LIGHT ? "theme-light" : "theme-dark"), 0, 0); }
 static void act_bar(int bar) { app_set_bar(bar); ui_menu_close(); }
 
 #define CELL (48 * u)
@@ -1146,8 +1318,11 @@ static void draw_menu(const Doc *d)
 	if (a_menu < .01f) { menu.panel = (Rect){0}; return; }
 	bool live = d && d->placed, window = !cfg.titlebar && !app.fullscreen;
 	float a = a_menu, live_a = ui_menu_open() ? a : 0;
-	int nthemes = THEME_NAMED + nlooks, per = 6, swatch_rows = (nthemes + per - 1) / per;
-	float h = 10 * u + 40 * u + 2 * 42 * u + 22 * u + swatch_rows * 38 * u + 22 * u + 42 * u + 2 * BTN + 10 * u;
+	int per = 6, swatch_rows = (nfamilies + per - 1) / per;
+	bool editing = app.mode == MODE_TOOLBAR;
+	int tool_rows = (ntools + COLS - 1) / COLS;
+	float h = editing ? 10 * u + 40 * u + 22 * u + tool_rows * 42 * u + 22 * u + BTN + 10 * u
+		: 10 * u + 40 * u + 2 * 42 * u + 22 * u + swatch_rows * 38 * u + 36 * u + 22 * u + 42 * u + 2 * BTN + 10 * u;
 	/* on a short window everything closes up rather than running off it */
 	float squeeze = MIN(1.f, (vh - 2 * EDGE - BAR_H - 6 * u) / h), row = 42 * u * squeeze, srow = 38 * u * squeeze;
 	h *= squeeze;
@@ -1167,6 +1342,10 @@ static void draw_menu(const Doc *d)
 
 	gfx_logo(x + 16 * u, y + 17 * u * squeeze, 24 * u * squeeze, a);
 	gfx_text(FONT_BOLD, 13.5f * u, x + 36 * u, floorf(y + 17 * u * squeeze + 5 * u), with_alpha(theme.text, a), "pagemoth");
+	{ /* the pencil: rearrange the bar */
+		float px = b.x1 - 8 * u - (window ? 4 : 1) * 32 * u, size = 30 * u * squeeze;
+		command_button("edit-toolbar", (Rect){px + u, y + 2 * u, px + u + size, y + 2 * u + size}, ICON_PENCIL, NULL, editing, live_a, "edit-toolbar");
+	}
 	if (window) { /* there is no title bar to hold these */
 		static const struct { const char *name, *command; int icon; } win[] = {
 			{"window-minimize", "minimize", ICON_MINUS}, {"window-maximize", "maximize", ICON_MAXIMIZE}, {"window-close", "quit", ICON_CLOSE}};
@@ -1176,45 +1355,71 @@ static void draw_menu(const Doc *d)
 		}
 	}
 	y += 40 * u * squeeze;
+	ncells = 0;
+	if (editing) {
+		menu_label(x, y, "Drag onto the bar, or tap", a);
+		y += 22 * u * squeeze;
+		int hover = edit_cursor;
+		for (int i = 0; i < ntools; i++) {
+			Rect r = cell(x, y, i, COLS, c, row);
+			cell_rects[ncells++] = r;
+			bool on = bar_index(&app.buttons, i) >= 0;
+			if (on) gfx_rect(r, (r.y1 - r.y0) / 2, with_alpha(theme.accent, .22f * a));
+			if (i == edit_cursor) gfx_border(r, (r.y1 - r.y0) / 2, 1.6f * u, with_alpha(theme.accent, a));
+			if (app.mouse_in && rect_has(r, app.mouse_x, app.mouse_y)) hover = i;
+			if (!(drag.on && drag.moved && !drag.from_bar && drag.tool == i)) tool_face(i, r, d, a, i);
+			char name[32];
+			SDL_snprintf(name, sizeof name, "add-%s", tools[i].name);
+			w_area(name, r, act_nothing, i);
+		}
+		y += tool_rows * row;
+		menu_label(x, y, tools[hover].label, a);
+		y += 22 * u * squeeze;
+		command_button("edit-done", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "Done", false, live_a, "edit-toolbar");
+		return;
+	}
 
-	static const struct { int icon; const char *name, *command; } tools[10] = {
+	static const struct { int icon; const char *name, *command; } quick[10] = {
 		{ICON_OPEN, "open", "open"}, {ICON_CONTENTS, "contents", "contents"}, {ICON_SEARCH, "search", "search"},
 		{ICON_BACK, "back", "back"}, {ICON_MORE, "more", "commands"},
 		{ICON_PREV, "previous-page", "previous-page"}, {ICON_NEXT, "next-page", "next-page"}, {ICON_FIT, "fit", "fit-width"},
 		{ICON_THEME, "theme", "invert"}, {ICON_FULLSCREEN, "fullscreen", "fullscreen"}};
 	for (int i = 0; i < 10; i++) {
 		bool usable = i == 0 || i == 4 || i >= 8 || live;
-		if (!strcmp(tools[i].name, "contents")) usable = live && d->ntoc > 0;
-		if (!strcmp(tools[i].name, "back")) usable = live && d->ijump > 0;
+		if (!strcmp(quick[i].name, "contents")) usable = live && d->ntoc > 0;
+		if (!strcmp(quick[i].name, "back")) usable = live && d->ijump > 0;
 		Rect r = cell(x, y, i, 5, c, row);
-		if (!usable) w_icon(tools[i].icon, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 20 * u, with_alpha(theme.faint, .6f * a));
-		else if (i == 7) w_button(tools[i].name, r, tools[i].icon, NULL, false, live_a, act_fit, 0);
-		else command_button(tools[i].name, r, tools[i].icon, NULL, !strcmp(tools[i].name, "fullscreen") && app.fullscreen, live_a, tools[i].command);
+		if (!usable) w_icon(quick[i].icon, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 20 * u, with_alpha(theme.faint, .6f * a));
+		else if (i == 7) w_button(quick[i].name, r, quick[i].icon, NULL, false, live_a, act_fit, 0);
+		else command_button(quick[i].name, r, quick[i].icon, NULL, !strcmp(quick[i].name, "fullscreen") && app.fullscreen, live_a, quick[i].command);
 	}
 	y += 2 * row;
 
 	menu_label(x, y, "Theme", a);
 	y += 22 * u * squeeze;
-	for (int t = 0; t < nthemes; t++) {
-		Rect r = cell(x, y, t, per, inner / per, srow);
-		const Look *l = look_of(t);
-		Color paper = l ? l->paper : t == THEME_DARK ? cfg.dark_bg : cfg.paper, ink = l ? l->accent : cfg.accent;
+	bool dark = app_theme_dark(); /* each family shows the side in use */
+	for (int f = 0; f < nfamilies; f++) {
+		Rect r = cell(x, y, f, per, inner / per, srow);
+		const Look *l = theme_look(f * THEME_MODES, dark);
+		Color paper = l ? l->paper : dark ? cfg.dark_bg : cfg.paper, ink = l ? l->accent : cfg.accent;
 		float dot = 26 * u * squeeze, cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
 		Rect s = {cx - dot / 2, cy - dot / 2, cx + dot / 2, cy + dot / 2};
 		gfx_rect(s, dot / 2, with_alpha(paper, a));
-		if (t == THEME_AUTO) { /* half light, half dark: whichever the desktop is */
-			Rect right = {cx, s.y0, s.x1, s.y1};
-			gfx_clip(&right);
-			gfx_rect(s, dot / 2, with_alpha(cfg.dark_bg, a));
-			gfx_clip(NULL);
-		} else gfx_rect((Rect){cx - 4 * u, cy - 4 * u, cx + 4 * u, cy + 4 * u}, 4 * u, with_alpha(ink, a));
+		gfx_rect((Rect){cx - 4 * u, cy - 4 * u, cx + 4 * u, cy + 4 * u}, 4 * u, with_alpha(ink, a));
 		gfx_border(s, dot / 2, u, with_alpha(theme.text, .25f * a));
-		if (app.theme == t) gfx_border(rect_grow(s, 3.5f * u), dot / 2 + 3.5f * u, 2 * u, with_alpha(theme.accent, a));
-		char name[24];
-		SDL_snprintf(name, sizeof name, "theme-%s", theme_name(t));
-		w_button(name, r, -1, NULL, false, live_a, act_theme, t);
+		if (app.theme / THEME_MODES == f) gfx_border(rect_grow(s, 3.5f * u), dot / 2 + 3.5f * u, 2 * u, with_alpha(theme.accent, a));
+		char name[32];
+		SDL_snprintf(name, sizeof name, "theme-%s", f ? theme_name(f * THEME_MODES) : "default");
+		w_button(name, r, -1, NULL, false, live_a, act_theme, f);
 	}
 	y += swatch_rows * srow;
+	static const char *const sides_of[] = {"Auto", "Light", "Dark"};
+	static const char *const side_names[] = {"theme-auto", "theme-light", "theme-dark"};
+	for (int i = 0; i < THEME_MODES; i++) {
+		Rect r = {floorf(x + i * inner / 3 + 2 * u), y + 2 * u, floorf(x + (i + 1) * inner / 3 - 2 * u), y + 34 * u * squeeze};
+		w_button(side_names[i], r, -1, sides_of[i], app.theme % THEME_MODES == i, live_a, act_side, i);
+	}
+	y += 36 * u * squeeze;
 
 	menu_label(x, y, "Move the bar", a);
 	y += 22 * u * squeeze;
@@ -1233,7 +1438,8 @@ static void draw_menu(const Doc *d)
 	}
 	y += row;
 
-	command_button("help", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
+	command_button("help", (Rect){x, y, x + inner / 2, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
+	command_button("tutorial", (Rect){x + inner / 2, y, x + inner, y + BTN * squeeze}, -1, "Tour", app.tour, live_a, "tutorial");
 	y += BTN * squeeze;
 	command_button("about", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "About pagemoth", false, live_a, "about");
 }
@@ -1395,6 +1601,9 @@ static void draw_message(const Doc *d, double now, bool *busy)
 		gfx_logo(vw / 2.f, mid - 80 * u, 72 * u, 1);
 		centered("pagemoth", FONT_BOLD, 30 * u, mid, theme.text);
 		offer(mid + 34 * u, "Open a file", "open", NULL, "All keys", "help");
+		Rect t = {floorf(vw / 2.f - 75 * u), mid + 84 * u, floorf(vw / 2.f + 75 * u), mid + 120 * u};
+		w_glass(t, 18 * u, 1, GLASS_BAR);
+		command_button("tour-start", t, -1, "Take the tour", false, 1, "tutorial");
 		return;
 	}
 	if (d->state == DOC_OPENING) {
@@ -1437,6 +1646,7 @@ static bool toolbar_wanted(void)
 {
 	const Doc *d = cur_doc();
 	if (app.mode == MODE_FINDER || app.mode == MODE_HELP) return false;
+	if (pages_peeking()) return true;
 	if (app.mode == MODE_SEARCH && app.bar == BAR_TOP) return false; /* search takes its place */
 	if (!d || !d->placed) return true; /* nothing to read: nothing to get in the way of */
 	if (ui_menu_open()) return true;
@@ -1456,7 +1666,16 @@ bool ui_step(double dt)
 	double now = app.now;
 	u = dpi;
 	bool m = false;
-	if (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL && ui_menu_open()) ui_menu_close();
+	if (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL && app.mode != MODE_TOOLBAR && ui_menu_open()) ui_menu_close();
+	if (app.mode != MODE_TOOLBAR) drag.on = false;
+	if (peek.arm && now >= peek.arm) {
+		peek.arm = peek.leave = 0;
+		if (app.mouse_in && rect_has(peek.chip, app.mouse_x, app.mouse_y)) app_peek_pages(true);
+	}
+	if (pages_peeking() && !app.mouse_in && !peek.leave) peek.leave = now + .3;
+	if (!pages_peeking()) peek.leave = 0;
+	else if (peek.leave && now >= peek.leave) { peek.leave = 0; app_peek_pages(false); m = true; }
+	m |= peek.arm != 0 || peek.leave != 0;
 	if (menu.until && (now >= menu.until || menu.pinned)) { if (!menu.pinned) menu.hover = false; menu.until = 0; m = true; }
 	m |= menu.until != 0; /* the grace period is running */
 	m |= ease(&a_tool, toolbar_wanted() ? 1 : 0, dt, 16, .01f);
@@ -1485,6 +1704,42 @@ bool ui_step(double dt)
 		m |= ease(&scroll_y, scroll_to, dt, 28, .5f);
 	}
 	return m;
+}
+
+static void act_tour(int to) { app_tour_step(to); }
+
+/* The tour's card, at the top where it is read; returns how far down it ends. */
+static float draw_tour(float top, const Doc *d)
+{
+	if (!app.tour || (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL && app.mode != MODE_HINTS)) return top;
+	int at = app.tour - 1;
+	bool waiting = !d || !d->placed;
+	const char *title = waiting ? "Open a document" : tour[at].title;
+	const char *text = waiting ? "The tour needs something to read: press o and choose a file." : tour[at].text;
+	float size = 13 * u, w = MIN(440 * u, vw - 2 * EDGE), x = floorf((vw - w) / 2), inner = w - 32 * u;
+	/* as many letters to a line as fit, broken between words */
+	size_t fit = (size_t)MAX(16.f, inner / (gfx_text_width(FONT_REGULAR, size, "abcdefghijklmnopqrstuvwxyz ") / 27));
+	const char *lines[8], *p = text;
+	size_t len[8], l;
+	int n = 0;
+	for (const char *s; n < COUNT(lines) && (s = next_line(&p, fit, &l)); n++) { lines[n] = s; len[n] = l; }
+	float h = 40 * u + n * 18 * u + 44 * u, y = floorf(top);
+	Rect b = {x, y, x + w, y + h};
+	w_glass(b, 20 * u, 1, GLASS_SHEET);
+	w_block(b);
+	char s[160];
+	gfx_text(FONT_BOLD, 15 * u, x + 16 * u, floorf(y + 27 * u), theme.text, title);
+	SDL_snprintf(s, sizeof s, "%d of %d", app.tour, ntour);
+	gfx_text(FONT_REGULAR, 11 * u, floorf(b.x1 - 16 * u - gfx_text_width(FONT_REGULAR, 11 * u, s)), floorf(y + 26 * u), theme.dim, s);
+	for (int i = 0; i < n; i++) {
+		SDL_snprintf(s, sizeof s, "%.*s", (int)len[i], lines[i]);
+		gfx_text(FONT_REGULAR, size, x + 16 * u, floorf(y + 52 * u + i * 18 * u), theme.text, s);
+	}
+	float by = b.y1 - 38 * u, bw = 92 * u;
+	w_button("tour-end", (Rect){x + 8 * u, by, x + 8 * u + bw, by + 30 * u}, -1, "End tour", false, 1, act_tour, 0);
+	if (app.tour > 1) w_button("tour-back", (Rect){b.x1 - 8 * u - 2 * bw, by, b.x1 - 8 * u - bw, by + 30 * u}, -1, "Back", false, 1, act_tour, app.tour - 1);
+	w_button("tour-next", (Rect){b.x1 - 8 * u - bw, by, b.x1 - 8 * u, by + 30 * u}, -1, app.tour == ntour ? "Done" : "Skip", false, 1, act_tour, app.tour + 1);
+	return b.y1;
 }
 
 /* Presenting: the page, what was just said, and a way out while the mouse is
@@ -1527,6 +1782,7 @@ void ui_draw(double now, bool *busy)
 		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
 	}
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
+	below = draw_tour(below, d) + (app.tour ? 4 * u : 0); /* what else is read up there moves down */
 	if (a_link > .01f && app.hover_uri[0]) {
 		float size = 12 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.hover_uri), vw * .6f), h = 30 * u;
 		Rect r = {EDGE, floorf(below), EDGE + w + 26 * u, floorf(below) + h};
@@ -1543,9 +1799,14 @@ void ui_draw(double now, bool *busy)
 		gfx_backdrop(20 * u, 3);
 		draw_menu(d);
 	} else menu.panel = (Rect){0};
+	if (app.mode == MODE_TOOLBAR && drag.on && drag.moved) {
+		Rect r = {app.mouse_x - BTN / 2, app.mouse_y - BTN / 2, app.mouse_x + BTN / 2, app.mouse_y + BTN / 2};
+		w_glass(r, BTN / 2, 1, GLASS_BAR);
+		tool_face(drag.tool, r, d, 1, 0);
+	}
 	if (app.mode == MODE_PAGES && a_pages > .01f) {
 		gfx_backdrop(20 * u, 3);
-		w_layer();
+		if (!pages_peeking()) w_layer(); /* beside a peek the bar still works */
 		pages_draw(a_pages, busy);
 	}
 	if (a_find > .01f || a_help > .01f) {

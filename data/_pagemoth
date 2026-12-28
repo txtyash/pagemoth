@@ -5,7 +5,7 @@ _arguments \
 	'(-f --foreground)'{-f,--foreground}'[stay attached to the terminal]' \
 	'(-c --config)'{-c,--config}'[use another config file]:config:_files' \
 	'--forward[show where a TeX source line is]:line\:file:' \
-	'--theme[colour theme]:theme:(auto light dark sepia mint solarized-light solarized-dark nord gruvbox rose black)' \
+	'--theme[colour theme]:theme:(auto light dark solarized solarized-light solarized-dark gruvbox gruvbox-light gruvbox-dark kanagawa kanagawa-light kanagawa-dark rose-pine rose-pine-light rose-pine-dark)' \
 	'(-h --help)'{-h,--help}'[show help]' \
 	'(-V --version)'{-V,--version}'[show the version]' \
 	'*:document:_files -g "*.(#i)(pdf|epub|cbz|xps|oxps)"'

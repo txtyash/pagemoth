@@ -14,7 +14,7 @@ static const char usage[] =
 	"      --forward L:F  show where line L of TeX source F is in the PDF\n"
 	"  -f, --foreground   stay attached to the terminal\n"
 	"  -c, --config FILE  use another config file\n"
-	"      --theme T      auto, light, dark, sepia, nord, ...\n"
+	"      --theme T      auto, light, dark, gruvbox, solarized-dark, ...\n"
 	"      --script FILE  run a test script (see tests/ui)\n"
 	"  -h, --help         show this help\n"
 	"  -V, --version      show the version\n\n"
@@ -185,6 +185,7 @@ int main(int argc, char **argv)
 	/* what was last chosen in the menu, unless the command line says otherwise */
 	app.theme = theme_arg < 0 && theme_find(hist_ui_theme) >= 0 ? theme_find(hist_ui_theme) : cfg.theme;
 	app.bar = hist_ui_bar >= 0 ? hist_ui_bar : cfg.bar;
+	bar_parse(&app.buttons, *hist_ui_toolbar ? hist_ui_toolbar : cfg.buttons ? cfg.buttons : BAR_DEFAULT);
 	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
 	if (cfg.ocr) doc_recognise(true);
 	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */
@@ -199,7 +200,7 @@ int main(int argc, char **argv)
 	app.dark = app_theme_dark() ? 1 : 0;
 	app_focus(0);
 	if (!nfiles) ui_find(FIND_FILES);
-	else if (!nhist) { app_toast("F1 shows all keys"); app.toast_until += 2; }
+	else if (!nhist) { app_toast("New here? gh takes a tour, F1 shows all keys"); app.toast_until += 3; }
 	if (cfg.nerrors) { app_toast("%s", cfg.errors[0]); app.toast_until += 4; }
 
 	double last = 0, last_check = 0, last_save = 0;
@@ -208,7 +209,7 @@ int main(int argc, char **argv)
 	while (!app.quit) {
 		app.now = clock_now(t0);
 		SDL_Event e;
-		if (!animating && !busy && !app.dirty && !work_pending() && !script_active()) {
+		if (!animating && !busy && !app.dirty && !work_pending() && !script_active() && !ui_wiggling()) {
 			double wait = app_deadline() - app.now;
 			if (wait > 0 && SDL_WaitEventTimeout(&e, (Sint32)(wait * 1000) + 1)) {
 				app.now = clock_now(t0);
@@ -233,12 +234,12 @@ int main(int argc, char **argv)
 		animating |= ui_step(dt);
 
 		view_wants(cur_doc());
-		if (!animating && !busy && !app.dirty && shown) continue; /* nothing to show: stay idle */
+		if (!animating && !busy && !app.dirty && !ui_wiggling() && shown) continue; /* nothing to show: stay idle */
 		busy = false;
 		ui_theme(app.dark);
-		const Look *look = app.theme >= THEME_NAMED ? &looks[app.theme - THEME_NAMED] : NULL;
-		gfx_begin(vw, vh, app.present ? 0x000000ff : theme.canvas, app.dark, cfg.keep_images, look && !look->dark ? look->paper : cfg.paper,
-			look && look->dark ? look->paper : cfg.dark_bg, look && look->dark ? look->fg : cfg.dark_fg);
+		const Look *light = theme_look(app.theme, false), *dark = theme_look(app.theme, true);
+		gfx_begin(vw, vh, app.present ? 0x000000ff : theme.canvas, app.dark, cfg.keep_images, light ? light->paper : cfg.paper,
+			dark ? dark->paper : cfg.dark_bg, dark ? dark->fg : cfg.dark_fg);
 		if (cur_doc()) view_draw(cur_doc(), app.now, &busy);
 		ui_draw(app.now, &busy);
 		gfx_end();
