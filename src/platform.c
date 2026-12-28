@@ -107,6 +107,19 @@ void plat_init(void)
 	}
 }
 
+/* Named in full: by its name alone Windows would look in the current folder
+ * first, which may be one a stranger filled. */
+bool plat_curl(SDL_PropertiesID process, char *path, size_t cap)
+{
+	char dir[MAX_PATH];
+	UINT n = GetSystemDirectoryA(dir, sizeof dir);
+	if (!n || n >= sizeof dir) return false;
+	SDL_snprintf(path, cap, "%s\\curl.exe", dir);
+	/* without this a console window opens for it each time */
+	SDL_SetBooleanProperty(process, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+	return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+}
+
 void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap)
 {
 	(void)fallback;
@@ -369,6 +382,13 @@ FILE *plat_create(const char *path, const char *mode)
 
 const char *plat_home(void) { return getenv("HOME"); }
 bool plat_is_absolute(const char *path) { return path[0] == '/'; }
+
+bool plat_curl(SDL_PropertiesID process, char *path, size_t cap)
+{
+	(void)process;
+	SDL_strlcpy(path, "curl", cap); /* looked for in PATH alone */
+	return true;
+}
 bool plat_replace(const char *from, const char *to) { return rename(from, to) == 0; }
 
 void plat_copy_mode(const char *from, const char *to)

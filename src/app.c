@@ -699,8 +699,13 @@ static void key_given(const char *text, int unused)
 {
 	(void)unused;
 	bool had = mw_has_key();
-	if (!mw_set_key(text)) { app_toast("That is not a Merriam-Webster key"); return; }
-	if (*text) { hist_ui_webster = 1; app_toast("Key saved: words you select are now asked of Merriam-Webster"); }
+	int kept = mw_set_key(text);
+	if (kept == MW_KEY_BAD) { app_toast("That is not a Merriam-Webster key"); return; }
+	if (mw_has_key()) {
+		hist_ui_webster = 1;
+		app_toast(kept == MW_KEY_KEPT ? "Key saved: words you select are now asked of Merriam-Webster"
+			: "The key could not be saved: it serves until you quit");
+	}
 	else if (had) app_toast("Key removed");
 }
 static void c_webster_key(int n, char c)

@@ -70,25 +70,26 @@ static void forget_answers(void)
 	mw_quit();
 }
 
-/* Keeps a key, or with "" removes the one kept. False when it is not one. */
-bool mw_set_key(const char *value)
+/* Keeps a key, or with "" removes the one kept. MW_KEY_UNSAVED: it is a key and
+ * serves until the program ends, but could not be written down. */
+int mw_set_key(const char *value)
 {
 	while (*value == ' ') value++;
 	char k[sizeof key];
 	size_t n = strcspn(value, " \r\n\t");
-	if (n >= sizeof k) return false;
+	if (n >= sizeof k) return MW_KEY_BAD;
 	memcpy(k, value, n);
 	k[n] = 0;
-	if (*k && !key_ok(k)) return false;
+	if (*k && !key_ok(k)) return MW_KEY_BAD;
 	forget_answers();
 	remove(file_of_key()); /* so that a file made anew is the user's alone */
 	memcpy(key, k, sizeof key);
 	key_loaded = true;
-	if (!*k) return true;
+	if (!*k) return MW_KEY_KEPT;
 	FILE *f = plat_create(file_of_key(), "w");
-	if (!f) return false;
+	if (!f) return MW_KEY_UNSAVED;
 	bool ok = fprintf(f, "%s\n", k) > 0;
-	return fclose(f) == 0 && ok;
+	return fclose(f) == 0 && ok ? MW_KEY_KEPT : MW_KEY_UNSAVED;
 }
 
 /* ---- the answer ---- */
@@ -178,12 +179,12 @@ int mw_parse(fz_context *ctx, const char *reply, Webster *out)
 			}
 			WebsterUse *u = &out->use[out->n++];
 			SDL_strlcpy(u->part, text_of(ctx, member(ctx, e, "fl")), sizeof u->part);
-			for (int k = 0; u->n < COUNT(u->def) && item(ctx, defs, k); k++) {
+			for (int k = 0; k < 12 && u->n < COUNT(u->def) && item(ctx, defs, k); k++) {
 				plain(u->def[u->n], sizeof u->def[0], text_of(ctx, item(ctx, defs, k)));
 				if (*u->def[u->n]) u->n++;
 			}
 			fz_json *et = member(ctx, e, "et");
-			for (int k = 0; !*out->origin && item(ctx, et, k); k++)
+			for (int k = 0; k < 12 && !*out->origin && item(ctx, et, k); k++)
 				if (!strcmp(text_of(ctx, item(ctx, item(ctx, et, k), 0)), "text"))
 					plain(out->origin, sizeof out->origin, text_of(ctx, item(ctx, item(ctx, et, k), 1)));
 		}
@@ -212,14 +213,15 @@ static void request(char *to, size_t cap, const char *word)
 static int start(const char *word)
 {
 	/* -q first: a .curlrc could ask for a trace, which would hold the key */
-	const char *const args[] = {"curl", "-q", "--silent", "--max-time", "8", "--max-filesize", "1048576",
+	char curl[PATH_CAP];
+	const char *const args[] = {curl, "-q", "--silent", "--max-time", "8", "--max-filesize", "1048576",
 		"--proto", "=https", "--write-out", "\n%{http_code}", "--config", "-", NULL};
 	SDL_PropertiesID p = SDL_CreateProperties();
 	SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
 	SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
 	SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
 	SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-	ask.proc = SDL_CreateProcessWithProperties(p);
+	ask.proc = plat_curl(p, curl, sizeof curl) ? SDL_CreateProcessWithProperties(p) : NULL;
 	SDL_DestroyProperties(p);
 	if (!ask.proc) return MW_NOCURL;
 	char config[512];

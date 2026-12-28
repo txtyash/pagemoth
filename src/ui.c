@@ -1766,6 +1766,7 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 
 static void draw_copy(Doc *d, double now, bool *busy)
 {
+	if (!d->has_sel) *defined.word = 0; /* selected again, a word is new: shown, and asked for */
 	if (!d->has_sel || (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL)) return;
 	const PageText *t = d->pages[d->sel_b.page].text;
 	static const struct { const char *name, *label; Action fn; } all[] = {

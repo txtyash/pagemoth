@@ -55,6 +55,33 @@ key v
 wait
 expect webster 3
 expect button define-source
+# selected again after a failure, a word is asked for again
+key Escape
+wait
+key /
+text because
+key Return
+wait
+key v
+wait
+expect webster 4
+key Escape
+wait
+key /
+text because
+key Return
+wait
+key v
+wait
+expect webster 2
+key Escape
+wait
+key /
+text queues
+key Return
+wait
+key v
+wait
 # a refused key says so, and offers to change it
 cmd webster-key
 text testkey-refused

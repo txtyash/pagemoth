@@ -97,6 +97,8 @@ int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage 
 bool plat_print_file(const char *path, const char *pages, char *error, size_t cap); /* pages "" is all of them */
 const char *plat_home(void);
 bool plat_is_absolute(const char *path);
+/* The system's curl, for a process made with these properties: where it is, or false. */
+bool plat_curl(SDL_PropertiesID process, char *path, size_t cap);
 void plat_slashes(char *path); /* to forward slashes, where \ separates */
 void plat_init(void); /* before anything prints */
 /* Gives each of n files its own process; returns the index this one keeps. */
@@ -201,7 +203,8 @@ typedef struct { char word[64], say[64], origin[400]; WebsterUse use[3]; int n; 
 enum { MW_OFF, MW_LOADING, MW_FOUND, MW_NONE, MW_FAILED, MW_BADKEY, MW_LIMIT, MW_NOCURL };
 void mw_set_file(const char *path); /* tests */
 bool mw_has_key(void);
-bool mw_set_key(const char *value);
+enum { MW_KEY_BAD, MW_KEY_KEPT, MW_KEY_UNSAVED };
+int mw_set_key(const char *value);
 int mw_parse(fz_context *ctx, const char *reply, Webster *out);
 int mw_ask(const char *word, Webster *out);
 void mw_step(void);

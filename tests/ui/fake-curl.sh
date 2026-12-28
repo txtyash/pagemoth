@@ -5,6 +5,10 @@ echo "$@" >>"$here/curl-args"
 config=$(cat)
 printf '%s\n' "$config" >>"$here/curl-config"
 case $config in
+*/because?*) # out of reach the first time
+	[ -e "$here/reached" ] || { : >"$here/reached"; printf '\n000'; exit 7; }
+	printf '[{"hwi":{"hw":"because"},"fl":"conjunction","shortdef":["for the reason that"]}]\n200'
+	;;
 *testkey-refused*) printf 'Invalid API key. Not subscribed for this reference.\n200' ;;
 */scheduler?*)
 	sleep 1
