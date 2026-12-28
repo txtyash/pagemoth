@@ -232,8 +232,68 @@ static void test_choices(void)
 	rmdir(path);
 }
 
+/* A page with a text field, written by MuPDF itself. */
+static void make_form(fz_context *ctx, const char *path)
+{
+	pdf_document *pdf = pdf_create_document(ctx);
+	fz_buffer *content = fz_new_buffer_from_copied_data(ctx, (const unsigned char *)" ", 1);
+	pdf_obj *page = pdf_add_page(ctx, pdf, (fz_rect){0, 0, 612, 792}, 0, NULL, content);
+	pdf_insert_page(ctx, pdf, -1, page);
+	pdf_save_document(ctx, pdf, path, NULL);
+	pdf_drop_obj(ctx, page);
+	fz_drop_buffer(ctx, content);
+	pdf_drop_document(ctx, pdf);
+}
+
+static void test_edit(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char path[PATH_CAP], error[256];
+	temp_name(path, sizeof path, "edit");
+	int fd = mkstemp(path);
+	CHECK(fd >= 0);
+	close(fd);
+	make_form(ctx, path);
+	const Rect line = {50, 100, 300, 112}, below = {50, 114, 300, 126}, elsewhere = {50, 400, 300, 412};
+
+	pdf_document *pdf = pdf_open_document(ctx, path);
+	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
+	CHECK(edit_mark(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT, false, NULL));
+	CHECK(edit_marked(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT));
+	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, MARK_UNDERLINE));
+	CHECK(!edit_marked(ctx, pdf, 0, &below, 1, -1)); /* the next line is not marked */
+	CHECK(!edit_marked(ctx, pdf, 0, &elsewhere, 1, -1));
+	/* a note goes onto the mark that is there */
+	CHECK(edit_mark(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT, false, "why \xc3\xa9?"));
+	char *note = edit_note(ctx, pdf, 0, &line, 1);
+	CHECK(note && !strcmp(note, "why \xc3\xa9?"));
+	free(note);
+	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	pdf_drop_document(ctx, pdf);
+
+	pdf = pdf_open_document(ctx, path); /* what was written is what comes back */
+	note = edit_note(ctx, pdf, 0, &line, 1);
+	CHECK(note && !strcmp(note, "why \xc3\xa9?"));
+	free(note);
+	CHECK(edit_mark(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT, true, NULL));
+	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
+	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	pdf_drop_document(ctx, pdf);
+	pdf = pdf_open_document(ctx, path);
+	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
+	/* a page that is not there, and a folder that cannot be written */
+	CHECK(!edit_mark(ctx, pdf, 9, &line, 1, MARK_STRIKE, false, NULL));
+	Field_info f;
+	CHECK(!edit_field(ctx, pdf, 0, 10, 10, &f));
+	CHECK(!edit_save(ctx, pdf, "/nonexistent/x.pdf", error, sizeof error) && *error);
+	pdf_drop_document(ctx, pdf);
+	remove(path);
+	fz_drop_context(ctx);
+}
+
 int main(void)
 {
+	test_edit();
 	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed != 0;

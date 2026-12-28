@@ -1,0 +1,28 @@
+# Printing through lp: asked for the pages first, so nothing prints by accident.
+#system Linux Darwin
+#window 900 600
+#open docs/book.pdf
+wait
+key p
+wait
+expect mode finder
+text 2-3,5
+shot pages.bmp
+key Return
+wait
+expect mode normal
+expect printed -P 2-3,5 --
+expect printed book.pdf
+# nothing typed is every page; anything odd is refused
+cmd print
+wait
+key Return
+wait
+expect printed -- 
+cmd print
+wait
+text 1; rm -rf
+key Return
+wait
+expect printed -- 
+quit

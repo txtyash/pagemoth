@@ -71,6 +71,15 @@ int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
 bool plat_replace(const char *from, const char *to); /* rename over an existing file */
 void plat_copy_mode(const char *from, const char *to); /* who may read and write it */
+/* Printing goes one of two ways. Where the system has a print dialog, it is
+ * shown and asks for the pages as it draws them; elsewhere the PDF goes to the
+ * default printer through lp. */
+bool plat_has_print_dialog(void);
+/* Fills the BGRX pixels of one page, no larger than maxw by maxh; malloc'd. */
+typedef uint8_t *(*PageImage)(void *user, int page, int maxw, int maxh, int *w, int *h);
+/* 1 printed, 0 the reader changed their mind, -1 failed with the reason. */
+int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage image, void *user, char *error, size_t cap);
+bool plat_print_file(const char *path, const char *pages, char *error, size_t cap); /* pages "" is all of them */
 const char *plat_home(void);
 bool plat_is_absolute(const char *path);
 void plat_slashes(char *path); /* to forward slashes, where \ separates */
@@ -446,6 +455,7 @@ void ui_find_text(const char *s);
 bool ui_find_mouse(float x, float y, bool click, float wheel);
 void ui_find_drag(float dy); /* a finger or held button moving the list */
 bool ui_find_is(int kind);
+bool ui_find_has(const char *text); /* a row of the list holds it */
 typedef void (*Answer)(const char *text);
 void ui_ask(const char *hint, const char *value, Answer done); /* a line of text */
 void ui_choose(const char *hint, char *const *options, int n, Answer done);

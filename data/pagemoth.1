@@ -8,6 +8,7 @@ pagemoth \- quiet, keyboard\-driven PDF reader
 Opens each file in a tab and returns to the shell at once.
 Without files, the finder opens with what you read last.
 Documents reopen where you left them. Files are reloaded when they change on disk.
+Marks, notes and filled-in form fields are saved into the PDF.
 Besides PDF, EPUB, CBZ and XPS files can be read.
 .SH OPTIONS
 .TP
@@ -135,6 +136,18 @@ Select whole lines. (\fIselect\-lines\fR)
 \fBy  <C\-c>\fR
 Copy the selection. (\fIcopy\fR)
 .TP
+\fBH\fR
+Highlight the selection, or take it away. (\fIhighlight\fR)
+.TP
+\fBU\fR
+Underline the selection. (\fIunderline\fR)
+.TP
+\fBS\fR
+Strike out the selection. (\fIstrike\-out\fR)
+.TP
+\fBM\fR
+Write a note on the selection. (\fInote\fR)
+.TP
 \fB*\fR
 Search for the selection. (\fIsearch\-selection\fR)
 .SS View
@@ -244,6 +257,12 @@ Reopen the closed tab. (\fIreopen\-tab\fR)
 .TP
 \fBR  <F5>\fR
 Reload from disk. (\fIreload\fR)
+.TP
+\fBp\fR
+Print. (\fIprint\fR)
+.TP
+\fBgi\fR
+Document properties. (\fIproperties\fR)
 .TP
 \fBg?  <F1>\fR
 Show all keys. (\fIhelp\fR)

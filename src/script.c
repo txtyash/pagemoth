@@ -21,7 +21,7 @@
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
+ *   expect printed TEXT, row TEXT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -138,8 +138,29 @@ static long count_saved(const Doc *d, bool marks)
 	return n;
 }
 
+/* The last thing the stand-in lp was given, or "". */
+static void last_printed(char *out, size_t cap)
+{
+	*out = 0;
+	FILE *f = fopen("printed", "r");
+	if (!f) return;
+	char line[PATH_CAP + 64];
+	while (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n")] = 0; SDL_strlcpy(out, line, cap); }
+	fclose(f);
+}
+
 static void expect(char *args)
 {
+	if (!strncmp(args, "printed ", 8)) { /* what follows must be part of it */
+		char got[PATH_CAP + 64];
+		last_printed(got, sizeof got);
+		if (!strstr(got, args + 8)) fail("lp was given", got);
+		return;
+	}
+	if (!strncmp(args, "row ", 4)) { /* a line of the list on screen */
+		if (!ui_find_has(args + 4)) fail("no row", args + 4);
+		return;
+	}
 	char *what = strtok(args, " "), *value = strtok(NULL, " ");
 	if (!what || !value) { fail("expect what?", ""); return; }
 	Doc *d = cur_doc();

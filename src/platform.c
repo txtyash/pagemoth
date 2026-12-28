@@ -10,6 +10,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commdlg.h>
 #else
 #include <dirent.h>
 #include <errno.h>
@@ -144,6 +145,65 @@ bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
 
 void plat_copy_mode(const char *from, const char *to) { (void)from; (void)to; } /* the folder's rules apply */
 
+bool plat_has_print_dialog(void) { return true; }
+
+bool plat_print_file(const char *path, const char *pages, char *error, size_t cap)
+{
+	(void)path; (void)pages;
+	SDL_strlcpy(error, "not used on Windows", cap);
+	return false;
+}
+
+/* One page, scaled into the printable area and centred. */
+static bool print_page(HDC dc, const uint8_t *px, int w, int h)
+{
+	int pw = GetDeviceCaps(dc, HORZRES), ph = GetDeviceCaps(dc, VERTRES);
+	double k = MIN((double)pw / w, (double)ph / h);
+	int dw = (int)(w * k), dh = (int)(h * k);
+	BITMAPINFO bi = {.bmiHeader = {.biSize = sizeof bi.bmiHeader, .biWidth = w, .biHeight = -h, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB}};
+	SetStretchBltMode(dc, HALFTONE);
+	SetBrushOrgEx(dc, 0, 0, NULL);
+	return StretchDIBits(dc, (pw - dw) / 2, (ph - dh) / 2, dw, dh, 0, 0, w, h, px, &bi, DIB_RGB_COLORS, SRCCOPY) != 0;
+}
+
+int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage image, void *user, char *error, size_t cap)
+{
+	PRINTDLGW dlg = {.lStructSize = sizeof dlg};
+	dlg.hwndOwner = SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+	dlg.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION;
+	dlg.nMinPage = 1; dlg.nMaxPage = (WORD)MIN(npages, 0xffff);
+	dlg.nFromPage = 1; dlg.nToPage = dlg.nMaxPage;
+	dlg.nCopies = 1;
+	if (!PrintDlgW(&dlg)) {
+		DWORD why = CommDlgExtendedError();
+		if (!why) return 0;
+		SDL_snprintf(error, cap, "no printer is available (%lu)", why);
+		return -1;
+	}
+	int first = 1, last = npages;
+	if (dlg.Flags & PD_PAGENUMS) { first = dlg.nFromPage; last = dlg.nToPage; }
+	wchar_t name[260] = L"Pagemoth";
+	MultiByteToWideChar(CP_UTF8, 0, title, -1, name, COUNT(name) - 1);
+	DOCINFOW doc = {.cbSize = sizeof doc, .lpszDocName = name};
+	bool ok = StartDocW(dlg.hDC, &doc) > 0;
+	for (int i = first - 1; ok && i < last && i < npages; i++) {
+		/* 300 dots an inch is as fine as print needs, and keeps memory sane */
+		int dpix = GetDeviceCaps(dlg.hDC, LOGPIXELSX), maxw = GetDeviceCaps(dlg.hDC, HORZRES), maxh = GetDeviceCaps(dlg.hDC, VERTRES);
+		double k = dpix > 300 ? 300.0 / dpix : 1;
+		int w = 0, h = 0;
+		uint8_t *px = image(user, i, (int)(maxw * k), (int)(maxh * k), &w, &h);
+		ok = px && StartPage(dlg.hDC) > 0;
+		if (ok) ok = print_page(dlg.hDC, px, w, h) && EndPage(dlg.hDC) > 0;
+		free(px);
+	}
+	if (ok) ok = EndDoc(dlg.hDC) > 0; else AbortDoc(dlg.hDC);
+	DeleteDC(dlg.hDC);
+	if (dlg.hDevMode) GlobalFree(dlg.hDevMode);
+	if (dlg.hDevNames) GlobalFree(dlg.hDevNames);
+	if (!ok) SDL_strlcpy(error, "the printer stopped", cap);
+	return ok ? 1 : -1;
+}
+
 bool plat_replace(const char *from, const char *to)
 {
 	return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -265,6 +325,33 @@ void plat_copy_mode(const char *from, const char *to)
 {
 	struct stat st;
 	if (!stat(from, &st)) chmod(to, st.st_mode & 0777);
+}
+
+bool plat_has_print_dialog(void) { return false; }
+
+int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage image, void *user, char *error, size_t cap)
+{
+	(void)win; (void)title; (void)npages; (void)image; (void)user;
+	SDL_strlcpy(error, "there is no print dialog here", cap);
+	return -1;
+}
+
+/* CUPS takes a PDF as it is. */
+bool plat_print_file(const char *path, const char *pages, char *error, size_t cap)
+{
+	const char *args[8] = {"lp"};
+	int n = 1;
+	if (*pages) { args[n++] = "-P"; args[n++] = pages; }
+	args[n++] = "--";
+	args[n++] = path;
+	args[n] = NULL;
+	SDL_Process *p = SDL_CreateProcess(args, false);
+	if (!p) { SDL_strlcpy(error, "the lp command (CUPS) is not installed", cap); return false; }
+	int status = -1;
+	SDL_WaitProcess(p, true, &status);
+	SDL_DestroyProcess(p);
+	if (status) SDL_strlcpy(error, "lp refused it: is there a default printer, and are the pages right?", cap);
+	return !status;
 }
 
 #ifdef __APPLE__

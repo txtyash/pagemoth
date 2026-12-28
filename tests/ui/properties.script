@@ -1,0 +1,15 @@
+# What the document says about itself.
+#window 900 700
+#open docs/book.pdf
+wait
+key g
+key i
+wait
+expect row Pages: 12
+expect row Page size: 216
+expect row book.pdf
+shot properties.bmp
+key Escape
+wait
+expect mode normal
+quit

@@ -65,7 +65,7 @@ ifeq ($(OS),Windows_NT)
 RES = $(BUILD)/pagemoth.res.o
 # A self-contained GUI executable: no console window, no MinGW DLLs.
 APP_LDFLAGS = -mwindows -static
-ALL_LIBS += -lstdc++
+ALL_LIBS += -lstdc++ -lcomdlg32 -lgdi32
 $(RES): data/windows/pagemoth.rc data/windows/pagemoth.manifest data/windows/pagemoth.ico VERSION
 	@mkdir -p $(BUILD)
 	windres -I data/windows -DVER_MAJOR=$(word 1,$(subst ., ,$(VERSION))) \

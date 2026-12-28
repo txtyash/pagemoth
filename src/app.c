@@ -791,6 +791,106 @@ static void fill_field(Doc *d, int page, Rect at)
 	edit_field_free(&f);
 }
 
+/* ---- printing and properties ---- */
+
+static uint8_t *page_image(void *user, int page, int maxw, int maxh, int *w, int *h)
+{
+	Doc *d = user;
+	fz_page *pg = NULL; fz_pixmap *pix = NULL;
+	uint8_t *out = NULL;
+	fz_var(pg); fz_var(pix); fz_var(out);
+	SDL_LockMutex(d->lock);
+	fz_try(main_ctx) {
+		pg = fz_load_page(main_ctx, d->fz, page);
+		fz_rect r = fz_bound_page(main_ctx, pg);
+		float k = MIN(maxw / MAX(r.x1 - r.x0, 1.f), maxh / MAX(r.y1 - r.y0, 1.f));
+		pix = fz_new_pixmap_from_page(main_ctx, pg, fz_scale(k, k), fz_device_bgr(main_ctx), 0);
+		*w = fz_pixmap_width(main_ctx, pix); *h = fz_pixmap_height(main_ctx, pix);
+		const uint8_t *s = fz_pixmap_samples(main_ctx, pix);
+		int stride = fz_pixmap_stride(main_ctx, pix);
+		out = xrealloc(NULL, (size_t)*w * (size_t)*h * 4);
+		for (int y = 0; y < *h; y++)
+			for (int x = 0; x < *w; x++) {
+				uint8_t *to = out + ((size_t)y * (size_t)*w + (size_t)x) * 4;
+				memcpy(to, s + (size_t)y * (size_t)stride + (size_t)x * 3, 3);
+				to[3] = 0;
+			}
+	}
+	fz_always(main_ctx) { fz_drop_pixmap(main_ctx, pix); fz_drop_page(main_ctx, pg); }
+	fz_catch(main_ctx) { fz_ignore_error(main_ctx); free(out); out = NULL; }
+	SDL_UnlockMutex(d->lock);
+	return out;
+}
+
+static void pages_typed(const char *pages)
+{
+	Doc *d = ready();
+	if (!d || d != asked_for.doc) return;
+	while (*pages == ' ') pages++;
+	if (strspn(pages, "0123456789-, ") != strlen(pages)) { app_toast("Pages are written like 1-3,5"); return; }
+	char error[256];
+	if (plat_print_file(d->path, pages, error, sizeof error)) app_toast("Sent to the printer");
+	else app_toast("Not printed: %s", error);
+}
+
+static void c_print(int n, char c)
+{
+	DOC;
+	SDL_LockMutex(d->lock);
+	bool allowed = fz_has_permission(main_ctx, d->fz, FZ_PERMISSION_PRINT);
+	SDL_UnlockMutex(d->lock);
+	if (!allowed) { app_toast("This document does not allow printing"); return; }
+	asked_for.doc = d;
+	if (plat_has_print_dialog()) {
+		char error[256];
+		if (script_active()) return; /* a test cannot answer the system's dialog */
+		if (plat_print_dialog(app.win, path_base(d->path), d->npages, page_image, d, error, sizeof error) < 0) app_toast("Not printed: %s", error);
+		return;
+	}
+	if (!d->pdf) { app_toast("Only PDF files can be printed here"); return; }
+	ui_ask("Pages to print, such as 1-3,5 (empty prints all)", "", pages_typed);
+}
+
+static void nothing_chosen(const char *text) { (void)text; }
+
+static void c_properties(int n, char c)
+{
+	DOC;
+	static const struct { const char *key, *label; } meta[] = {
+		{FZ_META_INFO_TITLE, "Title"}, {FZ_META_INFO_AUTHOR, "Author"}, {"info:Subject", "Subject"}, {"info:Keywords", "Keywords"},
+		{"info:Creator", "Made with"}, {"info:Producer", "PDF made by"}, {"info:CreationDate", "Created"}, {"info:ModDate", "Changed"},
+		{FZ_META_FORMAT, "Format"}, {FZ_META_ENCRYPTION, "Encryption"}};
+	char *rows[COUNT(meta) + 4];
+	int count = 0;
+	char line[PATH_CAP + 64], value[512];
+	SDL_LockMutex(d->lock);
+	for (int i = 0; i < COUNT(meta); i++) {
+		value[0] = 0;
+		fz_try(main_ctx) fz_lookup_metadata(main_ctx, d->fz, meta[i].key, value, sizeof value);
+		fz_catch(main_ctx) { fz_ignore_error(main_ctx); value[0] = 0; }
+		if (!*value || !strcmp(value, "None")) continue;
+		/* D:YYYYMMDD... reads better as a date */
+		if (!strncmp(value, "D:", 2) && strlen(value) >= 10)
+			SDL_snprintf(value, sizeof value, "%.4s-%.2s-%.2s", value + 2, value + 6, value + 8);
+		SDL_snprintf(line, sizeof line, "%s: %s", meta[i].label, value);
+		rows[count++] = xstrdup(line);
+	}
+	SDL_UnlockMutex(d->lock);
+	SDL_snprintf(line, sizeof line, "Pages: %d", d->npages);
+	rows[count++] = xstrdup(line);
+	const Page *p = &d->pages[view_page(d)];
+	SDL_snprintf(line, sizeof line, "Page size: %.0f \xc3\x97 %.0f mm", p->w * 25.4f / 72, p->h * 25.4f / 72);
+	rows[count++] = xstrdup(line);
+	SDL_snprintf(line, sizeof line, d->size < 1 << 20 ? "File size: %.0f KB" : "File size: %.1f MB", d->size < 1 << 20 ? d->size / 1024.0 : d->size / 1048576.0);
+	rows[count++] = xstrdup(line);
+	char tilde[PATH_CAP];
+	path_tilde(d->path, tilde, sizeof tilde);
+	SDL_snprintf(line, sizeof line, "File: %s", tilde);
+	rows[count++] = xstrdup(line);
+	ui_choose("Document properties", rows, count, nothing_chosen);
+	for (int i = 0; i < count; i++) free(rows[i]);
+}
+
 static void c_hints(int n, char c)
 {
 	DOC;
@@ -929,6 +1029,8 @@ const Command commands[] = {
 	{"close-tab", "Close tab", c_close_tab, G_FILE, true},
 	{"reopen-tab", "Reopen the closed tab", c_reopen, G_FILE, true},
 	{"reload", "Reload from disk", c_reload, G_FILE, true},
+	{"print", "Print", c_print, G_FILE, true},
+	{"properties", "Document properties", c_properties, G_FILE, true},
 	{"help", "Show all keys", c_help, G_FILE, true},
 	{"about", "About pagemoth", c_about, G_FILE, true},
 	{"minimize", "Minimize the window", c_minimize, G_FILE, true},
@@ -967,7 +1069,7 @@ static const char *const defaults[][2] = {
 	{"i", "invert"}, {"I", "photos"}, {"D", "two-pages"}, {"r", "rotate"}, {"<F11>", "fullscreen"}, {"<F9>", "toolbar"},
 	{"o", "open"}, {"<C-p>", "open"}, {"b", "tabs"}, {":", "commands"},
 	{"gt", "next-tab"}, {"<C-Tab>", "next-tab"}, {"gT", "previous-tab"}, {"<C-S-Tab>", "previous-tab"},
-	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"},
+	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"}, {"p", "print"}, {"gi", "properties"},
 	{"g?", "help"}, {"<F1>", "help"}, {"q", "quit"}, {"ZZ", "quit"}, {"<C-q>", "quit"},
 };
 

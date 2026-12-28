@@ -31,11 +31,14 @@ It also reads EPUB, CBZ and XPS.
 
 This is an early release (0.2). It has been stress-tested, but not yet used widely, so
 [bug reports](https://github.com/txtyash/pagemoth/issues) are very welcome. Pagemoth is a
-reader, not an editor. It does not yet have:
+reader, not an editor: it marks and fills in PDFs, but does not change their pages.
+It does not yet have:
 
-- highlights, notes or form filling
-- printing
+- drawing, signatures, or rearranging pages
 - SyncTeX
+
+Printing opens the system's dialog on Windows. On Linux and macOS it goes to the
+default printer through `lp` (CUPS), after asking which pages.
 
 ## Installing
 
@@ -126,6 +129,8 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `/ ? n N` | search |
 | `f` | follow a link by typing its letters |
 | `v V`, then motions, `y` | select and copy |
+| `H U S`, `M` | highlight, underline, strike out the selection; write a note on it |
+| `p`, `gi` | print, document properties |
 | `Ctrl-o Ctrl-i`, `ma 'a` | jump back and forward, set and use marks |
 | `s a c` | fit width, page, or text without margins |
 | `+ - zz` | zoom in, out, 100% |
@@ -133,6 +138,9 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `gt gT x X` | next and previous tab, close, reopen |
 | `F9`, `F11` | keep or hide the bar, fullscreen |
 | `F1` | all keys |
+
+Marks, notes and filled-in form fields (click one) are written into the PDF at once.
+Select marked text and press the same key to take the mark away.
 
 In the finder, type to filter, move with `Ctrl-j` and `Ctrl-k`, start with `~/` or `/`
 to browse folders, and press `Ctrl-x` to forget a file.

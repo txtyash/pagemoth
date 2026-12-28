@@ -307,6 +307,13 @@ static void changed(void)
 
 bool ui_find_is(int kind) { return app.mode == MODE_FINDER && fd.kind == kind; }
 
+bool ui_find_has(const char *text)
+{
+	for (int i = 0; app.mode == MODE_FINDER && i < fd.nshown; i++)
+		if (strstr(fd.items[fd.shown[i]].main, text)) return true;
+	return false;
+}
+
 void ui_find(int kind)
 {
 	fd.kind = kind;

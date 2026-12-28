@@ -37,6 +37,9 @@ isolate() {
 failed=0
 for script; do
 	name=$(basename "$script" .script)
+	# "#system NAME..." runs a script only where what it tests exists.
+	only=$(sed -n 's/^#system //p' "$script" | tr -d '\r')
+	case " ${only:-$(uname -s)} " in *" $(uname -s) "*) ;; *) continue ;; esac
 	dir=$out/$name
 	rm -rf "$dir"
 	mkdir -p "$dir/home"
@@ -47,8 +50,12 @@ for script; do
 	mkdir -p "$dir/home/state/pagemoth"
 	sed -n '/^#window /p' "$script" | tr -d '\r' >"$dir/home/state/pagemoth/history"
 	files=$(sed -n 's/^#open //p' "$script" | tr -d '\r')
+	# An lp of our own: it writes down what it was asked to print.
+	mkdir -p "$dir/bin"
+	printf '#!/bin/sh\necho "$@" >>"%s/printed"\n' "$dir" >"$dir/bin/lp"
+	chmod +x "$dir/bin/lp"
 	# shellcheck disable=SC2086
-	if (cd "$dir" && isolate "$dir/home" &&
+	if (cd "$dir" && isolate "$dir/home" && export PATH="$dir/bin:$PATH" &&
 		eval "$limit $wrap \"\$app\" --theme light --script test.script $files") >"$dir/log" 2>&1; then
 		echo "ok   $name"
 	else
