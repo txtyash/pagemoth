@@ -21,6 +21,7 @@ add any without being asked.
     src/gfx.c       OpenGL, shaders (including the glass), text
     src/view.c      camera, scrolling, zoom, page layout
     src/doc.c       MuPDF workers, caches, page text
+    src/edit.c      marks, notes, form fields, saving the PDF
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, fuzz/

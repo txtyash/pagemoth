@@ -68,6 +68,17 @@ sleep 500
 down
 up
 sleep 900
+# or highlight it, and it is saved in the file
+glide 0.14 0.55
+down
+glide 0.62 0.585
+up
+sleep 400
+glide highlight
+sleep 500
+down
+up
+sleep 1500
 # search
 key /
 sleep 500
