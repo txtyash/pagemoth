@@ -1,0 +1,5 @@
+# Pagemoth opens the files its user names, on the command line, in the config or
+# in a test script. That is what a reader is for, not a path injection.
+query-filters:
+  - exclude:
+      id: cpp/path-injection

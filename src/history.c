@@ -265,7 +265,7 @@ void hist_save(void)
 	}
 	if (n) qsort(disk, (size_t)n, sizeof *disk, newest);
 
-	FILE *f = fopen(tmp, "w");
+	FILE *f = plat_create(tmp, "w");
 	if (f) {
 		if (hist_win_w > 0) fprintf(f, "#window %d %d\n", hist_win_w, hist_win_h);
 		if (ui.bar >= 0) fprintf(f, "#bar %d\n", ui.bar);

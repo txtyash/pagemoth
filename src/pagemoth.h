@@ -80,6 +80,7 @@ bool plat_is_file(const char *path); /* an ordinary file: not a folder, pipe or 
 bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir);
 int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
+FILE *plat_create(const char *path, const char *mode); /* to write: a new file is the user's alone */
 bool plat_replace(const char *from, const char *to); /* rename over an existing file */
 void plat_copy_mode(const char *from, const char *to); /* who may read and write it */
 bool plat_temp_beside(const char *path, char *out, size_t cap); /* a new, empty, private file in its folder */

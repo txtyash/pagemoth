@@ -121,7 +121,6 @@ void pages_draw(float a, bool *busy)
 		b.y1 = floorf(vh - edge - (app.bar == BAR_BOTTOM ? bar : 0));
 		b.y0 = floorf(b.y1 - ph);
 		if (app.bar == BAR_TOP) { b.y0 = floorf(edge + bar); b.y1 = floorf(b.y0 + ph); }
-		w = pw; x0 = b.x0; y0 = b.y0;
 	} else gfx_rect((Rect){0, 0, (float)vw, (float)vh}, 0, with_alpha(0x000000ff, (app.dark > .5f ? .3f : .12f) * a));
 	bounds = b;
 	w_glass(b, 22 * u, a, GLASS_SHEET);

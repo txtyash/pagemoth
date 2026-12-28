@@ -239,6 +239,9 @@ bool plat_replace(const char *from, const char *to)
 /* Lock handles are kept in a tiny table so they fit the int the callers use. */
 static HANDLE locks[4];
 
+/* Windows gives a new file the folder's permissions, and the user's folders are their own. */
+FILE *plat_create(const char *path, const char *mode) { return fopen(path, mode); }
+
 int plat_lock(const char *path)
 {
 	for (int i = 0; i < COUNT(locks); i++) if (!locks[i]) {
@@ -355,6 +358,14 @@ int plat_lock(const char *path)
 }
 
 void plat_unlock(int fd) { if (fd >= 0) close(fd); }
+
+FILE *plat_create(const char *path, const char *mode)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	FILE *f = fd >= 0 ? fdopen(fd, mode) : NULL;
+	if (!f && fd >= 0) close(fd);
+	return f;
+}
 
 const char *plat_home(void) { return getenv("HOME"); }
 bool plat_is_absolute(const char *path) { return path[0] == '/'; }

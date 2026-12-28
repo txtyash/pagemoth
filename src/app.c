@@ -443,10 +443,10 @@ void app_message(Msg *m)
 #define APP (void)n; (void)c
 static float line_px(void) { return 70 * dpi / cfg.ui_scale * cfg.scroll_speed; }
 
-static void c_down(int n, char c) { DOC; view_scroll(d, 0, line_px() * N, false); show_pill(); }
-static void c_up(int n, char c) { DOC; view_scroll(d, 0, -line_px() * N, false); show_pill(); }
-static void c_left(int n, char c) { DOC; view_scroll(d, -line_px() * N, 0, false); }
-static void c_right(int n, char c) { DOC; view_scroll(d, line_px() * N, 0, false); }
+static void c_down(int n, char c) { DOC; view_scroll(d, 0, (double)line_px() * N, false); show_pill(); }
+static void c_up(int n, char c) { DOC; view_scroll(d, 0, -(double)line_px() * N, false); show_pill(); }
+static void c_left(int n, char c) { DOC; view_scroll(d, -(double)line_px() * N, 0, false); }
+static void c_right(int n, char c) { DOC; view_scroll(d, (double)line_px() * N, 0, false); }
 static void c_half_down(int n, char c) { DOC; view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
 static void c_half_up(int n, char c) { DOC; view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
 static void c_full_down(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }

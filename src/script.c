@@ -293,7 +293,7 @@ static void run(char *s)
 		later(e);
 	} else if (!strcmp(s, "record")) {
 		if (film) fclose(film);
-		film = fopen(args, "wb");
+		film = plat_create(args, "wb");
 		if (!film) fail("cannot write", args);
 		film_next = vclock;
 	} else if (!strcmp(s, "glide")) {
@@ -339,7 +339,7 @@ static void run(char *s)
 		else app_forward(cur_doc()->path, plat_realpath(file + 1, path) ? path : file + 1, line);
 	}
 	else if (!strcmp(s, "spoil")) { /* as another program would, mid-write */
-		FILE *f = cur_doc() ? fopen(cur_doc()->path, "wb") : NULL;
+		FILE *f = cur_doc() ? plat_create(cur_doc()->path, "wb") : NULL;
 		if (f) { fputs("half written", f); fclose(f); } else fail("cannot spoil", "");
 	}
 	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);

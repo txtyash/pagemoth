@@ -32,6 +32,7 @@ jobs:
           languages: c-cpp
           build-mode: manual
           queries: security-extended
+          config-file: .github/codeql.yml
       - run: make -j4 BUNDLED=1
       - uses: github/codeql-action/analyze@v4
         id: analyze
