@@ -34,3 +34,15 @@ jobs:
           queries: security-extended
       - run: make -j4 BUNDLED=1
       - uses: github/codeql-action/analyze@v4
+        id: analyze
+        with:
+          output: build/codeql
+      # The Security tab holds the alerts; the log says them too.
+      - name: Findings
+        env:
+          SARIF: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          jq -r '.runs[].results[] | .locations[0].physicalLocation as $at |
+            "\(.ruleId)  \($at.artifactLocation.uri):\($at.region.startLine)  \(.message.text | gsub("\n"; " "))"' "$SARIF"/*.sarif |
+            tee findings.txt
+          echo "$(wc -l <findings.txt) findings"

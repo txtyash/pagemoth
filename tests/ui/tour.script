@@ -9,6 +9,14 @@ press tutorial
 wait
 expect tour 1
 shot tour.bmp
+# what a selection offers is over the card, never under it
+drag 0.3 0.21 0.55 0.21
+wait
+expect clear copy
+expect clear highlight
+shot tour-selection.bmp
+key Escape
+wait
 # something else does not count
 key S-G
 wait

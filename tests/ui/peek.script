@@ -50,4 +50,16 @@ expect mode pages
 click 0.05 0.2
 wait
 expect mode normal
+# the menu takes the place of the peek
+move 0.5 0.99
+wait
+hover page
+sleep 600
+wait
+expect mode pages
+hover menu
+sleep 300
+wait
+expect mode normal
+expect menu 1
 quit

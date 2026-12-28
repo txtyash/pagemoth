@@ -958,6 +958,7 @@ void ui_pointer(float x, float y)
 	if (tab != tab_hot) { tab_hot = tab; app.dirty = true; }
 	bool on_button = a_tool > .5f && rect_has(menu.button, x, y);
 	if (!on_button) menu.held_off = false;
+	else if (pages_peeking()) app_peek_pages(false); /* the menu takes the peek's place */
 	if (on_button && !menu.held_off) {
 		if (!menu.hover) app.dirty = true;
 		menu.hover = true;
@@ -1800,6 +1801,9 @@ void ui_draw(double now, bool *busy)
 	gfx_backdrop(14 * u, 2);
 	/* What is read at the top moves down when the bar or the search is there. */
 	float below = EDGE + MAX(app.bar == BAR_TOP ? a_tool * (BAR_H + 6 * u) : 0, a_search * (BAR_H + 6 * u));
+	/* The tour's card is under the chips and buttons that come and go: they are
+	 * what is being done, and must not be covered. */
+	float tour_end = draw_tour(below, d) + (app.tour ? 4 * u : 0);
 	if (live) {
 		draw_hints(d);
 		draw_scrollbar(d);
@@ -1809,7 +1813,7 @@ void ui_draw(double now, bool *busy)
 		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
 	}
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
-	below = draw_tour(below, d) + (app.tour ? 4 * u : 0); /* what else is read up there moves down */
+	below = tour_end; /* what else is read up there moves down */
 	if (a_link > .01f && app.hover_uri[0]) {
 		float size = 12 * u, w = MIN(gfx_text_width(FONT_REGULAR, size, app.hover_uri), vw * .6f), h = 30 * u;
 		Rect r = {EDGE, floorf(below), EDGE + w + 26 * u, floorf(below) + h};
