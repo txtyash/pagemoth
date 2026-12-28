@@ -72,11 +72,40 @@ def build(pages, outline=True):
     return bytes(out)
 
 
+def form():
+    """One page with a line of text, a text field, a tick box and a list."""
+    text = b"BT /R 14 Tf 72 720 Td (Please fill in this form about queues) Tj ET"
+    box = b"0 0 m 16 16 l 16 0 m 0 16 l S"
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R] /DR << /Font << /Helv 5 0 R >> >> /DA (/Helv 12 Tf 0 g) >> >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [6 0 R 7 0 R 8 0 R] /Resources << /Font << /R 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 640 372 670] /F 4 /P 3 0 R /DA (/Helv 12 Tf 0 g) /MK << /BC [0 0 0] >> >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Off /AS /Off /Rect [72 590 102 620] /F 4 /P 3 0 R /MK << /BC [0 0 0] >> /AP << /N << /Yes 9 0 R /Off 10 0 R >> >> >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (colour) /Opt [(Red) (Green) (Blue)] /Rect [72 540 222 570] /F 4 /P 3 0 R /DA (/Helv 12 Tf 0 g) /MK << /BC [0 0 0] >> >>",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Length %d >>\nstream\n" % len(box) + box + b"\nendstream",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 16 16] /Length 0 >>\nstream\n\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = []
+    for i, body in enumerate(objs):
+        offsets.append(len(out))
+        out += f"{i + 1} 0 obj\n".encode() + body + b"\nendobj\n"
+    start = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode()
+    return bytes(out)
+
+
 if __name__ == "__main__":
     where = pathlib.Path(sys.argv[1])
     where.mkdir(parents=True, exist_ok=True)
     (where / "book.pdf").write_bytes(build(12))
     (where / "notes.pdf").write_bytes(build(3, outline=False))
+    (where / "form.pdf").write_bytes(form())
     (where / "a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf").write_bytes(build(2))
     (where / "many").mkdir(exist_ok=True)
     for i in range(30):

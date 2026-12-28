@@ -1,0 +1,34 @@
+# Filling in a form: a text field, a tick box and a list, saved in the file.
+#window 900 900
+#config fit = page
+#open docs/form.pdf
+wait
+expect saved-fields 0
+click 0.4 0.16
+wait
+expect mode finder
+text Ada Lovelace
+wait
+press save
+wait
+expect saved-fields 1
+click 0.24 0.22
+wait
+expect saved-fields 2
+click 0.31 0.278
+wait
+expect mode finder
+shot choices.bmp
+key Down
+key Return
+wait
+expect saved-fields 3
+shot filled.bmp
+# Esc leaves a field as it was
+click 0.4 0.16
+wait
+text nothing
+key Escape
+wait
+expect saved-fields 3
+quit

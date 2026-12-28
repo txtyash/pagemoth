@@ -188,6 +188,17 @@ static void add_disk(int from)
 		if (!nknown || !bsearch(&disk[i], known, (size_t)nknown, sizeof *known, by_text)) add_file(disk[i], NULL);
 }
 
+/* What ui_ask() and ui_choose() were given. */
+static char ask_hint[128];
+static char **asked; static int nasked;
+static Answer answer;
+
+static void asked_clear(void)
+{
+	for (int i = 0; i < nasked; i++) free(asked[i]);
+	free(asked); asked = NULL; nasked = 0;
+}
+
 static void fill(void)
 {
 	items_clear();
@@ -220,6 +231,9 @@ static void fill(void)
 		}
 		break;
 	}
+	case FIND_CHOICE:
+		for (int i = 0; i < nasked; i++) item_add(asked[i], "", "", asked[i], i);
+		break;
 	case FIND_COMMANDS:
 		for (int i = 0; i < ncommands; i++) if (commands[i].palette)
 			item_add(commands[i].help, "", binds_for(&commands[i], keys, sizeof keys), commands[i].help, i)->match2 = xstrdup(commands[i].name);
@@ -273,6 +287,7 @@ static void filter(bool keep_sel)
 /* A query that starts like a path browses that folder instead. */
 static void changed(void)
 {
+	if (fd.kind == FIND_INPUT) { app.dirty = true; return; }
 	if (fd.in.buf[0] && fd.in.buf[1] == ':') /* C:\Users\... as Windows writes it */
 		for (char *c = fd.in.buf; *c; c++) if (*c == '\\') *c = '/';
 	bool path = fd.kind == FIND_FILES && (plat_is_absolute(fd.in.buf) || !strncmp(fd.in.buf, "~/", 2));
@@ -314,6 +329,24 @@ void ui_find(int kind)
 	app.dirty = true;
 }
 
+void ui_ask(const char *hint, const char *value, Answer done)
+{
+	SDL_strlcpy(ask_hint, hint, sizeof ask_hint);
+	answer = done;
+	ui_find(FIND_INPUT);
+	field_set(&fd.in, value);
+}
+
+void ui_choose(const char *hint, char *const *options, int n, Answer done)
+{
+	SDL_strlcpy(ask_hint, hint, sizeof ask_hint);
+	answer = done;
+	asked_clear();
+	asked = xcalloc((size_t)MAX(n, 1), sizeof *asked);
+	for (int i = 0; i < n; i++) asked[nasked++] = xstrdup(options[i]);
+	ui_find(FIND_CHOICE);
+}
+
 void ui_find_close(void)
 {
 	app.mode = MODE_NORMAL;
@@ -346,6 +379,14 @@ static void accept(void)
 	Item *it = fd.nshown ? &fd.items[fd.shown[fd.sel]] : NULL;
 	char *q = fd.in.buf, path[PATH_CAP * 2];
 	switch (fd.kind) {
+	case FIND_INPUT: case FIND_CHOICE: {
+		if (fd.kind == FIND_CHOICE && !it) return;
+		char *text = xstrdup(fd.kind == FIND_CHOICE ? it->main : q);
+		ui_find_close();
+		answer(text);
+		free(text);
+		return;
+	}
 	case FIND_PASSWORD:
 		if (d && d->state == DOC_LOCKED) {
 			Doc *n = doc_open(d->path, q, NULL); /* try again with the password */
@@ -492,7 +533,7 @@ void ui_find_text(const char *s) { if (field_text(&fd.in, s)) changed(); }
 
 static Rect find_box(void)
 {
-	float w = MIN(700 * u, vw - 24 * u), h = HEAD + (fd.kind == FIND_PASSWORD ? 0 : rows_visible() * ROW + (rows_visible() ? 8 * u : 0));
+	float w = MIN(700 * u, vw - 24 * u), h = HEAD + (fd.kind == FIND_PASSWORD || fd.kind == FIND_INPUT ? 0 : rows_visible() * ROW + (rows_visible() ? 8 * u : 0));
 	float x = floorf((vw - w) / 2), y = floorf(EDGE);
 	return (Rect){x, y, x + w, y + h};
 }
@@ -613,11 +654,16 @@ static void draw_find(void)
 		w_button("unlock", go, -1, "Unlock", true, live ? a : 0, act_unlock, 0);
 		right = go.x0 - 8 * u;
 	}
+	if (fd.kind == FIND_INPUT) {
+		Rect go = {right - 72 * u, close.y0, right, close.y1};
+		w_button("save", go, -1, "Save", true, live ? a : 0, act_unlock, 0);
+		right = go.x0 - 8 * u;
+	}
 	char count[64] = "";
-	if (fd.kind != FIND_PASSWORD) SDL_snprintf(count, sizeof count, "%d%s", fd.nfound, fd.kind == FIND_FILES && !disk_done && !fd.in_dir ? " \xe2\x80\xa6" : "");
+	if (fd.kind != FIND_PASSWORD && fd.kind != FIND_INPUT) SDL_snprintf(count, sizeof count, "%d%s", fd.nfound, fd.kind == FIND_FILES && !disk_done && !fd.in_dir ? " \xe2\x80\xa6" : "");
 	float cw = gfx_text_width(FONT_REGULAR, 12 * u, count);
 	gfx_text(FONT_REGULAR, 12 * u, right - cw, base, with_alpha(theme.faint, a), count);
-	draw_field(&fd.in, b.x0 + 20 * u, base, right - cw - 12 * u - b.x0 - 20 * u, size, fd.kind == FIND_PASSWORD, a, hints[fd.kind]);
+	draw_field(&fd.in, b.x0 + 20 * u, base, right - cw - 12 * u - b.x0 - 20 * u, size, fd.kind == FIND_PASSWORD, a, fd.kind >= FIND_INPUT ? ask_hint : hints[fd.kind]);
 	int n = rows_visible();
 	if (!n) return;
 	gfx_rect((Rect){b.x0 + 14 * u, b.y0 + HEAD - u, b.x1 - 14 * u, b.y0 + HEAD}, 0, with_alpha(theme.border, a));
@@ -658,6 +704,7 @@ void ui_hints_build(Doc *d)
 		const Page *p = &d->pages[i];
 		if (!p->nlinks) continue;
 		for (int j = 0; j < p->nlinks && nhints < k * k; j++) {
+			if (p->links[j].page < LINK_WEB) continue;
 			Rect r = view_to_px(d, i, p->links[j].r);
 			r.y0 += off; r.y1 += off;
 			if (r.y1 < 4 * u || r.y0 > vh - 4 * u || r.x1 < 0 || r.x0 > vw) continue;
@@ -1204,6 +1251,8 @@ static float chip(float right, float top, const char *s, int font, int kind, flo
 }
 
 static void act_copy(int unused) { (void)unused; cmd_run(cmd_find("copy"), 0, 0); }
+static void act_highlight(int unused) { (void)unused; cmd_run(cmd_find("highlight"), 0, 0); }
+static void act_note(int unused) { (void)unused; cmd_run(cmd_find("note"), 0, 0); }
 
 static int hit_number(const Doc *d)
 {
@@ -1234,7 +1283,12 @@ static void draw_copy(const Doc *d)
 {
 	if (!d->has_sel || (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL)) return;
 	const PageText *t = d->pages[d->sel_b.page].text;
-	float w = gfx_text_width(FONT_BOLD, 12 * u, "Copy") + 24 * u, h = 30 * u;
+	static const struct { const char *name, *label; Action fn; } all[] = {
+		{"highlight", "Highlight", act_highlight}, {"copy", "Copy", act_copy}, {"note", "Note", act_note}};
+	/* only a PDF can be marked: other documents just get Copy, the middle one */
+	int first = d->pdf ? 0 : 1, last = d->pdf ? 2 : 1;
+	float cw[3], w = -8 * u, h = 30 * u;
+	for (int i = first; i <= last; i++) w += (cw[i] = gfx_text_width(FONT_BOLD, 12 * u, all[i].label) + 24 * u) + 8 * u;
 	float x = (vw - w) / 2, y = EDGE;
 	if (t && d->sel_b.ch < t->n) {
 		Rect r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
@@ -1247,7 +1301,8 @@ static void draw_copy(const Doc *d)
 	float lo = EDGE + (app.bar == BAR_LEFT ? side : 0), hi = vw - w - EDGE - (app.bar == BAR_RIGHT ? side : 0);
 	x = CLAMP(x, lo, MAX(lo, hi));
 	y = CLAMP(y, EDGE, MAX(EDGE, vh - h - EDGE - reserved()));
-	chip(x + w, y, "Copy", FONT_BOLD, GLASS_BAR, 1, "copy", act_copy);
+	float right = x + w;
+	for (int i = last; i >= first; i--) right = chip(right, y, all[i].label, FONT_BOLD, GLASS_BAR, 1, all[i].name, all[i].fn);
 }
 
 static void draw_status(Doc *d)
@@ -1465,6 +1520,7 @@ void ui_draw(double now, bool *busy)
 void ui_quit(void)
 {
 	items_clear(); free(fd.items); free(fd.shown);
+	asked_clear();
 	free(known);
 	hints_clear(); free(hints);
 	for (int i = 0; i < ndisk; i++) free(disk[i]);

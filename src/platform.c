@@ -142,6 +142,8 @@ bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
 	return true;
 }
 
+void plat_copy_mode(const char *from, const char *to) { (void)from; (void)to; } /* the folder's rules apply */
+
 bool plat_replace(const char *from, const char *to)
 {
 	return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
@@ -258,6 +260,12 @@ void plat_unlock(int fd) { if (fd >= 0) close(fd); }
 const char *plat_home(void) { return getenv("HOME"); }
 bool plat_is_absolute(const char *path) { return path[0] == '/'; }
 bool plat_replace(const char *from, const char *to) { return rename(from, to) == 0; }
+
+void plat_copy_mode(const char *from, const char *to)
+{
+	struct stat st;
+	if (!stat(from, &st)) chmod(to, st.st_mode & 0777);
+}
 
 #ifdef __APPLE__
 static bool own_path(char *out, size_t cap) { uint32_t n = (uint32_t)cap; return !_NSGetExecutablePath(out, &n); }

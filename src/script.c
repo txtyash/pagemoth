@@ -21,7 +21,7 @@
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect window WxH, page|past-page|tabs|hits N, expect mode|button|no-button NAME,
+ *   expect window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -113,6 +113,31 @@ static const char *mode_name(void)
 	return names[app.mode];
 }
 
+/* Read from the file itself, not from the program's idea of it: marks on the
+ * first page, or form fields there that have been filled in or ticked. */
+static long count_saved(const Doc *d, bool marks)
+{
+	long n = -1;
+	fz_document *fz = NULL; pdf_page *pg = NULL;
+	fz_var(fz); fz_var(pg); fz_var(n);
+	if (!d) return n;
+	fz_try(main_ctx) {
+		fz = fz_open_document(main_ctx, d->path);
+		pdf_document *pdf = pdf_document_from_fz_document(main_ctx, fz);
+		pg = pdf_load_page(main_ctx, pdf, 0);
+		n = 0;
+		for (pdf_annot *a = pdf_first_annot(main_ctx, pg); marks && a; a = pdf_next_annot(main_ctx, a))
+			n += pdf_annot_has_quad_points(main_ctx, a);
+		for (pdf_annot *w = pdf_first_widget(main_ctx, pg); !marks && w; w = pdf_next_widget(main_ctx, w)) {
+			const char *v = pdf_annot_field_value(main_ctx, w);
+			n += *v && strcmp(v, "Off");
+		}
+	}
+	fz_always(main_ctx) { fz_drop_page(main_ctx, (fz_page *)pg); fz_drop_document(main_ctx, fz); }
+	fz_catch(main_ctx) { fz_ignore_error(main_ctx); n = -1; }
+	return n;
+}
+
 static void expect(char *args)
 {
 	char *what = strtok(args, " "), *value = strtok(NULL, " ");
@@ -154,6 +179,7 @@ static void expect(char *args)
 	}
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
+	else if (!strcmp(what, "saved-marks") || !strcmp(what, "saved-fields")) got = count_saved(d, what[6] == 'm');
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;
 	else if (!strcmp(what, "menu")) got = ui_menu_open();
 	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }

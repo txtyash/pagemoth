@@ -242,7 +242,7 @@ void app_focus(int i)
 	stop_selecting();
 	if (!app.ndocs) { app.cur = 0; app.hover_uri[0] = 0; update_title(); app.dirty = true; return; }
 	if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
-	if (ui_find_is(FIND_TOC)) ui_find_close(); /* it lists the other document */
+	if (ui_find_is(FIND_TOC) || ui_find_is(FIND_INPUT) || ui_find_is(FIND_CHOICE)) ui_find_close(); /* about the other one */
 	app.cur = CLAMP(i, 0, app.ndocs - 1);
 	Doc *d = cur_doc();
 	if (d->placed) view_resize(d);
@@ -337,9 +337,9 @@ static void swap_reloaded(Doc *n)
 		if (i == app.cur) {
 			if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
 			app.hover_uri[0] = 0;
-			if (ui_find_is(FIND_TOC)) ui_find_close();
+			if (ui_find_is(FIND_TOC) || ui_find_is(FIND_INPUT) || ui_find_is(FIND_CHOICE)) ui_find_close();
 			if (searched) { app.search_from = view_pos(n); app_search(app.query); app.search_jump = false; }
-			app_toast("Reloaded");
+			app_toast("%s", old->saved ? old->saved : "Reloaded");
 		}
 		n->replaces = NULL;
 		doc_close(old);
@@ -649,6 +649,148 @@ static void c_search_selection(int n, char c)
 	free(s);
 }
 
+/* ---- changing the document ---- */
+
+/* NULL, with the reason shown, when this document cannot be written to. */
+static pdf_document *editable(Doc *d, fz_permission need)
+{
+	if (d->saved) return NULL; /* the last change is still being read back */
+	SDL_LockMutex(d->lock);
+	pdf_document *pdf = pdf_document_from_fz_document(main_ctx, d->fz);
+	bool allowed = pdf && fz_has_permission(main_ctx, d->fz, need);
+	SDL_UnlockMutex(d->lock);
+	int64_t mtime, size;
+	if (!pdf) app_toast("Only PDF files can be changed");
+	else if (!allowed) app_toast("This document does not allow changes");
+	else if (!plat_stat(d->path, &mtime, &size, NULL) || mtime != d->mtime || size != d->size) app_toast("The file changed on disk: try again");
+	else return pdf;
+	return NULL;
+}
+
+/* Writes the change and reads the file back, which shows it. */
+static void save_edit(Doc *d, pdf_document *pdf, bool changed, const char *done)
+{
+	char error[256] = "it could not be changed";
+	SDL_LockMutex(d->lock);
+	bool ok = changed && edit_save(main_ctx, pdf, d->path, error, sizeof error);
+	SDL_UnlockMutex(d->lock);
+	if (!ok) app_toast("Not saved: %s", error);
+	d->saved = ok ? done : "Not saved";
+	plat_stat(d->path, &d->mtime, &d->size, NULL);
+	d->has_sel = false;
+	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+	Doc *n = doc_open(d->path, d->password, d); /* even after a failure: drop the change */
+	doc_unref(n, main_ctx);
+}
+
+/* The rects of the selection on one page, one per line. */
+static int sel_on_page(const Doc *d, int page, TextPos lo, TextPos hi, Rect *out, int cap)
+{
+	const PageText *t = d->pages[page].text;
+	if (!t) return 0;
+	return sel_rects(t, page == lo.page ? lo.ch : 0, page == hi.page ? hi.ch : t->n - 1, out, cap);
+}
+
+#define MARK_LINES 256
+static bool selection_marked(Doc *d, int kind)
+{
+	TextPos lo, hi;
+	sel_range(d, &lo, &hi);
+	bool found = false;
+	SDL_LockMutex(d->lock);
+	pdf_document *pdf = pdf_document_from_fz_document(main_ctx, d->fz);
+	for (int p = lo.page; pdf && p <= hi.page && !found; p++) {
+		Rect r[MARK_LINES];
+		int n = sel_on_page(d, p, lo, hi, r, MARK_LINES);
+		found = n && edit_marked(main_ctx, pdf, p, r, n, kind);
+	}
+	SDL_UnlockMutex(d->lock);
+	return found;
+}
+
+/* Marks the selection, takes the mark away again, or puts a note on it. */
+static void mark_selection(Doc *d, int kind, const char *note)
+{
+	if (!d->has_sel) { app_toast("Select some text first"); return; }
+	pdf_document *pdf = editable(d, FZ_PERMISSION_ANNOTATE);
+	if (!pdf) return;
+	bool remove = !note && selection_marked(d, kind), ok = true;
+	TextPos lo, hi;
+	sel_range(d, &lo, &hi);
+	SDL_LockMutex(d->lock);
+	for (int p = lo.page; p <= hi.page; p++) {
+		Rect r[MARK_LINES];
+		int n = sel_on_page(d, p, lo, hi, r, MARK_LINES);
+		ok &= edit_mark(main_ctx, pdf, p, r, n, kind, remove, note && p == lo.page ? note : NULL);
+	}
+	SDL_UnlockMutex(d->lock);
+	save_edit(d, pdf, ok, note ? "Note saved" : remove ? "Mark removed" : "Marked and saved");
+}
+
+static void c_highlight(int n, char c) { DOC; mark_selection(d, MARK_HIGHLIGHT, NULL); }
+static void c_underline(int n, char c) { DOC; mark_selection(d, MARK_UNDERLINE, NULL); }
+static void c_strike(int n, char c) { DOC; mark_selection(d, MARK_STRIKE, NULL); }
+
+/* What a question was asked about, while the reader types the answer. */
+static struct { Doc *doc; int page; float x, y; TextPos a, b; bool lines; } asked_for;
+
+static void note_typed(const char *text)
+{
+	Doc *d = ready();
+	if (!d || d != asked_for.doc) return;
+	d->sel_a = asked_for.a; d->sel_b = asked_for.b; d->sel_lines = asked_for.lines;
+	d->has_sel = true;
+	mark_selection(d, MARK_HIGHLIGHT, text);
+}
+
+static void c_note(int n, char c)
+{
+	DOC;
+	if (!d->has_sel) { app_toast("Select some text first"); return; }
+	if (!editable(d, FZ_PERMISSION_ANNOTATE)) return;
+	TextPos lo, hi;
+	sel_range(d, &lo, &hi);
+	Rect r[MARK_LINES];
+	int count = sel_on_page(d, lo.page, lo, hi, r, MARK_LINES);
+	SDL_LockMutex(d->lock);
+	char *old = edit_note(main_ctx, pdf_document_from_fz_document(main_ctx, d->fz), lo.page, r, count);
+	SDL_UnlockMutex(d->lock);
+	asked_for.doc = d; asked_for.a = d->sel_a; asked_for.b = d->sel_b; asked_for.lines = d->sel_lines;
+	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
+	ui_ask("Note on the selection", old ? old : "", note_typed);
+	free(old);
+}
+
+static void field_typed(const char *text)
+{
+	Doc *d = ready();
+	if (!d || d != asked_for.doc) return;
+	pdf_document *pdf = editable(d, FZ_PERMISSION_FORM);
+	if (!pdf) return;
+	SDL_LockMutex(d->lock);
+	bool ok = edit_field_set(main_ctx, pdf, asked_for.page, asked_for.x, asked_for.y, text);
+	SDL_UnlockMutex(d->lock);
+	save_edit(d, pdf, ok, "Filled in and saved");
+}
+
+/* A click on a form field: a box is ticked, the others ask for their value. */
+static void fill_field(Doc *d, int page, Rect at)
+{
+	pdf_document *pdf = editable(d, FZ_PERMISSION_FORM);
+	if (!pdf) return;
+	float x = (at.x0 + at.x1) / 2, y = (at.y0 + at.y1) / 2;
+	Field_info f;
+	SDL_LockMutex(d->lock);
+	bool found = edit_field(main_ctx, pdf, page, x, y, &f);
+	SDL_UnlockMutex(d->lock);
+	if (!found) return;
+	asked_for.doc = d; asked_for.page = page; asked_for.x = x; asked_for.y = y;
+	if (f.kind == FIELD_TOGGLE) field_typed("");
+	else if (f.kind == FIELD_TEXT) ui_ask("Fill in the field", f.value, field_typed);
+	else ui_choose("Choose", f.options, f.noptions, field_typed);
+	edit_field_free(&f);
+}
+
 static void c_hints(int n, char c)
 {
 	DOC;
@@ -747,6 +889,10 @@ const Command commands[] = {
 	{"select", "Select text with Vim motions", c_visual, G_FIND, true},
 	{"select-lines", "Select whole lines", c_visual_line, G_FIND, true},
 	{"copy", "Copy the selection", c_copy, G_FIND, true},
+	{"highlight", "Highlight the selection, or take it away", c_highlight, G_FIND, true},
+	{"underline", "Underline the selection", c_underline, G_FIND, true},
+	{"strike-out", "Strike out the selection", c_strike, G_FIND, true},
+	{"note", "Write a note on the selection", c_note, G_FIND, true},
 	{"search-selection", "Search for the selection", c_search_selection, G_FIND, false},
 	{"zoom-in", "Zoom in", c_zoom_in, G_VIEW, true},
 	{"zoom-out", "Zoom out", c_zoom_out, G_VIEW, true},
@@ -814,7 +960,7 @@ static const char *const defaults[][2] = {
 	{"<C-o>", "back"}, {"<A-Left>", "back"}, {"<BS>", "back"}, {"<C-i>", "forward"}, {"<Tab>", "forward"}, {"<A-Right>", "forward"},
 	{"m{a-z}", "mark"}, {"'{a-z}", "go-to-mark"}, {"`{a-z}", "go-to-mark"}, {"f", "follow-link"},
 	{"/", "search"}, {"?", "search-back"}, {"n", "next-match"}, {"N", "previous-match"}, {"<Esc>", "clear"},
-	{"v", "select"}, {"V", "select-lines"}, {"y", "copy"}, {"<C-c>", "copy"}, {"*", "search-selection"},
+	{"v", "select"}, {"V", "select-lines"}, {"y", "copy"}, {"<C-c>", "copy"}, {"H", "highlight"}, {"U", "underline"}, {"S", "strike-out"}, {"M", "note"}, {"*", "search-selection"},
 	{"+", "zoom-in"}, {"=", "zoom-in"}, {"<C-=>", "zoom-in"}, {"<C-+>", "zoom-in"}, {"zi", "zoom-in"},
 	{"-", "zoom-out"}, {"<C-->", "zoom-out"}, {"zo", "zoom-out"}, {"zz", "zoom-reset"}, {"<C-0>", "zoom-reset"},
 	{"s", "fit-width"}, {"zw", "fit-width"}, {"a", "fit-page"}, {"zp", "fit-page"}, {"c", "fit-text"}, {"zc", "fit-text"},
@@ -957,6 +1103,8 @@ static bool visual_key(Doc *d, const char *tok, bool plain)
 
 static void follow(Doc *d, const Link *l)
 {
+	if (l->page == LINK_MARK) { app_toast("%s", l->uri); app.toast_until += 4; return; }
+	if (l->page == LINK_FIELD) return; /* clicked, not followed: see mouse_up */
 	if (l->page >= 0) {
 		const Page *p = &d->pages[l->page];
 		view_push_jump(d);
@@ -1162,7 +1310,7 @@ static void mouse_move(float x, float y, bool finger)
 		return;
 	}
 	const Link *l = over < 0 ? link_at(d, x, y) : NULL;
-	const char *uri = l && l->page < 0 ? l->uri : "";
+	const char *uri = l && (l->page == LINK_WEB || l->page == LINK_MARK) ? l->uri : "";
 	if (strncmp(uri, app.hover_uri, sizeof app.hover_uri - 1)) { SDL_strlcpy(app.hover_uri, uri, sizeof app.hover_uri); app.dirty = true; }
 	TextPos t;
 	if (l || over > 0) set_cursor(SDL_SYSTEM_CURSOR_POINTER);
@@ -1264,8 +1412,10 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	if (!d) return;
 	if (selected) { char *s = sel_copy(d); SDL_SetPrimarySelectionText(s); free(s); }
 	if (click) {
+		int page; float px, py;
 		const Link *l = link_at(d, x, y);
-		if (l) follow(d, l);
+		if (l && l->page == LINK_FIELD && view_hit(d, x, y, &page, &px, &py)) fill_field(d, page, l->r);
+		else if (l) follow(d, l);
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
 	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;

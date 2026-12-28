@@ -417,6 +417,21 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 			}
 			VEC_PUSH(m->links, m->nlinks, cap, k);
 		}
+		/* notes to show and form fields to fill in come after the links */
+		pdf_page *pp = pdf_page_from_fz_page(ctx, pg);
+		for (pdf_annot *a = pp ? pdf_first_annot(ctx, pp) : NULL; a; a = pdf_next_annot(ctx, a)) {
+			if (!pdf_annot_has_quad_points(ctx, a) || !*pdf_annot_contents(ctx, a)) continue;
+			fz_rect r = pdf_bound_annot(ctx, a);
+			Link k = {.r = {r.x0 - p->ox, r.y0 - p->oy, r.x1 - p->ox, r.y1 - p->oy}, .page = LINK_MARK};
+			k.uri = xstrndup(pdf_annot_contents(ctx, a), 4000);
+			VEC_PUSH(m->links, m->nlinks, cap, k);
+		}
+		for (pdf_annot *w = pp ? pdf_first_widget(ctx, pp) : NULL; w; w = pdf_next_widget(ctx, w)) {
+			if (pdf_widget_is_readonly(ctx, w)) continue;
+			fz_rect r = pdf_bound_widget(ctx, w);
+			Link k = {.r = {r.x0 - p->ox, r.y0 - p->oy, r.x1 - p->ox, r.y1 - p->oy}, .page = LINK_FIELD};
+			VEC_PUSH(m->links, m->nlinks, cap, k);
+		}
 	}
 	fz_always(ctx) { fz_drop_link(ctx, links); fz_drop_page(ctx, pg); }
 	fz_catch(ctx) fz_ignore_error(ctx);
@@ -604,6 +619,7 @@ static int SDLCALL opener(void *arg)
 			fz_lookup_metadata(ctx, d->fz, FZ_META_INFO_TITLE, title, sizeof title);
 			d->title = xstrdup(title);
 			d->npages = fz_count_pages(ctx, d->fz);
+			d->pdf = pdf_document_from_fz_document(ctx, d->fz) != NULL;
 			if (d->npages < 1) fz_throw(ctx, FZ_ERROR_FORMAT, "it has no pages");
 			if (d->npages > MAX_PAGES) { d->npages = 0; fz_throw(ctx, FZ_ERROR_FORMAT, "it claims too many pages"); }
 			d->pages = xcalloc((size_t)d->npages, sizeof *d->pages);

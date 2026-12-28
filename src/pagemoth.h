@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -69,6 +70,7 @@ bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
 int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
 bool plat_replace(const char *from, const char *to); /* rename over an existing file */
+void plat_copy_mode(const char *from, const char *to); /* who may read and write it */
 const char *plat_home(void);
 bool plat_is_absolute(const char *path);
 void plat_slashes(char *path); /* to forward slashes, where \ separates */
@@ -170,7 +172,10 @@ float gfx_text_fit(int font, float size, float x, float y, float maxw, bool keep
 enum { DOC_OPENING, DOC_READY, DOC_FAILED, DOC_LOCKED };
 enum { ST_NONE, ST_READY, ST_FAILED };
 
-typedef struct { Rect r; char *uri; int page; float x, y; } Link; /* page < 0: external uri */
+/* Something on a page that can be clicked or hovered. page >= 0: a link within
+ * the document; otherwise one of these, with uri the address or the note. */
+enum { LINK_WEB = -1, LINK_MARK = -2, LINK_FIELD = -3 };
+typedef struct { Rect r; char *uri; int page; float x, y; } Link;
 typedef struct { uint16_t x0, y0, x1, y1; uint32_t cp : 21, eol : 1, eob : 1; } Char;
 typedef struct { float unit; int n; Char ch[]; } PageText;
 typedef struct { int a, b; } Range; /* inclusive character range */
@@ -226,6 +231,8 @@ typedef struct Doc {
 	bool has_sel, sel_lines; TextPos sel_a, sel_b;
 	/* last change seen on disk, waiting to settle */
 	int64_t seen_mtime, seen_size;
+	const char *saved; /* what to say once the edited file has been read back */
+	bool pdf;          /* it can be marked and filled in */
 } Doc;
 
 enum { MSG_OPENED, MSG_OPEN_FAILED, MSG_LOCKED, MSG_TOC, MSG_PAGE, MSG_TILE, MSG_TEXT, MSG_HITS, MSG_SEARCH_END, MSG_FILES };
@@ -271,6 +278,19 @@ static inline Rect char_rect(const PageText *t, int i) {
 	const Char *c = &t->ch[i];
 	return (Rect){c->x0 * t->unit, c->y0 * t->unit, c->x1 * t->unit, c->y1 * t->unit};
 }
+
+/* ---- edit.c: changing a PDF. The caller holds the document's lock. ---- */
+enum { MARK_HIGHLIGHT, MARK_UNDERLINE, MARK_STRIKE };
+enum { FIELD_NONE, FIELD_TOGGLE, FIELD_TEXT, FIELD_CHOICE };
+typedef struct { int kind; char *value; char **options; int noptions; } Field_info;
+/* kind < 0 is any kind of mark */
+bool edit_marked(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n, int kind);
+bool edit_mark(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n, int kind, bool remove, const char *note);
+char *edit_note(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n); /* malloc'd, or NULL with no mark */
+bool edit_field(fz_context *ctx, pdf_document *pdf, int page, float x, float y, Field_info *out);
+void edit_field_free(Field_info *f);
+bool edit_field_set(fz_context *ctx, pdf_document *pdf, int page, float x, float y, const char *value); /* toggles ignore value */
+bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, char *error, size_t cap);
 
 /* ---- view.c: layout, camera, page drawing ---- */
 extern int vw, vh;       /* viewport, pixels */
@@ -410,7 +430,7 @@ void w_icon(int icon, float cx, float cy, float size, Color c);
 void w_button(const char *name, Rect r, int icon, const char *label, bool on, float alpha, Action fn, int arg);
 
 /* ---- ui.c: everything drawn over the page ---- */
-enum { FIND_FILES, FIND_TABS, FIND_TOC, FIND_COMMANDS, FIND_PASSWORD };
+enum { FIND_FILES, FIND_TABS, FIND_TOC, FIND_COMMANDS, FIND_PASSWORD, FIND_INPUT, FIND_CHOICE };
 typedef struct {
 	Color canvas, panel, border, text, dim, faint, accent, sel;
 } Theme;
@@ -426,6 +446,9 @@ void ui_find_text(const char *s);
 bool ui_find_mouse(float x, float y, bool click, float wheel);
 void ui_find_drag(float dy); /* a finger or held button moving the list */
 bool ui_find_is(int kind);
+typedef void (*Answer)(const char *text);
+void ui_ask(const char *hint, const char *value, Answer done); /* a line of text */
+void ui_choose(const char *hint, char *const *options, int n, Answer done);
 int ui_tab_at(float x, float y);
 Rect ui_scrollbar(const Doc *d); /* the thumb */
 int ui_hint_count(void);

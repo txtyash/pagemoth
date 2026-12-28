@@ -1,0 +1,45 @@
+# Marking text and writing notes: the file on disk is what is checked.
+#window 900 600
+#open docs/book.pdf
+wait
+expect saved-marks 0
+drag 0.15 0.2 0.5 0.2
+wait
+press highlight
+wait
+expect saved-marks 1
+shot highlighted.bmp
+# the same again takes the mark away
+drag 0.15 0.2 0.5 0.2
+wait
+press highlight
+wait
+expect saved-marks 0
+# underline and strike out from the keyboard
+drag 0.15 0.2 0.5 0.2
+wait
+key S-U
+wait
+expect saved-marks 1
+drag 0.15 0.3 0.5 0.3
+wait
+key S-S
+wait
+expect saved-marks 2
+# a note: typed at the top, saved with a mark
+drag 0.15 0.4 0.5 0.4
+wait
+press note
+wait
+expect mode finder
+text Ask about this
+wait
+shot note.bmp
+press save
+wait
+expect saved-marks 3
+# resting on it shows what it says
+move 0.3 0.4
+wait
+shot note-shown.bmp
+quit
