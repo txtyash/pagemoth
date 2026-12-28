@@ -12,6 +12,7 @@
  *   move X Y | click X Y    fractions of the window
  *   hover NAME              move the mouse onto a button
  *   leave                   the mouse leaves the window
+ *   resize W H              the window changes size
  *   wheel NOTCHES           the mouse wheel; negative is down
  *   tap X Y                 with a finger
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
@@ -222,6 +223,7 @@ static void expect(char *args)
 	else if (!strcmp(what, "menu")) got = ui_menu_open();
 	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }
 	else if (!strcmp(what, "bar")) got = app.bar;
+	else if (!strcmp(what, "spread")) got = d ? d->spread : 0;
 	else if (!strcmp(what, "fit")) {
 		static const char *const fits[] = {[FIT_NONE] = "none", [FIT_WIDTH] = "width", [FIT_PAGE] = "page", [FIT_CONTENT] = "text"};
 		const char *is = d ? fits[d->fit] : "";
@@ -338,7 +340,8 @@ static void run(char *s)
 		e.wheel.windowID = SDL_GetWindowID(app.win);
 		e.wheel.y = v[0];
 		later(e);
-	} else if (!strcmp(s, "drop")) app_open(args, true);
+	} else if (!strcmp(s, "resize")) SDL_SetWindowSize(app.win, (int)v[0], (int)v[1]);
+	else if (!strcmp(s, "drop")) app_open(args, true);
 	else if (!strcmp(s, "forward")) { /* LINE FILE, as --forward would ask */
 		char path[PATH_CAP];
 		int line = atoi(args);

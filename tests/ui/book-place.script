@@ -1,0 +1,50 @@
+# Going into the book, reloading and reopening keep the page; what is chosen
+# inside it is kept too.
+#window 1100 750
+#open docs/book.pdf
+wait
+cmd fit-page
+wait
+key S-j
+wait
+key S-j
+wait
+key S-j
+wait
+expect page 4
+cmd style-book
+wait
+expect page 4
+expect spread 2
+cmd reload
+sleep 600
+wait
+expect page 4
+cmd close-tab
+wait
+cmd reopen-tab
+sleep 600
+wait
+expect page 4
+# a tall window holds one page, a wide one two
+resize 700 900
+sleep 600
+wait
+expect spread 0
+expect page 4
+resize 1100 750
+sleep 600
+wait
+expect spread 2
+expect page 4
+# a fit chosen here outlives a reload and the book
+cmd fit-width
+wait
+cmd reload
+sleep 600
+wait
+expect fit width
+cmd style-glass
+wait
+expect fit width
+quit

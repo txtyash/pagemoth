@@ -229,8 +229,8 @@ static void remember(Doc *d)
 	Pos at = view_pos(d);
 	HistEntry *e = hist_touch(d->path);
 	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
-	e->x = (float)d->tx; e->zoom = (float)((d->dressed ? d->plain_ts : d->ts) / view_zoom100());
-	e->fit = d->dressed ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = d->dressed ? d->plain_spread : d->spread;
+	e->x = (float)d->tx; e->zoom = (float)((book_untouched(d) ? d->plain_ts : d->ts) / view_zoom100());
+	e->fit = book_untouched(d) ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = book_untouched(d) ? d->plain_spread : d->spread;
 	e->read = d->reading.read;
 	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
@@ -330,11 +330,13 @@ static void swap_reloaded(Doc *n)
 	Doc *old = n->replaces;
 	for (int i = 0; i < app.ndocs; i++) {
 		if (app.docs[i] != old) continue;
-		n->fit = old->dressed ? old->plain_fit : old->fit; n->rot = old->rot; n->spread = old->dressed ? old->plain_spread : old->spread;
+		n->fit = old->fit; n->rot = old->rot; n->spread = old->spread;
+		n->dressed = old->dressed; n->book_spread = old->book_spread;
+		n->plain_fit = old->plain_fit; n->plain_spread = old->plain_spread; n->plain_ts = old->plain_ts;
 		n->reading = old->reading;
 		if (old->placed) {
 			n->start = view_pos(old); n->has_start = true;
-			n->start_x = (float)old->tx; n->start_zoom = (float)((old->dressed ? old->plain_ts : old->ts) / view_zoom100());
+			n->start_x = (float)old->tx; n->start_zoom = (float)(old->ts / view_zoom100());
 		} else { /* it never opened: keep the place it was going to */
 			n->start = old->start; n->has_start = old->has_start;
 			n->start_x = old->start_x; n->start_zoom = old->start_zoom;

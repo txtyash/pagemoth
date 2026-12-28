@@ -317,7 +317,7 @@ typedef struct Doc {
 	/* search */
 	int hits_total; bool searching;
 	int at_row; /* the row a book lies open at */
-	bool dressed; int plain_fit, plain_spread; double plain_ts; /* laid out as a book, and how before */
+	int book_spread; bool dressed; int plain_fit, plain_spread; double plain_ts; /* laid out as a book, and how before */
 	Reading reading;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
@@ -562,6 +562,8 @@ int style_find(const char *name);
 bool book_turns(const Doc *d);       /* pages are turned, not scrolled */
 void book_turn(Doc *d, int by);      /* a leaf, or a spread */
 void book_dress(Doc *d, bool on);    /* two pages across, or back to as it was */
+bool book_untouched(const Doc *d);   /* still laid out as the book chose */
+void book_refit(Doc *d);             /* one page or two, as the window now is */
 void book_draw(Doc *d, double now, bool *busy);
 bool book_turning(void);
 void book_quit(void);

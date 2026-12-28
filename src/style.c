@@ -27,6 +27,14 @@ static struct {
 	bool have_old;
 } leaf;
 
+static void drop_pictures(void)
+{
+	if (leaf.old_tex) gfx_tex_free(leaf.old_tex);
+	if (leaf.new_tex) gfx_tex_free(leaf.new_tex);
+	leaf.old_tex = leaf.new_tex = 0;
+	leaf.doc = NULL;
+}
+
 bool book_turns(const Doc *d) { return app.style == STYLE_BOOK && !app.present && d && d->placed && d->fit == FIT_PAGE; }
 
 void book_turn(Doc *d, int by)
@@ -51,7 +59,19 @@ void book_turn(Doc *d, int by)
 	leaf.have_old = false;
 }
 
+bool book_untouched(const Doc *d) { return d->dressed && d->fit == FIT_PAGE && d->spread == d->book_spread; }
+
 /* Two pages across where the window is wide enough for a book to lie open. */
+static int spread_for(const Doc *d) { return vw > vh * 1.1 && d->npages > 2 ? 2 : 0; }
+
+void book_refit(Doc *d)
+{
+	if (!d->dressed || d->spread != d->book_spread || d->spread == spread_for(d)) return;
+	d->spread = d->book_spread = spread_for(d);
+	view_layout(d, false);
+}
+
+/* Into the book and out of it. */
 void book_dress(Doc *d, bool on)
 {
 	if (!d || !d->placed) return;
@@ -59,21 +79,23 @@ void book_dress(Doc *d, bool on)
 		d->dressed = true;
 		d->plain_fit = d->fit; d->plain_spread = d->spread; d->plain_ts = d->ts;
 		Pos at = view_pos(d);
-		d->spread = vw > vh * 1.1 && d->npages > 2 ? 2 : 0;
+		d->spread = d->book_spread = spread_for(d);
 		view_layout(d, false);
 		view_goto(d, (Pos){at.page, 0}, false);
 		view_fit(d, FIT_PAGE);
 		view_goto_y(d, view_row_top(d, d->pages[at.page].row));
 		d->y = d->ty; d->x = d->tx; d->s = d->ts;
 	} else if (!on && d->dressed) {
+		bool untouched = book_untouched(d);
 		d->dressed = false;
+		drop_pictures();
+		if (!untouched) return; /* the reader has since chosen */
 		int page = view_page(d);
 		d->spread = d->plain_spread;
 		view_layout(d, false);
 		view_goto(d, (Pos){page, 0}, false);
 		view_fit(d, d->plain_fit);
 		if (d->plain_fit == FIT_NONE) d->ts = d->s = d->plain_ts;
-		leaf.doc = NULL;
 	}
 }
 
@@ -178,7 +200,7 @@ void book_draw(Doc *d, double now, bool *busy)
 	Rect box[2];
 	bool turning = leaf.doc == d && now - leaf.since < TURN && book_turns(d) && fabs(d->y - leaf.to_y) < 1;
 	if (!turning) {
-		leaf.doc = NULL;
+		drop_pictures();
 		if (book_turns(d)) { d->y = d->ty; d->x = d->tx; }
 		still(d, now, busy, box);
 		return;
@@ -243,32 +265,57 @@ static void make_rustle(void)
 	}
 }
 
+static const SDL_AudioSpec spec = {SDL_AUDIO_F32, 1, RATE};
+static SDL_Thread *opener; /* opening a device can take a while: not on the way to a turn */
+static SDL_AudioStream *opened;
+
+static void play(SDL_AudioStream *to)
+{
+	SDL_ClearAudioStream(to);
+	SDL_PutAudioStreamData(to, rustle, sizeof rustle);
+}
+
+static int open_and_play(void *unused)
+{
+	(void)unused;
+	opened = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+	if (opened) { play(opened); SDL_ResumeAudioStreamDevice(opened); }
+	return 0;
+}
+
+static void joined(void)
+{
+	SDL_WaitThread(opener, NULL);
+	opener = NULL;
+	audio = opened;
+}
+
 void sound_turn(void)
 {
 	if (!cfg.sound || script_active()) return;
-	if (!audio) {
-		if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
-		const SDL_AudioSpec spec = {SDL_AUDIO_F32, 1, RATE};
-		audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-		if (!audio) return;
-		if (!rustle[COUNT(rustle) / 2]) make_rustle();
-		SDL_ResumeAudioStreamDevice(audio);
-	}
-	SDL_ClearAudioStream(audio);
-	SDL_PutAudioStreamData(audio, rustle, sizeof rustle);
 	heard = app.now + 1.5;
+	if (audio) { play(audio); return; }
+	if (opener || !SDL_InitSubSystem(SDL_INIT_AUDIO)) return;
+	if (!rustle[COUNT(rustle) / 2]) make_rustle();
+	opener = SDL_CreateThread(open_and_play, "sound", NULL);
 }
 
-double sound_until(void) { return audio ? heard : 0; }
+double sound_until(void) { return opener ? app.now + .05 : audio ? heard : 0; }
 
 /* An open device keeps a thread awake mixing silence. */
 void sound_step(void)
 {
+	if (opener) {
+		if (SDL_GetThreadState(opener) != SDL_THREAD_COMPLETE) return;
+		joined();
+		heard = app.now + 1.5;
+	}
 	if (audio && (app.now >= heard || !cfg.sound || app.style != STYLE_BOOK)) book_quit();
 }
 
 void book_quit(void)
 {
+	if (opener) joined();
 	if (audio) SDL_DestroyAudioStream(audio);
 	audio = NULL;
 }

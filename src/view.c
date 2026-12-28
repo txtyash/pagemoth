@@ -107,6 +107,7 @@ static void clamp_target(Doc *d)
 	double view_height = vh / d->ts;
 	if (d->total_h <= view_height - inset(d) - below(d)) d->ty = (d->total_h - view_height - inset(d) + below(d)) / 2;
 	else d->ty = CLAMP(d->ty, view_min_y(d), view_max_y(d));
+	d->at_row = middle_row(d); /* kept in every style: a book opens at it */
 	double w = row_width(d, row_at(d, d->ty + view_height * .4)), room = (w - vw / d->ts) / 2;
 	if (room <= .5 / d->ts) d->tx = 0;
 	else d->tx = CLAMP(d->tx, -room, room);
@@ -217,8 +218,10 @@ void view_place(Doc *d)
 	d->ty = pos_y(d, at);
 	d->inset = ui_inset_top();
 	clamp_target(d);
-	settle(d);
+	d->at_row = row;
 	d->placed = true;
+	if (book_turns(d)) d->ty = view_row_top(d, row);
+	settle(d);
 }
 
 void view_present(Doc *d, int page)
@@ -256,6 +259,7 @@ void view_resize(Doc *d)
 	page_size(d, at.page, &w, &h);
 	at.yfrac += (float)((d->inset - ui_inset_top()) / d->ts / h);
 	d->inset = ui_inset_top();
+	book_refit(d);
 	double cx, x = d->tx;
 	if (d->fit != FIT_NONE) { d->ts = limit_scale(fit_scale(d, d->fit, d->pages[at.page].row, &cx)); x = cx; }
 	d->ty = pos_y(d, at);
