@@ -245,6 +245,18 @@ static void make_form(fz_context *ctx, const char *path)
 	pdf_drop_document(ctx, pdf);
 }
 
+/* The way the app opens it: read whole, so that no handle is left on the file.
+ * Windows will not replace a file that is held open. */
+static pdf_document *open_in_memory(fz_context *ctx, const char *path)
+{
+	fz_buffer *buf = fz_read_file(ctx, path);
+	fz_stream *stm = fz_open_buffer(ctx, buf);
+	pdf_document *pdf = pdf_open_document_with_stream(ctx, stm);
+	fz_drop_stream(ctx, stm);
+	fz_drop_buffer(ctx, buf);
+	return pdf;
+}
+
 static void test_edit(void)
 {
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
@@ -256,7 +268,7 @@ static void test_edit(void)
 	make_form(ctx, path);
 	const Rect line = {50, 100, 300, 112}, below = {50, 114, 300, 126}, elsewhere = {50, 400, 300, 412};
 
-	pdf_document *pdf = pdf_open_document(ctx, path);
+	pdf_document *pdf = open_in_memory(ctx, path);
 	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
 	CHECK(edit_mark(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT, false, NULL));
 	CHECK(edit_marked(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT));
@@ -271,7 +283,7 @@ static void test_edit(void)
 	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
 	pdf_drop_document(ctx, pdf);
 
-	pdf = pdf_open_document(ctx, path); /* what was written is what comes back */
+	pdf = open_in_memory(ctx, path); /* what was written is what comes back */
 	note = edit_note(ctx, pdf, 0, &line, 1);
 	CHECK(note && !strcmp(note, "why \xc3\xa9?"));
 	free(note);
@@ -279,7 +291,7 @@ static void test_edit(void)
 	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
 	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
 	pdf_drop_document(ctx, pdf);
-	pdf = pdf_open_document(ctx, path);
+	pdf = open_in_memory(ctx, path);
 	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
 	/* a page that is not there, and a folder that cannot be written */
 	CHECK(!edit_mark(ctx, pdf, 9, &line, 1, MARK_STRIKE, false, NULL));
@@ -313,7 +325,7 @@ static void test_edit_edges(void)
 	CHECK(fd >= 0);
 	close(fd);
 	make_choices(path);
-	pdf_document *pdf = pdf_open_document(ctx, path);
+	pdf_document *pdf = open_in_memory(ctx, path);
 	/* more options than are listed must not overrun; the export value is kept */
 	Field_info f;
 	CHECK(edit_field(ctx, pdf, 0, 200, 792 - 615, &f) && f.kind == FIELD_CHOICE && f.noptions == 2000);
