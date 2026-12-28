@@ -1,10 +1,10 @@
 # Filling in a form: a text field, a tick box and a list, saved in the file.
-#window 900 900
+#window 900 700
 #config fit = page
 #open docs/form.pdf
 wait
 expect saved-fields 1
-click 0.4 0.16
+click 0.425 0.157
 wait
 expect mode finder
 text Ada Lovelace
@@ -12,10 +12,10 @@ wait
 press save
 wait
 expect saved-fields 2
-click 0.24 0.22
+click 0.304 0.216
 wait
 expect saved-fields 3
-click 0.31 0.278
+click 0.358 0.272
 wait
 expect mode finder
 shot choices.bmp
@@ -25,14 +25,14 @@ wait
 expect saved-fields 4
 shot filled.bmp
 # Esc leaves a field as it was
-click 0.4 0.16
+click 0.425 0.157
 wait
 text nothing
 key Escape
 wait
 expect saved-fields 4
 # too long to edit without cutting it: left as it is
-click 0.4 0.425
+click 0.425 0.387
 wait
 expect mode normal
 # the keyboard reaches fields by letters, as it does links
