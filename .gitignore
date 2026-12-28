@@ -4,3 +4,4 @@ dist/
 result
 result-*
 build-deps.log
+__pycache__/

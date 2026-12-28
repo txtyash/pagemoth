@@ -60,6 +60,8 @@ const char *theme_name(int t)
 	static char named[COUNT(looks) / 2][THEME_MODES][24];
 	int family = t / THEME_MODES, mode = t % THEME_MODES;
 	if (family <= 0 || family >= nfamilies) return plain[CLAMP(t, 0, THEME_DARK)];
+	/* "gruvbox" alone was the dark one before there were sides */
+	if (mode == THEME_AUTO && !strcmp(looks[(family - 1) * 2].name, "gruvbox")) return "gruvbox-auto";
 	char *out = named[family - 1][mode];
 	if (!*out) SDL_snprintf(out, 24, "%s%s%s", looks[(family - 1) * 2].name, mode ? "-" : "", mode ? plain[mode] : "");
 	return out;
@@ -72,6 +74,7 @@ int theme_find(const char *name)
 	if (!strcmp(name, "sepia") || !strcmp(name, "mint")) return THEME_LIGHT;
 	if (!strcmp(name, "nord") || !strcmp(name, "black")) return THEME_DARK;
 	if (!strcmp(name, "rose")) return theme_find("rose-pine-dark");
+	if (!strcmp(name, "gruvbox")) return theme_find("gruvbox-dark");
 	return -1;
 }
 

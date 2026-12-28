@@ -3,8 +3,8 @@
 
 # auto follows the desktop (GTK) light/dark preference as it changes.
 # Choices: auto, light, dark; or a family, which has both sides: solarized,
-# gruvbox, kanagawa, rose-pine. "gruvbox" follows the desktop; "gruvbox-light"
-# and "gruvbox-dark" stay put. A theme chosen in the menu counts over this.
+# gruvbox, kanagawa, rose-pine. "solarized" follows the desktop; "solarized-light"
+# and "solarized-dark" stay put. For gruvbox the first is "gruvbox-auto". A theme chosen in the menu counts over this.
 theme = auto
 
 # How a document first appears: width, page, or content (margins hidden)

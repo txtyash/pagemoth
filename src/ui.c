@@ -78,7 +78,7 @@ static void act_fit(int unused)
 }
 static void act_tab(int i) { app_focus(i); }
 static void act_close_tab(int i) { app_close_tab(i); }
-static void act_search_step(int dir) { app_search_step(dir); }
+static void act_search_step(int dir) { cmd_run(cmd_find(dir > 0 ? "next-match" : "previous-match"), 0, 0); }
 static void act_search_close(int keep) { app_search_done(keep); }
 static void act_cancel(int unused) { (void)unused; app_cancel_mode(); }
 static void act_password(int unused) { (void)unused; ui_find(FIND_PASSWORD); }
@@ -1078,7 +1078,7 @@ static void draw_tab_column(float y0, float y1, float x, float a)
 
 #define COLS 5
 static Rect item_rects[BAR_MAX], badge_rects[BAR_MAX], cell_rects[32], strip;
-static int item_tools[BAR_MAX], nitems_shown, ncells, edit_cursor;
+static int item_tools[BAR_MAX], nitems_shown, ncells, edit_cursor, bar_hidden;
 static struct { bool on, moved, from_bar; int tool; float x0, y0; } drag;
 
 static void act_nothing(int unused) { (void)unused; }
@@ -1206,8 +1206,21 @@ bool ui_edit_release(float x, float y)
 	return true;
 }
 
+/* Back to the bar as the config file has it, or as it comes. */
+static void act_bar_reset(int unused)
+{
+	(void)unused;
+	Bar b;
+	bar_parse(&b, cfg.buttons ? cfg.buttons : BAR_DEFAULT);
+	app_set_buttons(&b);
+}
+
 bool ui_edit_key(const SDL_KeyboardEvent *k)
 {
+	static bool g; /* the first half of gb, which opened this and closes it */
+	bool closing = g && k->key == SDLK_B;
+	g = k->key == SDLK_G && !(k->mod & SDL_KMOD_SHIFT);
+	if (closing) return false;
 	SDL_Keycode c = k->key;
 	bool shift = k->mod & SDL_KMOD_SHIFT;
 	int dx = c == SDLK_LEFT || c == SDLK_H ? -1 : c == SDLK_RIGHT || c == SDLK_L ? 1 : 0;
@@ -1220,7 +1233,7 @@ bool ui_edit_key(const SDL_KeyboardEvent *k)
 	} else if (dx) edit_cursor = (edit_cursor + dx + ntools) % ntools;
 	else if (dy && edit_cursor + dy * COLS >= 0 && edit_cursor + dy * COLS < ntools) edit_cursor += dy * COLS;
 	else if (c == SDLK_RETURN || c == SDLK_KP_ENTER || c == SDLK_SPACE) toggle_tool(edit_cursor);
-	else if (c == SDLK_R) { Bar b; bar_parse(&b, BAR_DEFAULT); app_set_buttons(&b); }
+	else if (c == SDLK_R && !shift) act_bar_reset(0);
 	app.dirty = true;
 	return true;
 }
@@ -1274,6 +1287,10 @@ static void draw_bar(const Doc *d, float a)
 		if (!up && vw < 460 * u && !strcmp(tools[t].name, "zoom")) continue; /* a narrow window keeps the buttons */
 		if (used + w > room) break;
 		ids[n] = t; size[n++] = w; used += w;
+	}
+	if (editing) {
+		bar_hidden = -n;
+		for (int i = 0; i < app.buttons.n; i++) bar_hidden += strcmp(tools[app.buttons.item[i]].name, "page") != 0;
 	}
 	if (n) {
 		Rect z = up ? (Rect){o, start, o + BAR_H, start + used + pad * 2} : (Rect){start, o, start + used + pad * 2, o + BAR_H};
@@ -1373,9 +1390,12 @@ static void draw_menu(const Doc *d)
 			w_area(name, r, act_nothing, i);
 		}
 		y += tool_rows * row;
-		menu_label(x, y, tools[hover].label, a);
+		char note[96];
+		if (bar_hidden) SDL_snprintf(note, sizeof note, "%s \u00b7 %d more than fit here", tools[hover].label, bar_hidden);
+		menu_label(x, y, bar_hidden ? note : tools[hover].label, a);
 		y += 22 * u * squeeze;
-		command_button("edit-done", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "Done", false, live_a, "edit-toolbar");
+		w_button("edit-reset", (Rect){x, y, x + inner / 2, y + BTN * squeeze}, -1, "Reset", false, live_a, act_bar_reset, 0);
+		command_button("edit-done", (Rect){x + inner / 2, y, x + inner, y + BTN * squeeze}, -1, "Done", false, live_a, "edit-toolbar");
 		return;
 	}
 
@@ -1409,7 +1429,7 @@ static void draw_menu(const Doc *d)
 		gfx_border(s, dot / 2, u, with_alpha(theme.text, .25f * a));
 		if (app.theme / THEME_MODES == f) gfx_border(rect_grow(s, 3.5f * u), dot / 2 + 3.5f * u, 2 * u, with_alpha(theme.accent, a));
 		char name[32];
-		SDL_snprintf(name, sizeof name, "theme-%s", f ? theme_name(f * THEME_MODES) : "default");
+		SDL_snprintf(name, sizeof name, "theme-%s", f ? looks[(f - 1) * 2].name : "default");
 		w_button(name, r, -1, NULL, false, live_a, act_theme, f);
 	}
 	y += swatch_rows * srow;

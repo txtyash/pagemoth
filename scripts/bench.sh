@@ -9,7 +9,7 @@ app=$PWD/build/pagemoth
 dir=$PWD/build/bench
 rm -rf "$dir"
 mkdir -p "$dir/home"
-python3 -I - "$PWD/tests/ui" "$dir" <<'PY'
+python3 -I -B - "$PWD/tests/ui" "$dir" <<'PY'
 import pathlib, sys
 sys.path.insert(0, sys.argv[1])
 import make_pdf

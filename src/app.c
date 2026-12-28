@@ -1467,6 +1467,11 @@ const int ncommands = COUNT(commands);
 
 const Command *cmd_find(const char *name)
 {
+	/* commands of before, for configs that still bind them */
+	static const char *const was[][2] = {{"theme-sepia", "theme-light"}, {"theme-mint", "theme-light"},
+		{"theme-nord", "theme-dark"}, {"theme-black", "theme-dark"}, {"theme-rose", "theme-rose-pine"},
+		{"theme-solarized-light", "theme-solarized"}, {"theme-solarized-dark", "theme-solarized"}};
+	for (int i = 0; i < COUNT(was); i++) if (!strcmp(name, was[i][0])) name = was[i][1];
 	for (int i = 0; i < ncommands; i++) if (!strcmp(commands[i].name, name)) return &commands[i];
 	return NULL;
 }
@@ -2077,7 +2082,14 @@ void app_event(const SDL_Event *e)
 		}
 		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
 		if (app.mode == MODE_PAGES && pages_key(&e->key)) break;
-		if (app.mode == MODE_TOOLBAR) { if (!ui_edit_key(&e->key)) set_mode(MODE_NORMAL); break; }
+		if (app.mode == MODE_TOOLBAR) {
+			/* a shortcut (close, quit) leaves the mode and does its own work */
+			if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key != SDLK_F1) {
+				if (!ui_edit_key(&e->key)) set_mode(MODE_NORMAL);
+				break;
+			}
+			set_mode(MODE_NORMAL);
+		}
 		if (app.present) { Doc *d = ready(); if (d && present_key(d, &e->key)) break; }
 		if (ui_menu_open() && e->key.key == SDLK_ESCAPE) { ui_menu_close(); break; }
 		if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key < SDLK_CAPSLOCK) SDL_HideCursor();

@@ -207,7 +207,7 @@ static void test_choices(void)
 		const Look *l = theme_look(f * THEME_MODES, false), *d = theme_look(f * THEME_MODES, true);
 		CHECK(l && d && !l->dark && d->dark && !strcmp(l->name, d->name));
 	}
-	CHECK(!theme_look(THEME_DARK, true) && theme_find("gruvbox") % THEME_MODES == THEME_AUTO);
+	CHECK(!theme_look(THEME_DARK, true) && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);
 	/* what older configs and histories name still works */
 	CHECK(theme_find("sepia") == THEME_LIGHT && theme_find("nord") == THEME_DARK && theme_find("rose") == theme_find("rose-pine-dark"));
 	char path[256], file[300];
@@ -571,6 +571,10 @@ static void test_tour(void)
 	bar_format(&b, list, sizeof list);
 	CHECK(!strcmp(list, "none") && bar_parse(&b, list) && !b.n);
 	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
+	/* names from before still say what they meant */
+	CHECK(theme_find("gruvbox") == theme_find("gruvbox-dark") && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);
+	for (int i = 0; i < nfamilies * THEME_MODES; i++) CHECK(theme_find(theme_name(i)) == i);
+	CHECK(cmd_find("theme-sepia") == cmd_find("theme-light") && cmd_find("theme-rose") == cmd_find("theme-rose-pine"));
 }
 
 static void test_lines(void)

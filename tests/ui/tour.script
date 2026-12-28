@@ -36,9 +36,15 @@ key 3
 key S-J
 wait
 expect tour 6
-press tour-next
+# the arrows of the search bar count as n and N
+key /
+text the
+wait
+press search-next
 wait
 expect tour 7
+press search-close
+wait
 press tour-back
 wait
 expect tour 6

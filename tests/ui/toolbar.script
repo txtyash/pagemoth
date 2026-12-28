@@ -74,7 +74,7 @@ press menu
 wait
 press theme-gruvbox
 wait
-expect theme gruvbox
+expect theme gruvbox-auto
 expect dark 0
 shot gruvbox-light.bmp
 press theme-dark

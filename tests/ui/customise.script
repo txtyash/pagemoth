@@ -52,10 +52,21 @@ key S-H
 key S-H
 sleep 200
 expect buttons zoom-in,search,contents,zoom-out,page
+# only a plain r resets, and there is a button for it too
+key S-R
+sleep 200
+expect buttons zoom-in,search,contents,zoom-out,page
 key r
 sleep 200
 expect buttons zoom-out,zoom,zoom-in,page
-key Escape
+press add-open
+sleep 200
+press edit-reset
+sleep 200
+expect buttons zoom-out,zoom,zoom-in,page
+# gb closes what it opened
+key g
+key b
 wait
 expect mode normal
 quit
