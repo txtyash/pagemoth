@@ -218,7 +218,8 @@ window gains focus.
 | `src/select.c` | text selection and motions |
 | `src/platform.c` | everything specific to the operating system |
 
-`make` builds it and `make check` runs the tests. See [CONTRIBUTING.md](CONTRIBUTING.md).
+`make` builds it and `make check` runs the tests. To contribute, send a prompt,
+not code: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

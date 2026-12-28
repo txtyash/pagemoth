@@ -1,0 +1,32 @@
+name: Prompt
+description: Describe a change for the AI to make. This is how to contribute.
+title: "Prompt: "
+body:
+  - type: markdown
+    attributes:
+      value: One change per ticket. Say what should happen, not how to code it.
+  - type: textarea
+    id: prompt
+    attributes:
+      label: Your prompt
+      description: Write it as you would say it to the AI that will do the work.
+      placeholder: When I select a word, show its pronunciation under the definition.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How to tell it worked
+      placeholder: Selecting "colonel" shows how it is said.
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: For a fix, the steps, your system and the version. Nothing private.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before you send it
+      options:
+        - label: My prompt may be used, edited and run, and the result released under this project's licence.
+          required: true
