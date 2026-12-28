@@ -65,7 +65,8 @@ jobs:
   macos:
     name: macOS arm64
     runs-on: macos-15
-    timeout-minutes: 60
+    # the UI scripts alone take about 45 minutes on these runners
+    timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
