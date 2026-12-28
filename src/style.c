@@ -59,14 +59,16 @@ void book_turn(Doc *d, int by)
 	leaf.have_old = false;
 }
 
-bool book_untouched(const Doc *d) { return d->dressed && d->fit == FIT_PAGE && d->spread == d->book_spread; }
+bool book_fit_untouched(const Doc *d) { return d->dressed && d->fit == FIT_PAGE; }
+bool book_spread_untouched(const Doc *d) { return d->dressed && d->spread == d->book_spread; }
 
 /* Two pages across where the window is wide enough for a book to lie open. */
 static int spread_for(const Doc *d) { return vw > vh * 1.1 && d->npages > 2 ? 2 : 0; }
 
 void book_refit(Doc *d)
 {
-	if (!d->dressed || d->spread != d->book_spread || d->spread == spread_for(d)) return;
+	/* a presentation has its own layout, one page at a time */
+	if (app.present || !book_spread_untouched(d) || d->spread == spread_for(d)) return;
 	d->spread = d->book_spread = spread_for(d);
 	view_layout(d, false);
 }
@@ -86,16 +88,17 @@ void book_dress(Doc *d, bool on)
 		view_goto_y(d, view_row_top(d, d->pages[at.page].row));
 		d->y = d->ty; d->x = d->tx; d->s = d->ts;
 	} else if (!on && d->dressed) {
-		bool untouched = book_untouched(d);
+		bool fit = d->fit == FIT_PAGE, spread = d->spread == d->book_spread;
 		d->dressed = false;
 		drop_pictures();
-		if (!untouched) return; /* the reader has since chosen */
+		/* each goes back unless the reader has since chosen it */
+		if (!fit && !spread) return;
 		int page = view_page(d);
-		d->spread = d->plain_spread;
-		view_layout(d, false);
-		view_goto(d, (Pos){page, 0}, false);
-		view_fit(d, d->plain_fit);
-		if (d->plain_fit == FIT_NONE) d->ts = d->s = d->plain_ts;
+		if (spread) { d->spread = d->plain_spread; view_layout(d, false); view_goto(d, (Pos){page, 0}, false); }
+		if (fit) {
+			view_fit(d, d->plain_fit);
+			if (d->plain_fit == FIT_NONE) d->ts = d->s = d->plain_ts;
+		} else if (spread) view_fit(d, d->fit);
 	}
 }
 

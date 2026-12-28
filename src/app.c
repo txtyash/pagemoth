@@ -229,8 +229,8 @@ static void remember(Doc *d)
 	Pos at = view_pos(d);
 	HistEntry *e = hist_touch(d->path);
 	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
-	e->x = (float)d->tx; e->zoom = (float)((book_untouched(d) ? d->plain_ts : d->ts) / view_zoom100());
-	e->fit = book_untouched(d) ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = book_untouched(d) ? d->plain_spread : d->spread;
+	e->x = (float)d->tx; e->zoom = (float)((book_fit_untouched(d) ? d->plain_ts : d->ts) / view_zoom100());
+	e->fit = book_fit_untouched(d) ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = book_spread_untouched(d) ? d->plain_spread : d->spread;
 	e->read = d->reading.read;
 	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
@@ -2229,6 +2229,7 @@ static void reading(Doc *d)
 
 bool app_step(double dt)
 {
+	sound_step(); /* first: an audio device is let go whatever is on screen */
 	Doc *d = ready();
 	bool moving = false;
 	float want = is_dark() ? 1 : 0;
@@ -2274,7 +2275,6 @@ bool app_step(double dt)
 	}
 	moving |= view_step(d, dt);
 	reading(d);
-	sound_step();
 	return moving;
 }
 

@@ -562,7 +562,8 @@ int style_find(const char *name);
 bool book_turns(const Doc *d);       /* pages are turned, not scrolled */
 void book_turn(Doc *d, int by);      /* a leaf, or a spread */
 void book_dress(Doc *d, bool on);    /* two pages across, or back to as it was */
-bool book_untouched(const Doc *d);   /* still laid out as the book chose */
+bool book_fit_untouched(const Doc *d);    /* fit and zoom still the book's choice */
+bool book_spread_untouched(const Doc *d); /* one page or two likewise */
 void book_refit(Doc *d);             /* one page or two, as the window now is */
 void book_draw(Doc *d, double now, bool *busy);
 bool book_turning(void);

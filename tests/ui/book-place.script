@@ -47,4 +47,17 @@ expect fit width
 cmd style-glass
 wait
 expect fit width
+# the two pages were the book's doing, not the reader's
+expect spread 0
+# nor does a presentation take them up
+resize 700 900
+sleep 600
+cmd style-book
+wait
+cmd present
+wait
+resize 1100 750
+sleep 600
+wait
+expect spread 0
 quit
