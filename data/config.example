@@ -19,6 +19,9 @@ toolbar = auto
 # on it opens your browser, and only when pressed.
 dictionary = yes
 
+# Reading a book slowly to its last page is celebrated, briefly.
+celebrations = yes
+
 # Where the bar sits: bottom, top, left or right. A place chosen in the menu
 # counts over this.
 bar = bottom

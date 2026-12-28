@@ -231,6 +231,7 @@ static void remember(Doc *d)
 	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
 	e->x = (float)d->tx; e->zoom = (float)(d->ts / view_zoom100());
 	e->fit = d->fit; e->rot = d->rot; e->spread = d->spread;
+	e->read = d->reading.read;
 	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
 }
@@ -278,6 +279,7 @@ void app_open(const char *arg, bool focus)
 		d->has_start = true;
 		if (e->fit >= 0) d->fit = e->fit;
 		d->rot = e->rot; d->spread = e->spread;
+		d->reading.read = e->read;
 		for (int i = 0; i < 26; i++) { d->marks[i].page = e->marks[i].page; d->marks[i].yfrac = e->marks[i].yfrac; }
 	}
 	VEC_PUSH(app.docs, app.ndocs, app.cdocs, d);
@@ -329,6 +331,7 @@ static void swap_reloaded(Doc *n)
 	for (int i = 0; i < app.ndocs; i++) {
 		if (app.docs[i] != old) continue;
 		n->fit = old->fit; n->rot = old->rot; n->spread = old->spread;
+		n->reading = old->reading;
 		if (old->placed) {
 			n->start = view_pos(old); n->has_start = true;
 			n->start_x = (float)old->tx; n->start_zoom = (float)(old->ts / view_zoom100());
@@ -661,6 +664,7 @@ static void visual(bool line)
 }
 static void c_visual(int n, char c) { APP; visual(false); }
 static void c_visual_line(int n, char c) { APP; visual(true); }
+static void c_celebrate(int n, char c) { APP; cheer_start(); }
 static void c_dictionary(int n, char c)
 {
 	APP;
@@ -1462,6 +1466,7 @@ const Command commands[] = {
 	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
 	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
 	{"edit-toolbar", "Choose the buttons on the bar", c_edit_toolbar, G_VIEW, true},
+	{"celebrate", "Celebrate, as finishing a book does", c_celebrate, G_VIEW, true},
 	{"dictionary", "Show or hide the meanings of selected words", c_dictionary, G_VIEW, true},
 	{"wiktionary", "Look the selected word up on Wiktionary", c_wiktionary, G_FIND, true},
 	{"tutorial", "Take the tour, or leave it", c_tour, G_VIEW, true},
@@ -1919,6 +1924,7 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 {
 	int clicks = count_clicks(b, x, y);
 	if (echo) return;
+	cheer_stop();
 	ptr.fling = false; ptr.vel = 0;
 	ptr.touch = app.touch_input = b->which == SDL_TOUCH_MOUSEID;
 	ptr.x = x; ptr.y = ptr.last_y = y; ptr.moved = false; ptr.clicks = clicks;
@@ -2102,6 +2108,7 @@ void app_event(const SDL_Event *e)
 	case SDL_EVENT_KEY_UP: if ((int)e->key.scancode == app.hold.code) app.hold.code = 0; break;
 	case SDL_EVENT_KEY_DOWN: {
 		ptr.fling = false;
+		cheer_stop(); /* anything the reader does ends it, and still counts */
 		if (e->key.scancode != (SDL_Scancode)app.hold.code) app.hold.code = 0;
 		if (app.mode == MODE_FINDER) { ui_find_key(&e->key); break; }
 		if (app.mode == MODE_HELP) { if (!ui_help_key(&e->key)) set_mode(MODE_NORMAL); break; }
@@ -2153,6 +2160,20 @@ void app_event(const SDL_Event *e)
 	}
 }
 
+/* Where the reader is, as far as finishing the book goes. */
+static void reading(Doc *d)
+{
+	if (!d->placed || !d->npages) return;
+	int page = view_page(d), last = d->npages - 1;
+	Rect end = view_page_rect(d, last);
+	bool at_end = page == last || (end.y1 <= vh + 1 && end.y1 > 0);
+	if (cheer_page(&d->reading, page, d->npages, at_end, app.now) && cfg.celebrations) {
+		cheer_start();
+		app_toast("The end \u2014 you read it all");
+		app.toast_until += 2;
+	}
+}
+
 bool app_step(double dt)
 {
 	Doc *d = ready();
@@ -2198,7 +2219,9 @@ bool app_step(double dt)
 		float edge = app.mouse_y < 0 ? app.mouse_y : app.mouse_y > vh ? app.mouse_y - vh : 0;
 		if (edge != 0) { view_scroll(d, 0, edge * 12 * dt, false); mouse_move(app.mouse_x, app.mouse_y, false); moving = true; }
 	}
-	return view_step(d, dt) || moving;
+	moving |= view_step(d, dt);
+	reading(d);
+	return moving;
 }
 
 double app_deadline(void)

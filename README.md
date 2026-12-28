@@ -27,6 +27,8 @@ you are already looking, and all of it fades away again.
   visual mode with motions for selecting text. Every key can be remapped.
 - **A dictionary at hand.** Select a word and its meaning appears beside it, from
   [Open English WordNet](https://en-word.net) built into the program, offline.
+- **The end of a book.** Read one through, page by page, and the last page is
+  celebrated: confetti, fireworks, balloons, petals or a flight of moths.
 - **It remembers.** Each file reopens where you left it, with its zoom, rotation and marks.
 - **Reloads** a file when it changes, which suits LaTeX, and survives half-written ones.
 

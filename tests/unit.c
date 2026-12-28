@@ -542,6 +542,25 @@ static void test_hostile_names(void)
 #endif
 }
 
+static void test_reading(void)
+{
+	/* five pages, each looked at for five seconds */
+	Reading r = {0};
+	bool done = false;
+	for (int i = 0; i < 4; i++) CHECK(!cheer_page(&r, i, 5, false, i * 5.0));
+	CHECK(cheer_page(&r, 4, 5, true, 20) && r.read == 5);
+	CHECK(!cheer_page(&r, 4, 5, true, 30)); /* once */
+	cheer_page(&r, 0, 5, false, 40);
+	CHECK(r.read == 0); /* from the start again */
+	/* leafed through, or jumped to: nothing to celebrate */
+	for (int i = 0; i < 5; i++) done |= cheer_page(&r, i, 5, i == 4, 50 + i);
+	CHECK(!done && r.read < 3);
+	Reading jump = {0};
+	CHECK(!cheer_page(&jump, 0, 100, false, 0) && !cheer_page(&jump, 99, 100, true, 60) && jump.read == 1);
+	Reading two = {0};
+	CHECK(!cheer_page(&two, 0, 2, false, 0) && !cheer_page(&two, 1, 2, true, 10)); /* too short to be a book */
+}
+
 static void test_dict(void)
 {
 	char w[64];
@@ -644,6 +663,7 @@ int main(void)
 	test_lines();
 	test_tour();
 	test_dict();
+	test_reading();
 	test_hostile_names();
 	test_synctex_is_quick();
 	test_delete_leaves_nothing();

@@ -128,6 +128,11 @@ sleep 300
 key Escape
 key Escape
 sleep 400
+# the end of a book read through is celebrated
+cmd celebrate
+sleep 3500
+key Escape
+sleep 300
 # files and sections
 cmd open
 sleep 900

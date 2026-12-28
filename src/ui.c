@@ -1977,6 +1977,7 @@ void ui_draw(double now, bool *busy)
 		draw_find();
 		draw_help();
 	}
+	cheer_draw(now, busy); /* over everything, and nothing to press */
 }
 
 void ui_quit(void)

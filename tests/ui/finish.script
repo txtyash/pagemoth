@@ -1,0 +1,55 @@
+# Read slowly to the end and it is celebrated; leafing through is not.
+#window 900 700
+#open docs/book.pdf
+wait
+key S-G
+wait
+expect celebrating 0
+key g
+key g
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+sleep 4500
+key S-J
+wait
+expect celebrating 1
+expect read 12
+sleep 900
+shot celebrating.bmp
+key j
+wait
+expect celebrating 0
+cmd celebrate
+sleep 800
+expect celebrating 1
+shot another.bmp
+quit

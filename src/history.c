@@ -111,6 +111,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 			else if (!strcmp(tok, "fit")) e.fit = CLAMP(atoi(val), -1, FIT_CONTENT);
 			else if (!strcmp(tok, "rot")) e.rot = atoi(val) & 3;
 			else if (!strcmp(tok, "spread")) e.spread = CLAMP(atoi(val), 0, 2);
+			else if (!strcmp(tok, "read")) e.read = MAX(0, atoi(val));
 			else if (!strncmp(tok, "m.", 2) && tok[2] >= 'a' && tok[2] <= 'z') {
 				char *colon = strchr(val, ':');
 				if (!colon) continue;
@@ -193,6 +194,7 @@ static void write_entry(FILE *f, const HistEntry *e)
 	SDL_snprintf(num_buf, sizeof num_buf, "\topened=%lld\tpage=%d\tpages=%d\ty=%.4f\tx=%.2f\tzoom=%.4f\tfit=%d\trot=%d\tspread=%d",
 		(long long)e->opened, e->page, e->npages, e->yfrac, e->x, e->zoom, e->fit, e->rot, e->spread);
 	fputs(num_buf, f);
+	if (e->read) { SDL_snprintf(num_buf, sizeof num_buf, "\tread=%d", e->read); fputs(num_buf, f); }
 	if (*e->title) { fputs("\ttitle=", f); put(f, e->title); }
 	for (int i = 0; i < 26; i++) if (e->marks[i].page >= 0) {
 		SDL_snprintf(num_buf, sizeof num_buf, "\tm.%c=%d:%.4f", 'a' + i, e->marks[i].page, e->marks[i].yfrac);
@@ -217,7 +219,7 @@ static uint64_t ours(void)
 		if (!e) continue;
 		h = fnv(h, e->path, strlen(e->path) + 1);
 		h = fnv(h, e->title, strlen(e->title) + 1);
-		const double v[] = {(double)e->opened, e->page, e->npages, e->yfrac, e->x, e->zoom, e->fit, e->rot, e->spread};
+		const double v[] = {(double)e->opened, e->page, e->npages, e->yfrac, e->x, e->zoom, e->fit, e->rot, e->spread, e->read};
 		h = fnv(h, v, sizeof v);
 		h = fnv(h, e->marks, sizeof e->marks);
 	}

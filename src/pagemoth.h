@@ -137,6 +137,7 @@ typedef struct {
 	char **search_dirs; int nsearch, csearch;
 	bool ocr;     /* read the text in scanned pages */
 	bool dictionary; /* show the meaning of a selected word */
+	bool celebrations; /* when a book has been read to its end */
 	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
@@ -176,6 +177,15 @@ int dict_ask(const char *word, Entry *out);
 bool dict_loading(void);
 void dict_quit(void);
 
+/* ---- cheer.c: a book read to its end ---- */
+typedef struct { int page, read; double since; } Reading; /* read: pages read in order */
+#define CHEERS 5
+bool cheer_page(Reading *r, int page, int npages, bool end, double now);
+void cheer_start(void);
+void cheer_stop(void);
+bool cheer_on(void);
+void cheer_draw(double now, bool *busy);
+
 /* ---- history.c ---- */
 typedef struct {
 	char *path, *title;
@@ -183,6 +193,7 @@ typedef struct {
 	int page, npages;
 	float yfrac, x, zoom; /* zoom is relative to 100% */
 	int fit, rot, spread;
+	int read;             /* pages read in order, slowly */
 	struct { int page; float yfrac; } marks[26]; /* page < 0 when unset */
 } HistEntry;
 extern HistEntry *hist;
@@ -294,6 +305,7 @@ typedef struct Doc {
 
 	/* search */
 	int hits_total; bool searching;
+	Reading reading;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
 	bool has_sel, sel_lines; TextPos sel_a, sel_b;

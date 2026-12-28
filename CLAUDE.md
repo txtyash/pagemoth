@@ -30,6 +30,7 @@ add any without being asked.
     src/toolbar.c   which buttons the bar holds
     src/tutor.c     the steps of the tour
     src/dict.c      the built-in dictionary
+    src/cheer.c     the celebration at the end of a book
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, fuzz/

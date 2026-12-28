@@ -223,6 +223,8 @@ static void expect(char *args)
 	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }
 	else if (!strcmp(what, "bar")) got = app.bar;
 	else if (!strcmp(what, "tour")) got = app.tour;
+	else if (!strcmp(what, "celebrating")) got = cheer_on();
+	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
 	else if (!strcmp(what, "buttons")) {
 		char list[320];
 		bar_format(&app.buttons, list, sizeof list);
@@ -377,7 +379,7 @@ void script_step(bool busy)
 	}
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
-	settled = !busy && app_idle() && !work_busy() ? settled + 1 : 0;
+	settled = (!busy || cheer_on()) && app_idle() && !work_busy() ? settled + 1 : 0; /* a celebration is looked at as it goes */
 	if (settled < 4) return;
 	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */
