@@ -646,8 +646,8 @@ static void test_webster(void)
 	CHECK(mkdtemp(path) != NULL);
 	SDL_snprintf(file, sizeof file, "%s/key", path);
 	mw_set_file(file);
-	CHECK(!mw_has_key() && !mw_set_key("short") && !mw_set_key("has\"quote-1234") && !mw_set_key("a&b=c-12345"));
-	CHECK(mw_set_key("  0f3a-77bc-12  \n") && mw_has_key());
+	CHECK(!mw_has_key() && mw_set_key("short") == MW_KEY_BAD && mw_set_key("has\"quote-1234") == MW_KEY_BAD && mw_set_key("a&b=c-12345") == MW_KEY_BAD);
+	CHECK(mw_set_key("  0f3a-77bc-12  \n") == MW_KEY_KEPT && mw_has_key());
 	struct stat st;
 	CHECK(!stat(file, &st));
 #ifndef _WIN32
@@ -655,7 +655,19 @@ static void test_webster(void)
 #endif
 	mw_set_file(file); /* read again */
 	CHECK(mw_has_key());
-	CHECK(mw_set_key("") && !mw_has_key() && stat(file, &st));
+	CHECK(mw_set_key("") == MW_KEY_KEPT && !mw_has_key() && stat(file, &st));
+	char nowhere[320];
+	SDL_snprintf(nowhere, sizeof nowhere, "%s/missing/key", path);
+	mw_set_file(nowhere);
+	CHECK(mw_set_key("0f3a-77bc-12") == MW_KEY_UNSAVED && mw_has_key());
+	mw_set_file(file);
+#ifdef _WIN32
+	/* never by its name alone: that would look in the current folder */
+	SDL_PropertiesID props = SDL_CreateProperties();
+	char curl[PATH_CAP];
+	CHECK(plat_curl(props, curl, sizeof curl) && plat_is_absolute(curl));
+	SDL_DestroyProperties(props);
+#endif
 	rmdir(path);
 	fz_drop_context(ctx);
 }
