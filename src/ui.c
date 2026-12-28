@@ -917,7 +917,10 @@ static void act_menu(int unused)
 }
 
 bool ui_menu_open(void) { return menu.pinned || menu.hover || app.mode == MODE_TOOLBAR; }
-bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations; }
+/* The dance stops a while after the last key or movement: idle means idle. */
+static double wiggle_until;
+void ui_wiggle(void) { wiggle_until = app.now + 8; }
+bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations && app.now < wiggle_until; }
 void ui_menu_close(void) { menu.pinned = menu.hover = false; menu.until = 0; app.dirty = true; }
 bool ui_menu_has(float x, float y) { return rect_has(menu.button, x, y) || (ui_menu_open() && rect_has(menu.panel, x, y)); }
 
@@ -1112,7 +1115,7 @@ static bool tool_usable(int tool, const Doc *d)
 static void tool_face(int tool, Rect r, const Doc *d, float a, int seat)
 {
 	float cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-	float turn = ui_wiggling() ? (float)sin(app.now * 14 + seat * 1.9) * .11f : 0;
+	float turn = ui_wiggling() ? (float)(sin(app.now * 14 + seat * 1.9) * MIN(1, wiggle_until - app.now)) * .11f : 0;
 	if (tools[tool].icon >= 0) { w_icon_turned(tools[tool].icon, cx, cy, 20 * u, turn, with_alpha(theme.text, a)); return; }
 	char s[24];
 	if (!strcmp(tools[tool].name, "zoom")) SDL_snprintf(s, sizeof s, "%d%%", d && d->placed ? (int)(d->ts / view_zoom100() * 100 + .5) : 100);
@@ -1201,6 +1204,9 @@ bool ui_edit_release(float x, float y)
 		Rect r = item_rects[i];
 		if (up ? y < (r.y0 + r.y1) / 2 : x < (r.x0 + r.x1) / 2) at = bar_index(&b, item_tools[i]);
 	}
+	/* past the last one: after it, ahead of any that do not fit */
+	for (int i = nitems_shown - 1; i >= 0 && at < 0; i--)
+		if (item_tools[i] != drag.tool && strcmp(tools[item_tools[i]].name, "page")) at = bar_index(&b, item_tools[i]) + 1;
 	bar_add(&b, drag.tool, at);
 	app_set_buttons(&b);
 	return true;
@@ -1210,9 +1216,7 @@ bool ui_edit_release(float x, float y)
 static void act_bar_reset(int unused)
 {
 	(void)unused;
-	Bar b;
-	bar_parse(&b, cfg.buttons ? cfg.buttons : BAR_DEFAULT);
-	app_set_buttons(&b);
+	app_reset_buttons();
 }
 
 bool ui_edit_key(const SDL_KeyboardEvent *k)
@@ -1229,7 +1233,10 @@ bool ui_edit_key(const SDL_KeyboardEvent *k)
 	if (dx && shift) { /* move it along the bar */
 		Bar b = app.buttons;
 		int i = bar_index(&b, edit_cursor);
-		if (i >= 0 && i + dx >= 0 && i + dx < b.n) { bar_add(&b, edit_cursor, i + dx); app_set_buttons(&b); }
+		int to = i + dx;
+		/* the page number is drawn at the far end wherever it is listed: step over it */
+		while (to >= 0 && to < b.n && !strcmp(tools[b.item[to]].name, "page")) to += dx;
+		if (i >= 0 && to >= 0 && to < b.n) { bar_add(&b, edit_cursor, to); app_set_buttons(&b); }
 	} else if (dx) edit_cursor = (edit_cursor + dx + ntools) % ntools;
 	else if (dy && edit_cursor + dy * COLS >= 0 && edit_cursor + dy * COLS < ntools) edit_cursor += dy * COLS;
 	else if (c == SDLK_RETURN || c == SDLK_KP_ENTER || c == SDLK_SPACE) toggle_tool(edit_cursor);
@@ -1278,7 +1285,7 @@ static void draw_bar(const Doc *d, float a)
 		end = (up ? p.y0 : p.x0) - gap;
 	}
 	/* as many of the others as fit, leaving the tabs some room */
-	float room = end - start - (app.ndocs && !editing ? 120 * u : 0) - pad * 2, used = 0, size[BAR_MAX];
+	float room = end - start - (app.ndocs ? 120 * u : 0) - pad * 2, used = 0, size[BAR_MAX];
 	int ids[BAR_MAX], n = 0;
 	for (int i = 0; i < app.buttons.n; i++) {
 		int t = app.buttons.item[i];

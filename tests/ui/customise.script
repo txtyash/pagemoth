@@ -48,14 +48,17 @@ key l
 key Return
 sleep 200
 expect buttons zoom-in,search,zoom-out,page,contents
-key S-H
+# one press, one place, stepping over the page number
 key S-H
 sleep 200
 expect buttons zoom-in,search,contents,zoom-out,page
+key S-H
+sleep 200
+expect buttons zoom-in,contents,search,zoom-out,page
 # only a plain r resets, and there is a button for it too
 key S-R
 sleep 200
-expect buttons zoom-in,search,contents,zoom-out,page
+expect buttons zoom-in,contents,search,zoom-out,page
 key r
 sleep 200
 expect buttons zoom-out,zoom,zoom-in,page
@@ -64,6 +67,10 @@ sleep 200
 press edit-reset
 sleep 200
 expect buttons zoom-out,zoom,zoom-in,page
+# a modifier alone does not leave
+key Left Ctrl
+wait
+expect mode toolbar
 # gb closes what it opened
 key g
 key b

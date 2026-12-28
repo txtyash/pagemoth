@@ -495,6 +495,7 @@ void app_refresh_theme(void);
 void app_set_theme(int theme); /* chosen by the reader: remembered */
 void app_set_bar(int bar);
 void app_set_buttons(const Bar *b); /* chosen by the reader: remembered */
+void app_reset_buttons(void);       /* back to the config file's */
 bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
@@ -569,6 +570,7 @@ void ui_edit_move(float x, float y);
 bool ui_edit_release(float x, float y);
 bool ui_edit_key(const SDL_KeyboardEvent *k); /* false: leave the mode */
 bool ui_wiggling(void); /* buttons are dancing: keep drawing */
+void ui_wiggle(void);   /* someone is there: dance */
 void ui_menu_close(void);
 bool ui_menu_has(float x, float y); /* the point is in the menu or on its button */
 void ui_about(bool about);          /* what the help sheet shows */

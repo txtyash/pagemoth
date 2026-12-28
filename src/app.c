@@ -550,6 +550,12 @@ void app_set_buttons(const Bar *b)
 	bar_format(b, hist_ui_toolbar, sizeof hist_ui_toolbar);
 	app.dirty = true;
 }
+void app_reset_buttons(void)
+{
+	bar_parse(&app.buttons, cfg.buttons ? cfg.buttons : BAR_DEFAULT);
+	hist_ui_toolbar[0] = 0; /* nothing chosen: the config file has the say */
+	app.dirty = true;
+}
 void app_tour_step(int to)
 {
 	app.tour = to >= 1 && to <= ntour ? to : 0;
@@ -564,6 +570,7 @@ static void c_edit_toolbar(int n, char c)
 	APP;
 	if (app.mode == MODE_TOOLBAR) { set_mode(MODE_NORMAL); return; }
 	set_mode(MODE_TOOLBAR);
+	ui_wiggle();
 }
 /* Light or dark, in the family chosen; or whatever the desktop says. */
 static void set_side(int mode) { set_theme(app.theme / THEME_MODES * THEME_MODES + mode); }
@@ -583,6 +590,8 @@ static void c_theme_auto(int n, char c) { APP; set_side(THEME_AUTO); app_toast("
 static void c_theme_light(int n, char c) { APP; set_side(THEME_LIGHT); }
 static void c_theme_dark(int n, char c) { APP; set_side(THEME_DARK); }
 #define FAMILY(fn, i) static void fn(int n, char c) { APP; set_family(i); }
+static void c_solarized_light(int n, char c) { APP; set_theme(1 * THEME_MODES + THEME_LIGHT); }
+static void c_solarized_dark(int n, char c) { APP; set_theme(1 * THEME_MODES + THEME_DARK); }
 FAMILY(c_default, 0) FAMILY(c_solarized, 1) FAMILY(c_gruvbox, 2) FAMILY(c_kanagawa, 3) FAMILY(c_rose_pine, 4)
 static void c_images(int n, char c)
 {
@@ -1424,6 +1433,8 @@ const Command commands[] = {
 	{"theme-light", "Theme: light", c_theme_light, G_VIEW, true},
 	{"theme-dark", "Theme: dark", c_theme_dark, G_VIEW, true},
 	{"toolbar", "Toolbar: when needed, always or never", c_toolbar, G_VIEW, true},
+	{"theme-solarized-light", "Theme: Solarized light", c_solarized_light, G_VIEW, false},
+	{"theme-solarized-dark", "Theme: Solarized dark", c_solarized_dark, G_VIEW, false},
 	{"theme-default", "Theme: the default colours", c_default, G_VIEW, true},
 	{"theme-solarized", "Theme: Solarized", c_solarized, G_VIEW, true},
 	{"theme-gruvbox", "Theme: Gruvbox", c_gruvbox, G_VIEW, true},
@@ -1469,8 +1480,7 @@ const Command *cmd_find(const char *name)
 {
 	/* commands of before, for configs that still bind them */
 	static const char *const was[][2] = {{"theme-sepia", "theme-light"}, {"theme-mint", "theme-light"},
-		{"theme-nord", "theme-dark"}, {"theme-black", "theme-dark"}, {"theme-rose", "theme-rose-pine"},
-		{"theme-solarized-light", "theme-solarized"}, {"theme-solarized-dark", "theme-solarized"}};
+		{"theme-nord", "theme-dark"}, {"theme-black", "theme-dark"}, {"theme-rose", "theme-rose-pine"}};
 	for (int i = 0; i < COUNT(was); i++) if (!strcmp(name, was[i][0])) name = was[i][1];
 	for (int i = 0; i < ncommands; i++) if (!strcmp(commands[i].name, name)) return &commands[i];
 	return NULL;
@@ -1815,7 +1825,7 @@ static void mouse_move(float x, float y, bool finger)
 		return;
 	}
 	if (app.mode == MODE_FINDER) { ui_find_mouse(x, y, false, 0); set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
-	if (app.mode == MODE_TOOLBAR) { ui_edit_move(x, y); set_cursor(SDL_SYSTEM_CURSOR_DEFAULT); return; }
+	if (app.mode == MODE_TOOLBAR) { ui_wiggle(); ui_edit_move(x, y); set_cursor(SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	Doc *d = ready();
 	if (!d || app.mode == MODE_HELP || app.mode == MODE_PAGES) { set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	bool dragging = ptr.sel || ptr.pan || app.drag_scrollbar;
@@ -2083,6 +2093,8 @@ void app_event(const SDL_Event *e)
 		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
 		if (app.mode == MODE_PAGES && pages_key(&e->key)) break;
 		if (app.mode == MODE_TOOLBAR) {
+			if (e->key.key >= SDLK_LCTRL && e->key.key <= SDLK_RGUI) break;
+			ui_wiggle();
 			/* a shortcut (close, quit) leaves the mode and does its own work */
 			if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key != SDLK_F1) {
 				if (!ui_edit_key(&e->key)) set_mode(MODE_NORMAL);
