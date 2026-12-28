@@ -117,7 +117,7 @@ key Escape
 sleep 400
 # a selected word shows its meaning
 key /
-text schedulers
+text scheduler
 sleep 200
 key Return
 sleep 500
