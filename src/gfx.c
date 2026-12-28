@@ -37,8 +37,11 @@ enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_
 #define BATCH 6144
 
 static SDL_GLContext glctx;
-static GLuint prog, vbo, vao, atlas, bound;
+static GLuint prog, scenery, vbo, vao, atlas, bound;
 static GLint u_view, u_dark, u_keep, u_paper, u_bg, u_fg, u_screen, u_lens;
+static struct { GLint view, dark, screen; } sc; /* the same, in the scenery program */
+static float frame_dark;
+static bool in_scenery;
 static struct { GLuint copy, tex[LEVELS], fbo[LEVELS]; int w, h, lw[LEVELS], lh[LEVELS]; bool ok; } back;
 static int view_w;
 static Vert batch[BATCH];
@@ -82,7 +85,10 @@ static const char *const fs_src =
 	"  c -= (1.0 - u_dark) * rim * (1.0 - lit) * 0.16;\n"
 	"  float a = clamp(0.5 - d, 0.0, 1.0) * opacity;\n"
 	"  return vec4(clamp(c, 0.0, 1.0), a); }\n"
-	/* ---- the looks other than glass ---- */
+	/* ---- the looks other than glass ----
+	 * Built as a program of their own: a software renderer may work through
+	 * every branch of a shader for every pixel, needed or not. */
+	"#ifdef SCENERY\n"
 	"float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n"
 	"float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n"
 	"  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }\n"
@@ -145,6 +151,7 @@ static const char *const fs_src =
 	"  float line = clamp(1.6 - abs(d + 1.4 + wob), 0.0, 1.0) + 0.55 * clamp(1.0 - abs(d + 5.0 + wob), 0.0, 1.0);\n"
 	"  c = mix(c, ink, clamp(line, 0.0, 1.0) * 0.85);\n"
 	"  return vec4(c, clamp(0.5 - d, 0.0, 1.0) * a); }\n"
+	"#endif\n"
 	/* dual Kawase blur, one step down or up the chain */
 	"vec4 down(vec2 t) { return (texture(u_tex, v_uv) * 4.0 + texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t)\n"
 	"  + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y))) / 8.0; }\n"
@@ -152,6 +159,11 @@ static const char *const fs_src =
 	"  + texture(u_tex, v_uv + vec2(0.0, -t.y * 2.0)) + texture(u_tex, v_uv + vec2(0.0, t.y * 2.0))\n"
 	"  + 2.0 * (texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t) + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y)))) / 12.0; }\n"
 	"void main() { int m = int(v_mode + 0.5); vec4 c = v_col;\n"
+	"#ifdef SCENERY\n"
+	"  if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z, int(v_p.w + 0.5)), 1.0);\n"
+	"  else if (m == 11) c = light(v_uv, v_p.xy);\n"
+	"  else c = washi(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
+	"#else\n"
 	"  if (m == 0) { if (v_p.z >= 0.0) c.a *= clamp(0.5 - box(v_uv, v_p.xy, v_p.z), 0.0, 1.0); }\n"
 	"  else if (m == 1) c.a *= texture(u_tex, v_uv).r;\n"
 	"  else if (m == 2) { vec4 t = texture(u_tex, min(v_uv, v_p.xy)); c = vec4(recolor(t.rgb, max(t.a, 1.0 - u_keep)), c.a); }\n"
@@ -161,11 +173,9 @@ static const char *const fs_src =
 	"  else if (m == 7) c = vec4(down(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 8) c = vec4(up(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 9) { vec4 t = texture(u_tex, v_uv); c = vec4(t.rgb / max(t.a, 0.001), t.a * v_col.a); }\n"
-	"  else if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z, int(v_p.w + 0.5)), 1.0);\n"
-	"  else if (m == 11) c = light(v_uv, v_p.xy);\n"
-	"  else if (m == 12) c = washi(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
 	"  else if (m == 13) c = vec4(texture(u_tex, v_uv).rgb * v_col.rgb, v_col.a);\n"
 	"  else { float d = box(v_uv, v_p.xy, v_p.z) / v_p.w; float s = clamp(0.5 - 0.5 * d, 0.0, 1.0); c.a *= s * s * (3.0 - 2.0 * s); }\n"
+	"#endif\n"
 	"  o = vec4(c.rgb * c.a, c.a); }\n";
 
 /* ---- embedded fonts and the glyph atlas ---- */
@@ -212,8 +222,21 @@ static void bind(GLuint tex)
 	bound = tex;
 }
 
+/* Switches programs, carrying over what both are told each frame. */
+static void use(bool want)
+{
+	if (want == in_scenery) return;
+	flush();
+	in_scenery = want;
+	gl.UseProgram(want ? scenery : prog);
+	gl.Uniform2f(want ? sc.view : u_view, (float)view_w, (float)view_h);
+	gl.Uniform2f(want ? sc.screen : u_screen, (float)view_w, (float)view_h);
+	gl.Uniform1f(want ? sc.dark : u_dark, frame_dark);
+}
+
 static void quad(Rect r, float u0, float v0, float u1, float v1, Color c, const float p[4], int mode)
 {
+	use(mode == M_SCENE || mode == M_LIGHT || mode == M_WASHI);
 	if (nbatch + 6 > BATCH) flush();
 	Vert a = {.c = {(uint8_t)(c >> 24), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}, .mode = (float)mode};
 	memcpy(a.p, p, sizeof a.p);
@@ -226,17 +249,33 @@ static void quad(Rect r, float u0, float v0, float u1, float v1, Color c, const 
 	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
 }
 
-static GLuint shader(GLenum type, const char *head, const char *src, const char **error)
+static GLuint shader(GLenum type, const char *head, const char *which, const char *src, const char **error)
 {
 	static char log[512];
-	const char *parts[2] = {head, src};
+	const char *parts[3] = {head, which, src};
 	GLuint s = gl.CreateShader(type);
-	gl.ShaderSource(s, 2, parts, NULL);
+	gl.ShaderSource(s, 3, parts, NULL);
 	gl.CompileShader(s);
 	GLint ok = 0;
 	gl.GetShaderiv(s, GL_COMPILE_STATUS, &ok);
 	if (!ok) { gl.GetShaderInfoLog(s, sizeof log, NULL, log); *error = log; }
 	return s;
+}
+
+static GLuint program(const char *head, const char *which, const char **error)
+{
+	GLuint vs = shader(GL_VERTEX_SHADER, head, which, vs_src, error), fs = shader(GL_FRAGMENT_SHADER, head, which, fs_src, error);
+	if (*error) return 0;
+	GLuint p = gl.CreateProgram();
+	gl.AttachShader(p, vs);
+	gl.AttachShader(p, fs);
+	static const char *const attrs[] = {"a_pos", "a_uv", "a_col", "a_p", "a_mode"};
+	for (int i = 0; i < 5; i++) gl.BindAttribLocation(p, (GLuint)i, attrs[i]);
+	gl.LinkProgram(p);
+	GLint ok = 0;
+	gl.GetProgramiv(p, GL_LINK_STATUS, &ok);
+	if (!ok) *error = "shader link failed";
+	return p;
 }
 
 bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
@@ -258,17 +297,12 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
 	const char *head = profile & SDL_GL_CONTEXT_PROFILE_ES
 		? "#version 300 es\nprecision highp float; precision highp int;\n" : "#version 330 core\n";
 	*error = NULL;
-	GLuint vs = shader(GL_VERTEX_SHADER, head, vs_src, error), fs = shader(GL_FRAGMENT_SHADER, head, fs_src, error);
+	prog = program(head, "", error);
+	scenery = *error ? 0 : program(head, "#define SCENERY\n", error);
 	if (*error) return false;
-	prog = gl.CreateProgram();
-	gl.AttachShader(prog, vs);
-	gl.AttachShader(prog, fs);
-	static const char *const attrs[] = {"a_pos", "a_uv", "a_col", "a_p", "a_mode"};
-	for (int i = 0; i < 5; i++) gl.BindAttribLocation(prog, (GLuint)i, attrs[i]);
-	gl.LinkProgram(prog);
-	GLint ok = 0;
-	gl.GetProgramiv(prog, GL_LINK_STATUS, &ok);
-	if (!ok) { *error = "shader link failed"; return false; }
+	sc.view = gl.GetUniformLocation(scenery, "u_view");
+	sc.dark = gl.GetUniformLocation(scenery, "u_dark");
+	sc.screen = gl.GetUniformLocation(scenery, "u_screen");
 	gl.UseProgram(prog);
 	gl.Uniform1i(gl.GetUniformLocation(prog, "u_tex"), 0);
 	u_view = gl.GetUniformLocation(prog, "u_view");
@@ -367,6 +401,7 @@ static void blur_pass(GLuint src, int sw, int sh, int dst, int mode)
 void gfx_backdrop(float lens, int levels)
 {
 	flush();
+	use(false);
 	backdrop_resize(view_w, view_h);
 	gl.Uniform1f(u_lens, lens);
 	if (!back.ok) return;
@@ -399,6 +434,7 @@ void gfx_glass(Rect r, float radius, Color tint, float opacity)
 
 void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
 {
+	use(false);
 	if (nbatch + 6 > BATCH) flush();
 	float dx = x1 - x0, dy = y1 - y0, len = hypotf(dx, dy), h = width / 2;
 	float ux = len > 0 ? dx / len : 1, uy = len > 0 ? dy / len : 0;
@@ -412,11 +448,6 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
 	}
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
 	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
-}
-
-void gfx_scene(int kind, int w, int h)
-{
-	quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
 }
 
 void gfx_light(int w, int h)
@@ -449,6 +480,7 @@ void gfx_snapshot(unsigned *tex, int *tw, int *th)
  * it now has (top left, top right, bottom left, bottom right), shade how lit. */
 void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right)
 {
+	use(false);
 	bind(tex);
 	if (nbatch + 6 > BATCH) flush();
 	Vert q[4];
@@ -460,6 +492,23 @@ void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, flo
 	}
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
 	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
+}
+
+/* The backdrop only changes with the window, the style and the theme, so it is
+ * painted once and kept. It must be the first thing drawn in a frame. */
+static struct { unsigned tex; int w, h, tw, th, kind; float dark; } kept;
+
+void gfx_scene(int kind, int w, int h)
+{
+	if (kept.tex && kept.kind == kind && kept.w == w && kept.h == h && kept.dark == frame_dark) {
+		Rect all = {0, 0, (float)w, (float)h};
+		float xy[8] = {0, 0, (float)w, 0, 0, (float)h, (float)w, (float)h};
+		gfx_piece(kept.tex, all, xy, 1, 1);
+		return;
+	}
+	quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
+	gfx_snapshot(&kept.tex, &kept.tw, &kept.th);
+	kept.kind = kind; kept.w = w; kept.h = h; kept.dark = frame_dark;
 }
 
 void gfx_read(uint8_t *rgba)
@@ -483,7 +532,9 @@ static void uniform_rgb(GLint u, Color c)
 
 void gfx_begin(int w, int h, Color clear, float dark, bool keep, Color paper, Color bg, Color fg)
 {
+	use(false);
 	view_h = h; view_w = w;
+	frame_dark = dark;
 	gl.Viewport(0, 0, w, h);
 	gl.Uniform2f(u_screen, (float)w, (float)h);
 	gl.Disable(GL_SCISSOR_TEST);
