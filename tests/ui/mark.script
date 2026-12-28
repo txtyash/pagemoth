@@ -42,4 +42,10 @@ expect saved-marks 3
 move 0.3 0.4
 wait
 shot note-shown.bmp
+# clicked, it is read in full at the top
+click 0.3 0.4
+wait
+expect row Ask about this
+key Escape
+wait
 quit

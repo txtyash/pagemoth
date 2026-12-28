@@ -291,9 +291,62 @@ static void test_edit(void)
 	fz_drop_context(ctx);
 }
 
+/* Written by hand: MuPDF reads it without a cross-reference table. */
+static void make_choices(const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	fputs("%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >> endobj\n"
+		"2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n"
+		"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >> endobj\n"
+		"4 0 obj << /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (c) /Rect [100 600 300 630] /P 3 0 R /DA (/Helv 12 Tf 0 g) /Opt [[(us) (United States)]", f);
+	for (int i = 1; i < 3000; i++) fprintf(f, " (option %d)", i);
+	fputs("] >> endobj\ntrailer << /Root 1 0 R >>\n", f);
+	fclose(f);
+}
+
+static void test_edit_edges(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char path[PATH_CAP], error[256];
+	temp_name(path, sizeof path, "choice");
+	int fd = mkstemp(path);
+	CHECK(fd >= 0);
+	close(fd);
+	make_choices(path);
+	pdf_document *pdf = pdf_open_document(ctx, path);
+	/* more options than are listed must not overrun; the export value is kept */
+	Field_info f;
+	CHECK(edit_field(ctx, pdf, 0, 200, 792 - 615, &f) && f.kind == FIELD_CHOICE && f.noptions == 2000);
+	CHECK(f.noptions && !strcmp(f.options[0], "United States") && !strcmp(f.exports[0], "us") && !strcmp(f.exports[1], "option 1"));
+	edit_field_free(&f);
+	/* a mark over part of a line does not count as the line being marked */
+	const Rect line = {50, 100, 300, 112}, word = {120, 100, 160, 112};
+	CHECK(edit_mark(ctx, pdf, 0, &word, 1, MARK_HIGHLIGHT, false, NULL));
+	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT));
+	CHECK(edit_marked(ctx, pdf, 0, &word, 1, MARK_HIGHLIGHT));
+#ifndef _WIN32
+	/* a link lying where the new file would be written is left alone */
+	char trap[PATH_CAP + 32], other[PATH_CAP + 32];
+	SDL_snprintf(trap, sizeof trap, "%s.pagemoth-new", path);
+	SDL_snprintf(other, sizeof other, "%s.other", path);
+	FILE *o = fopen(other, "wb"); fputs("mine", o); fclose(o);
+	CHECK(!symlink(other, trap));
+	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	char got[8] = "";
+	o = fopen(other, "rb"); CHECK(fread(got, 1, 7, o) == 4 && !strcmp(got, "mine")); fclose(o);
+	remove(trap); remove(other);
+#else
+	(void)error;
+#endif
+	pdf_drop_document(ctx, pdf);
+	remove(path);
+	fz_drop_context(ctx);
+}
+
 int main(void)
 {
 	test_edit();
+	test_edit_edges();
 	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed != 0;

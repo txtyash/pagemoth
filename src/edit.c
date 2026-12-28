@@ -17,10 +17,10 @@ static bool is_markup(enum pdf_annot_type t)
 }
 
 /* Lines of a selection touch their neighbours: only a real overlap counts. */
-static bool covers(fz_rect a, Rect b)
+static bool covers(fz_rect a, const Rect *b)
 {
-	float w = MIN(a.x1, b.x1) - MAX(a.x0, b.x0), h = MIN(a.y1, b.y1) - MAX(a.y0, b.y0);
-	return w > .5f && h > MIN(a.y1 - a.y0, b.y1 - b.y0) * .4f;
+	float w = MIN(a.x1, b->x1) - MAX(a.x0, b->x0), h = MIN(a.y1, b->y1) - MAX(a.y0, b->y0);
+	return w > .5f && h > MIN(a.y1 - a.y0, b->y1 - b->y0) * .4f;
 }
 
 /* The first mark of one of these kinds under any of the rects. */
@@ -31,7 +31,7 @@ static pdf_annot *mark_under(fz_context *ctx, pdf_page *pg, const Rect *r, int n
 		if (!is_markup(t) || (kind >= 0 && t != mark_types[kind])) continue;
 		for (int q = 0; q < pdf_annot_quad_point_count(ctx, a); q++) {
 			fz_rect box = fz_rect_from_quad(pdf_annot_quad_point(ctx, a, q));
-			for (int i = 0; i < n; i++) if (covers(box, r[i])) return a;
+			for (int i = 0; i < n; i++) if (covers(box, &r[i])) return a;
 		}
 	}
 	return NULL;
@@ -54,6 +54,20 @@ static void add_mark(fz_context *ctx, pdf_page *pg, const Rect *r, int n, int ki
 	fz_catch(ctx) fz_rethrow(ctx);
 }
 
+/* Whether a mark of this kind already runs the length of the rect. */
+static bool has_mark(fz_context *ctx, pdf_page *pg, Rect r, int kind)
+{
+	for (pdf_annot *a = pdf_first_annot(ctx, pg); a; a = pdf_next_annot(ctx, a)) {
+		enum pdf_annot_type t = pdf_annot_type(ctx, a);
+		if (!is_markup(t) || (kind >= 0 && t != mark_types[kind])) continue;
+		for (int q = 0; q < pdf_annot_quad_point_count(ctx, a); q++) {
+			fz_rect box = fz_rect_from_quad(pdf_annot_quad_point(ctx, a, q));
+			if (covers(box, &r) && MIN(box.x1, r.x1) - MAX(box.x0, r.x0) > .9f * (r.x1 - r.x0)) return true;
+		}
+	}
+	return false;
+}
+
 bool edit_marked(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n, int kind)
 {
 	pdf_page *pg = NULL;
@@ -61,7 +75,8 @@ bool edit_marked(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, in
 	fz_var(pg); fz_var(found);
 	fz_try(ctx) {
 		pg = pdf_load_page(ctx, pdf, page);
-		found = mark_under(ctx, pg, r, n, kind) != NULL;
+		found = n > 0;
+		for (int i = 0; i < n && found; i++) found = has_mark(ctx, pg, r[i], kind);
 	}
 	fz_always(ctx) fz_drop_page(ctx, (fz_page *)pg);
 	fz_catch(ctx) fz_ignore_error(ctx);
@@ -132,8 +147,8 @@ static int field_kind(fz_context *ctx, pdf_annot *w)
 
 void edit_field_free(Field_info *f)
 {
-	for (int i = 0; i < f->noptions; i++) free(f->options[i]);
-	free(f->options); free(f->value);
+	for (int i = 0; i < f->noptions; i++) { free(f->options[i]); free(f->exports[i]); }
+	free(f->options); free(f->exports); free(f->value);
 	*f = (Field_info){0};
 }
 
@@ -149,11 +164,17 @@ bool edit_field(fz_context *ctx, pdf_document *pdf, int page, float x, float y, 
 		if (w) out->kind = field_kind(ctx, w);
 		if (out->kind == FIELD_TEXT) out->value = xstrdup(pdf_annot_field_value(ctx, w));
 		if (out->kind == FIELD_CHOICE) {
-			int n = CLAMP(pdf_choice_widget_options(ctx, w, 0, NULL), 0, 2000);
-			opts = fz_calloc(ctx, MAX(n, 1), sizeof *opts);
-			if (n) pdf_choice_widget_options(ctx, w, 0, opts);
+			/* MuPDF writes every option there is, so there must be room for all */
+			int all = MAX(pdf_choice_widget_options(ctx, w, 0, NULL), 0), n = MIN(all, 2000);
+			opts = fz_calloc(ctx, (size_t)MAX(all, 1) * 2, sizeof *opts);
+			if (all) { pdf_choice_widget_options(ctx, w, 0, opts); pdf_choice_widget_options(ctx, w, 1, opts + all); }
 			out->options = xcalloc((size_t)MAX(n, 1), sizeof *out->options);
-			for (int i = 0; i < n; i++) out->options[out->noptions++] = xstrndup(opts[i] ? opts[i] : "", MAX_LABEL);
+			out->exports = xcalloc((size_t)MAX(n, 1), sizeof *out->exports);
+			for (int i = 0; i < n; i++) {
+				out->options[i] = xstrndup(opts[i] ? opts[i] : "", MAX_LABEL);
+				out->exports[i] = xstrdup(opts[all + i] ? opts[all + i] : "");
+				out->noptions++;
+			}
 		}
 	}
 	fz_always(ctx) { fz_free(ctx, opts); fz_drop_page(ctx, (fz_page *)pg); }
@@ -184,20 +205,33 @@ bool edit_field_set(fz_context *ctx, pdf_document *pdf, int page, float x, float
 
 /* ---- saving ---- */
 
+/* Into the file that is there, keeping it and its permissions. */
+static bool copy_into(const char *from, const char *to)
+{
+	SDL_IOStream *in = SDL_IOFromFile(from, "rb"), *out = in ? SDL_IOFromFile(to, "r+b") : NULL;
+	bool ok = in && out;
+	char buf[1 << 16];
+	for (size_t n; ok && (n = SDL_ReadIO(in, buf, sizeof buf)) > 0;) ok = SDL_WriteIO(out, buf, n) == n;
+	if (ok) ok = SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF;
+	if (in) SDL_CloseIO(in);
+	if (out) ok = SDL_CloseIO(out) && ok;
+	return ok;
+}
+
 /* Writes beside the file and then renames over it, so that whatever goes wrong
  * the old file is still whole. Changes are appended where the format allows,
  * which keeps earlier signatures and whatever MuPDF does not understand. */
 bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, char *error, size_t cap)
 {
-	char tmp[PATH_CAP + 32];
-	SDL_snprintf(tmp, sizeof tmp, "%s.pagemoth-new", path);
+	char tmp[PATH_CAP];
+	if (!plat_temp_beside(path, tmp, sizeof tmp)) { SDL_strlcpy(error, "cannot write in that folder", cap); return false; }
 	bool ok = false;
 	fz_var(ok);
 	fz_try(ctx) {
 		pdf_write_options opts = pdf_default_write_options;
 		opts.do_incremental = pdf_can_be_saved_incrementally(ctx, pdf);
 		/* appending needs the original to append to */
-		if (opts.do_incremental && !SDL_CopyFile(path, tmp)) fz_throw(ctx, FZ_ERROR_SYSTEM, "%s", SDL_GetError());
+		if (opts.do_incremental && !copy_into(path, tmp)) fz_throw(ctx, FZ_ERROR_SYSTEM, "%s", SDL_GetError());
 		pdf_save_document(ctx, pdf, tmp, &opts);
 		plat_copy_mode(path, tmp);
 		if (!plat_replace(tmp, path)) fz_throw(ctx, FZ_ERROR_SYSTEM, "cannot replace the file");

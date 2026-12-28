@@ -145,6 +145,26 @@ bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
 
 void plat_copy_mode(const char *from, const char *to) { (void)from; (void)to; } /* the folder's rules apply */
 
+bool plat_temp_beside(const char *path, char *out, size_t cap)
+{
+	char dir[MAX_PATH], name[MAX_PATH];
+	SDL_strlcpy(dir, path, sizeof dir);
+	char *slash = SDL_strrchr(dir, '/'), *back = SDL_strrchr(dir, '\\');
+	if (back > slash) slash = back;
+	if (slash) slash[1] = 0; else SDL_strlcpy(dir, ".", sizeof dir);
+	if (!GetTempFileNameA(dir, "pgm", 0, name)) return false; /* creates it */
+	SDL_strlcpy(out, name, cap);
+	return true;
+}
+
+bool plat_writable(const char *path)
+{
+	DWORD a = GetFileAttributesA(path);
+	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_READONLY);
+}
+
+bool plat_replaces_open_files(void) { return false; }
+
 bool plat_has_print_dialog(void) { return true; }
 
 bool plat_print_file(const char *path, const char *pages, char *error, size_t cap)
@@ -326,6 +346,23 @@ void plat_copy_mode(const char *from, const char *to)
 	struct stat st;
 	if (!stat(from, &st)) chmod(to, st.st_mode & 0777);
 }
+
+bool plat_temp_beside(const char *path, char *out, size_t cap)
+{
+	if ((size_t)SDL_snprintf(out, cap, "%s.XXXXXX", path) >= cap) return false;
+	int fd = mkstemp(out); /* a new file, mode 600, never through a link */
+	if (fd < 0) return false;
+	close(fd);
+	return true;
+}
+
+bool plat_writable(const char *path)
+{
+	struct stat st;
+	return !stat(path, &st) && st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH) && !access(path, W_OK);
+}
+
+bool plat_replaces_open_files(void) { return true; }
 
 bool plat_has_print_dialog(void) { return false; }
 

@@ -71,6 +71,9 @@ int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
 bool plat_replace(const char *from, const char *to); /* rename over an existing file */
 void plat_copy_mode(const char *from, const char *to); /* who may read and write it */
+bool plat_temp_beside(const char *path, char *out, size_t cap); /* a new, empty, private file in its folder */
+bool plat_writable(const char *path); /* not marked read-only */
+bool plat_replaces_open_files(void);
 /* Printing goes one of two ways. Where the system has a print dialog, it is
  * shown and asks for the pages as it draws them; elsewhere the PDF goes to the
  * default printer through lp. */
@@ -178,6 +181,7 @@ float gfx_text_fit(int font, float size, float x, float y, float maxw, bool keep
 
 /* ---- doc.c: documents and background work ---- */
 #define TILE 512
+#define IN_MEMORY_LIMIT (64 << 20) /* larger files are read as they are needed */
 enum { DOC_OPENING, DOC_READY, DOC_FAILED, DOC_LOCKED };
 enum { ST_NONE, ST_READY, ST_FAILED };
 
@@ -216,7 +220,8 @@ typedef struct Doc {
 	char *path, *title, *password;
 	char error[256];
 	int state;
-	int64_t mtime, size;
+	int64_t mtime, size; /* as last seen on disk: a reload is asked for when it changes */
+	int64_t read_mtime, read_size; /* of what was opened: only that may be written over */
 	struct Doc *replaces; /* set while reloading; holds a reference */
 	Page *pages; int npages;
 	TocItem *toc; int ntoc;
@@ -279,6 +284,7 @@ void doc_close(Doc *d);
 void doc_evict_page(Page *p);
 void doc_take_page(Msg *m); /* moves the result into the document */
 void doc_take_text(Msg *m);
+void doc_need_text(Doc *d, int page); /* reads it now, on the main thread */
 void search_start(Doc *d, const char *query, int from_page, int dir, int gen);
 bool scan_start(void); /* false when a scan is already running */
 PageText *text_from_stext(fz_context *ctx, fz_stext_page *st, float w, float h, float ox, float oy);
@@ -291,7 +297,7 @@ static inline Rect char_rect(const PageText *t, int i) {
 /* ---- edit.c: changing a PDF. The caller holds the document's lock. ---- */
 enum { MARK_HIGHLIGHT, MARK_UNDERLINE, MARK_STRIKE };
 enum { FIELD_NONE, FIELD_TOGGLE, FIELD_TEXT, FIELD_CHOICE };
-typedef struct { int kind; char *value; char **options; int noptions; } Field_info;
+typedef struct { int kind; char *value; char **options, **exports; int noptions; } Field_info; /* options are shown, exports saved */
 /* kind < 0 is any kind of mark */
 bool edit_marked(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n, int kind);
 bool edit_mark(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int n, int kind, bool remove, const char *note);
@@ -456,7 +462,7 @@ bool ui_find_mouse(float x, float y, bool click, float wheel);
 void ui_find_drag(float dy); /* a finger or held button moving the list */
 bool ui_find_is(int kind);
 bool ui_find_has(const char *text); /* a row of the list holds it */
-typedef void (*Answer)(const char *text);
+typedef void (*Answer)(const char *text, int choice); /* choice is -1 for typed text */
 void ui_ask(const char *hint, const char *value, Answer done); /* a line of text */
 void ui_choose(const char *hint, char *const *options, int n, Answer done);
 int ui_tab_at(float x, float y);
@@ -464,6 +470,7 @@ Rect ui_scrollbar(const Doc *d); /* the thumb */
 int ui_hint_count(void);
 void ui_hints_build(Doc *d);
 const Link *ui_hint_match(const char *typed, bool *partial);
+int ui_hint_page(const Link *l); /* the page a matched hint is on */
 void ui_quit(void);
 bool ui_help_key(const SDL_KeyboardEvent *k);
 void ui_help_scroll(float d);

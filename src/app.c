@@ -339,7 +339,8 @@ static void swap_reloaded(Doc *n)
 			app.hover_uri[0] = 0;
 			if (ui_find_is(FIND_TOC) || ui_find_is(FIND_INPUT) || ui_find_is(FIND_CHOICE)) ui_find_close();
 			if (searched) { app.search_from = view_pos(n); app_search(app.query); app.search_jump = false; }
-			app_toast("%s", old->saved ? old->saved : "Reloaded");
+			if (!old->saved) app_toast("Reloaded");
+			else if (*old->saved) app_toast("%s", old->saved);
 		}
 		n->replaces = NULL;
 		doc_close(old);
@@ -366,6 +367,7 @@ void app_message(Msg *m)
 		return;
 	}
 	if (d->replaces && m->type == MSG_OPENED) { swap_reloaded(d); msg_free(m); return; }
+	if (d->replaces && (m->type == MSG_OPEN_FAILED || m->type == MSG_LOCKED)) d->replaces->saved = NULL;
 	if (d->replaces || !is_open(d)) { msg_free(m); return; } /* closed, or a reload that failed */
 	switch (m->type) {
 	case MSG_OPENED: {
@@ -662,7 +664,9 @@ static pdf_document *editable(Doc *d, fz_permission need)
 	int64_t mtime, size;
 	if (!pdf) app_toast("Only PDF files can be changed");
 	else if (!allowed) app_toast("This document does not allow changes");
-	else if (!plat_stat(d->path, &mtime, &size, NULL) || mtime != d->mtime || size != d->size) app_toast("The file changed on disk: try again");
+	else if (!plat_stat(d->path, &mtime, &size, NULL) || mtime != d->read_mtime || size != d->read_size) app_toast("The file changed on disk since it was opened");
+	else if (!plat_writable(d->path)) app_toast("The file is read-only");
+	else if (!plat_replaces_open_files() && d->read_size > IN_MEMORY_LIMIT) app_toast("Files this large cannot be changed on this system");
 	else return pdf;
 	return NULL;
 }
@@ -675,7 +679,7 @@ static void save_edit(Doc *d, pdf_document *pdf, bool changed, const char *done)
 	bool ok = changed && edit_save(main_ctx, pdf, d->path, error, sizeof error);
 	SDL_UnlockMutex(d->lock);
 	if (!ok) app_toast("Not saved: %s", error);
-	d->saved = ok ? done : "Not saved";
+	d->saved = ok ? done : ""; /* "": the reason is on screen, say nothing more */
 	plat_stat(d->path, &d->mtime, &d->size, NULL);
 	d->has_sel = false;
 	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
@@ -699,10 +703,11 @@ static bool selection_marked(Doc *d, int kind)
 	bool found = false;
 	SDL_LockMutex(d->lock);
 	pdf_document *pdf = pdf_document_from_fz_document(main_ctx, d->fz);
-	for (int p = lo.page; pdf && p <= hi.page && !found; p++) {
+	found = pdf != NULL;
+	for (int p = lo.page; found && p <= hi.page; p++) {
 		Rect r[MARK_LINES];
 		int n = sel_on_page(d, p, lo, hi, r, MARK_LINES);
-		found = n && edit_marked(main_ctx, pdf, p, r, n, kind);
+		found = !n || edit_marked(main_ctx, pdf, p, r, n, kind);
 	}
 	SDL_UnlockMutex(d->lock);
 	return found;
@@ -714,9 +719,12 @@ static void mark_selection(Doc *d, int kind, const char *note)
 	if (!d->has_sel) { app_toast("Select some text first"); return; }
 	pdf_document *pdf = editable(d, FZ_PERMISSION_ANNOTATE);
 	if (!pdf) return;
-	bool remove = !note && selection_marked(d, kind), ok = true;
 	TextPos lo, hi;
 	sel_range(d, &lo, &hi);
+	/* pages the selection runs over without having been on screen */
+	for (int p = lo.page; p <= hi.page; p++) doc_need_text(d, p);
+	sel_range(d, &lo, &hi);
+	bool remove = !note && selection_marked(d, kind), ok = true;
 	SDL_LockMutex(d->lock);
 	for (int p = lo.page; p <= hi.page; p++) {
 		Rect r[MARK_LINES];
@@ -732,12 +740,13 @@ static void c_underline(int n, char c) { DOC; mark_selection(d, MARK_UNDERLINE, 
 static void c_strike(int n, char c) { DOC; mark_selection(d, MARK_STRIKE, NULL); }
 
 /* What a question was asked about, while the reader types the answer. */
-static struct { Doc *doc; int page; float x, y; TextPos a, b; bool lines; } asked_for;
+static struct { Doc *doc; int page; float x, y; TextPos a, b; bool lines, had_note; char **exports; int nexports; } asked_for;
 
-static void note_typed(const char *text)
+static void note_typed(const char *text, int unused)
 {
+	(void)unused;
 	Doc *d = ready();
-	if (!d || d != asked_for.doc) return;
+	if (!d || d != asked_for.doc || (!*text && !asked_for.had_note)) return;
 	d->sel_a = asked_for.a; d->sel_b = asked_for.b; d->sel_lines = asked_for.lines;
 	d->has_sel = true;
 	mark_selection(d, MARK_HIGHLIGHT, text);
@@ -755,16 +764,19 @@ static void c_note(int n, char c)
 	SDL_LockMutex(d->lock);
 	char *old = edit_note(main_ctx, pdf_document_from_fz_document(main_ctx, d->fz), lo.page, r, count);
 	SDL_UnlockMutex(d->lock);
+	if (old && strlen(old) >= sizeof search_field.buf) { app_toast("This note is too long to change here"); free(old); return; }
 	asked_for.doc = d; asked_for.a = d->sel_a; asked_for.b = d->sel_b; asked_for.lines = d->sel_lines;
+	asked_for.had_note = old && *old;
 	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
 	ui_ask("Note on the selection", old ? old : "", note_typed);
 	free(old);
 }
 
-static void field_typed(const char *text)
+static void field_typed(const char *text, int choice)
 {
 	Doc *d = ready();
 	if (!d || d != asked_for.doc) return;
+	if (choice >= 0 && choice < asked_for.nexports) text = asked_for.exports[choice];
 	pdf_document *pdf = editable(d, FZ_PERMISSION_FORM);
 	if (!pdf) return;
 	SDL_LockMutex(d->lock);
@@ -785,9 +797,18 @@ static void fill_field(Doc *d, int page, Rect at)
 	SDL_UnlockMutex(d->lock);
 	if (!found) return;
 	asked_for.doc = d; asked_for.page = page; asked_for.x = x; asked_for.y = y;
-	if (f.kind == FIELD_TOGGLE) field_typed("");
-	else if (f.kind == FIELD_TEXT) ui_ask("Fill in the field", f.value, field_typed);
-	else ui_choose("Choose", f.options, f.noptions, field_typed);
+	for (int i = 0; i < asked_for.nexports; i++) free(asked_for.exports[i]);
+	free(asked_for.exports);
+	asked_for.exports = NULL; asked_for.nexports = 0;
+	if (f.kind == FIELD_TOGGLE) field_typed("", -1);
+	else if (f.kind == FIELD_TEXT) {
+		if (strlen(f.value) >= sizeof search_field.buf) app_toast("This text is too long to change here");
+		else ui_ask("Fill in the field", f.value, field_typed);
+	} else {
+		ui_choose("Choose", f.options, f.noptions, field_typed);
+		asked_for.exports = f.exports; asked_for.nexports = f.noptions;
+		f.exports = xcalloc((size_t)MAX(f.noptions, 1), sizeof *f.exports); /* now ours */
+	}
 	edit_field_free(&f);
 }
 
@@ -822,8 +843,9 @@ static uint8_t *page_image(void *user, int page, int maxw, int maxh, int *w, int
 	return out;
 }
 
-static void pages_typed(const char *pages)
+static void pages_typed(const char *pages, int unused)
 {
+	(void)unused;
 	Doc *d = ready();
 	if (!d || d != asked_for.doc) return;
 	while (*pages == ' ') pages++;
@@ -848,10 +870,31 @@ static void c_print(int n, char c)
 		return;
 	}
 	if (!d->pdf) { app_toast("Only PDF files can be printed here"); return; }
+	if (d->password) { app_toast("A password-protected PDF cannot be printed here"); return; } /* lp cannot open it */
 	ui_ask("Pages to print, such as 1-3,5 (empty prints all)", "", pages_typed);
 }
 
-static void nothing_chosen(const char *text) { (void)text; }
+static void nothing_chosen(const char *text, int i) { (void)text; (void)i; }
+
+/* A note can be long: it opens at the top, broken into lines. */
+static void show_note(const char *text)
+{
+	char *rows[64];
+	int n = 0;
+	for (const char *p = text; *p && n < COUNT(rows);) {
+		size_t len = strcspn(p, "\r\n");
+		if (len > 72) {
+			len = 72;
+			while (len > 40 && p[len] != ' ') len--;
+			while ((p[len] & 0xc0) == 0x80) len--; /* not inside a character */
+		}
+		if (len) rows[n++] = xstrndup(p, len);
+		p += len;
+		p += strspn(p, " \r\n");
+	}
+	if (n) ui_choose("Note", rows, n, nothing_chosen);
+	for (int i = 0; i < n; i++) free(rows[i]);
+}
 
 static void c_properties(int n, char c)
 {
@@ -980,7 +1023,7 @@ const Command commands[] = {
 	{"forward", "Forward again", c_forward, G_JUMP, true},
 	{"mark", "Set a mark", c_mark, G_JUMP, false},
 	{"go-to-mark", "Go to a mark", c_to_mark, G_JUMP, false},
-	{"follow-link", "Follow a link by letters", c_hints, G_JUMP, true},
+	{"follow-link", "Follow a link, field or note by letters", c_hints, G_JUMP, true},
 	{"search", "Search", c_search, G_FIND, true},
 	{"search-back", "Search backwards", c_search_back, G_FIND, true},
 	{"next-match", "Next match", c_next_hit, G_FIND, false},
@@ -1203,10 +1246,10 @@ static bool visual_key(Doc *d, const char *tok, bool plain)
 	return true;
 }
 
-static void follow(Doc *d, const Link *l)
+static void follow(Doc *d, const Link *l, int on)
 {
-	if (l->page == LINK_MARK) { app_toast("%s", l->uri); app.toast_until += 4; return; }
-	if (l->page == LINK_FIELD) return; /* clicked, not followed: see mouse_up */
+	if (l->page == LINK_MARK) { if (l->uri) show_note(l->uri); return; }
+	if (l->page == LINK_FIELD) { fill_field(d, on, l->r); return; }
 	if (l->page >= 0) {
 		const Page *p = &d->pages[l->page];
 		view_push_jump(d);
@@ -1214,6 +1257,7 @@ static void follow(Doc *d, const Link *l)
 		show_pill();
 		return;
 	}
+	if (!l->uri) return;
 	/* A PDF must not be able to launch anything but a browser or mail program. */
 	if (!SDL_strncasecmp(l->uri, "https://", 8) || !SDL_strncasecmp(l->uri, "http://", 7) || !SDL_strncasecmp(l->uri, "mailto:", 7)) {
 		if (!SDL_OpenURL(l->uri)) app_toast("Could not open the link");
@@ -1231,7 +1275,7 @@ static void hint_key(Doc *d, const SDL_KeyboardEvent *k)
 	app.hint[n] = (char)k->key; app.hint[n + 1] = 0;
 	app.dirty = true;
 	const Link *l = ui_hint_match(app.hint, &partial);
-	if (l) { set_mode(MODE_NORMAL); follow(d, l); }
+	if (l) { int on = ui_hint_page(l); Link go = *l; char *uri = go.uri ? xstrdup(go.uri) : NULL; go.uri = uri; set_mode(MODE_NORMAL); follow(d, &go, on); free(uri); }
 	else if (!partial) set_mode(MODE_NORMAL);
 }
 
@@ -1516,8 +1560,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	if (click) {
 		int page; float px, py;
 		const Link *l = link_at(d, x, y);
-		if (l && l->page == LINK_FIELD && view_hit(d, x, y, &page, &px, &py)) fill_field(d, page, l->r);
-		else if (l) follow(d, l);
+		if (l && view_hit(d, x, y, &page, &px, &py)) follow(d, l, page);
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
 	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;

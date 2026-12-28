@@ -127,7 +127,7 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `]] [[`, `t` | next and previous section, find in contents |
 | `o`, `b`, `:` | find a file, a tab, a command or a page |
 | `/ ? n N` | search |
-| `f` | follow a link by typing its letters |
+| `f` | follow a link, field or note by typing its letters |
 | `v V`, then motions, `y` | select and copy |
 | `H U S`, `M` | highlight, underline, strike out the selection; write a note on it |
 | `p`, `gi` | print, document properties |

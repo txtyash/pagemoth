@@ -12,7 +12,6 @@
 #include <string.h>
 
 #define MAX_WORKERS 6
-#define IN_MEMORY_LIMIT (64 << 20)
 
 typedef struct { bool active; Want w; fz_cookie cookie; } Job;
 
@@ -665,7 +664,7 @@ Doc *doc_open(const char *path, const char *password, Doc *replaces)
 	d->s = d->ts = 1;
 	for (int i = 0; i < 26; i++) d->marks[i].page = -1;
 	plat_stat(path, &d->mtime, &d->size, NULL);
-	d->seen_mtime = d->mtime; d->seen_size = d->size;
+	d->seen_mtime = d->read_mtime = d->mtime; d->seen_size = d->read_size = d->size;
 	if (replaces) { doc_ref(replaces); d->replaces = replaces; }
 	SDL_AddAtomicInt(&openers, 1);
 	SDL_Thread *t = SDL_CreateThread(opener, "open", d);
@@ -727,6 +726,15 @@ void doc_take_text(Msg *m)
 	p->text = m->text;
 	SDL_UnlockMutex(q.m);
 	m->text = NULL;
+}
+
+void doc_need_text(Doc *d, int page)
+{
+	Msg m = {.doc = d, .page = page};
+	if (d->pages[page].text) return;
+	m.text = extract_page(main_ctx, d, page);
+	doc_take_text(&m);
+	free(m.text);
 }
 
 void doc_evict_page(Page *p)

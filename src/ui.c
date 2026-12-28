@@ -388,9 +388,10 @@ static void accept(void)
 	switch (fd.kind) {
 	case FIND_INPUT: case FIND_CHOICE: {
 		if (fd.kind == FIND_CHOICE && !it) return;
-		char *text = xstrdup(fd.kind == FIND_CHOICE ? it->main : q);
+		int choice = fd.kind == FIND_CHOICE && it ? it->id : -1;
+		char *text = xstrdup(fd.kind == FIND_CHOICE && it ? it->main : q);
 		ui_find_close();
-		answer(text);
+		answer(text, choice);
 		free(text);
 		return;
 	}
@@ -711,14 +712,13 @@ void ui_hints_build(Doc *d)
 		const Page *p = &d->pages[i];
 		if (!p->nlinks) continue;
 		for (int j = 0; j < p->nlinks && nhints < k * k; j++) {
-			if (p->links[j].page < LINK_WEB) continue;
 			Rect r = view_to_px(d, i, p->links[j].r);
 			r.y0 += off; r.y1 += off;
 			if (r.y1 < 4 * u || r.y0 > vh - 4 * u || r.x1 < 0 || r.x0 > vw) continue;
 			bool dup = false; /* one link broken over lines is still one link */
 			for (int q = MAX(0, nhints - 2); q < nhints; q++) {
 				const Link *o = &hints[q].link, *l = &p->links[j];
-				dup |= o->page == l->page && fabsf(o->y - l->y) < 1 && fabsf(hints[q].r.y0 - r.y0) < 30 * u && (o->page >= 0 ? o->x == l->x : !strcmp(o->uri, l->uri));
+				dup |= l->page >= LINK_WEB && o->page == l->page && fabsf(o->y - l->y) < 1 && fabsf(hints[q].r.y0 - r.y0) < 30 * u && (o->page >= 0 ? o->x == l->x : !strcmp(o->uri, l->uri));
 			}
 			if (dup) continue;
 			Hint h = {.link = p->links[j], .r = r, .in = i};
@@ -741,6 +741,8 @@ const Link *ui_hint_match(const char *typed, bool *partial)
 	}
 	return NULL;
 }
+
+int ui_hint_page(const Link *l) { return ((const Hint *)l)->in; } /* its first member */
 
 static void draw_hints(const Doc *d)
 {

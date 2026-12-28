@@ -3,7 +3,7 @@
 #config fit = page
 #open docs/form.pdf
 wait
-expect saved-fields 0
+expect saved-fields 1
 click 0.4 0.16
 wait
 expect mode finder
@@ -11,10 +11,10 @@ text Ada Lovelace
 wait
 press save
 wait
-expect saved-fields 1
+expect saved-fields 2
 click 0.24 0.22
 wait
-expect saved-fields 2
+expect saved-fields 3
 click 0.31 0.278
 wait
 expect mode finder
@@ -22,7 +22,7 @@ shot choices.bmp
 key Down
 key Return
 wait
-expect saved-fields 3
+expect saved-fields 4
 shot filled.bmp
 # Esc leaves a field as it was
 click 0.4 0.16
@@ -30,5 +30,19 @@ wait
 text nothing
 key Escape
 wait
-expect saved-fields 3
+expect saved-fields 4
+# too long to edit without cutting it: left as it is
+click 0.4 0.425
+wait
+expect mode normal
+# the keyboard reaches fields by letters, as it does links
+key f
+wait
+expect mode hints
+shot hints.bmp
+key f
+wait
+expect mode finder
+key Escape
+wait
 quit

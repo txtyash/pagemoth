@@ -15,6 +15,7 @@
  *   wheel NOTCHES           the mouse wheel; negative is down
  *   tap X Y                 with a finger
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
+ *   spoil                   overwrite the open file with rubbish
  *   drop FILE               as if dropped on the window
  *   shot FILE.bmp
  *   record FILE             raw RGBA frames from here on, RECORD_FPS a second,
@@ -293,6 +294,10 @@ static void run(char *s)
 		e.wheel.y = v[0];
 		later(e);
 	} else if (!strcmp(s, "drop")) app_open(args, true);
+	else if (!strcmp(s, "spoil")) { /* as another program would, mid-write */
+		FILE *f = cur_doc() ? fopen(cur_doc()->path, "wb") : NULL;
+		if (f) { fputs("half written", f); fclose(f); } else fail("cannot spoil", "");
+	}
 	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);
 	else if (!strcmp(s, "expect")) expect(args);
 	else if (!strcmp(s, "quit")) {
