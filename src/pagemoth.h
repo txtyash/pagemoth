@@ -56,6 +56,14 @@ char *xstrndup(const char *s, size_t max); /* cut at a UTF-8 boundary */
 	(v)[(n)++] = (item); } while (0)
 int utf8_decode(const char *s, uint32_t *cp); /* bytes consumed; 0 at end; invalid bytes give U+FFFD */
 int utf8_encode(uint32_t cp, char out[4]);
+/* Whether a name read out of a file would lead to another machine's share that
+ * the PDF itself is not on: merely looking there hands Windows' login to it. */
+bool path_foreign_share(const char *name, const char *pdf);
+/* Whether text read for a search is still worth holding, with this much held. */
+bool text_worth_keeping(size_t held, int nhits);
+/* The next line of s, cut between words near max bytes and never inside a
+ * character: returns where it starts and its length; NULL when there is no more. */
+const char *next_line(const char **s, size_t max, size_t *len);
 uint32_t fold_char(uint32_t cp); /* simple lowercase plus quote/dash folding */
 bool parse_color(const char *s, Color *out);
 void path_tilde(const char *path, char *out, size_t cap); /* abbreviate $HOME to ~ */
@@ -66,6 +74,7 @@ const char *path_base(const char *path);
 void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap); /* .../pagemoth */
 bool plat_mkdirs(const char *path);
 bool plat_realpath(const char *path, char out[PATH_CAP]);
+bool plat_is_file(const char *path); /* an ordinary file: not a folder, pipe or device */
 bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir);
 int plat_lock(const char *path); /* advisory lock; returns handle or -1 */
 void plat_unlock(int handle);
@@ -222,6 +231,7 @@ typedef struct Doc {
 	char *path, *title, *password;
 	char error[256];
 	int state;
+	size_t text_bytes; /* held in pages[].text; guarded as they are */
 	int64_t mtime, size; /* as last seen on disk: a reload is asked for when it changes */
 	int64_t read_mtime, read_size; /* of what was opened: only that may be written over */
 	struct Doc *replaces; /* set while reloading; holds a reference */
@@ -277,7 +287,8 @@ bool work_init(void);
 void work_quit(void);
 void work_want(const Want *w, int n); /* replaces the previous wish list */
 Msg *work_next(int max_uploads, int *uploads); /* next finished message, or NULL */
-bool work_pending(void);
+bool work_pending(void); /* answers waiting to be taken */
+bool work_busy(void); /* or still being made: for scripts that wait */
 void msg_free(Msg *m);
 Doc *doc_open(const char *path, const char *password, Doc *replaces);
 void doc_ref(Doc *d);

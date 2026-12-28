@@ -25,6 +25,44 @@ static void forget_config(void)
 	cfg.nerrors = cfg.nsearch = 0;
 }
 
+static void quiet(void *user, const char *message) { (void)user; (void)message; }
+
+/* Marking, filling in and rearranging, on whatever MuPDF makes of the bytes. */
+static void edit_pdf(const uint8_t *data, size_t n)
+{
+	static fz_context *ctx;
+	if (!ctx) {
+		ctx = fz_new_context(NULL, NULL, 8 << 20);
+		fz_set_warning_callback(ctx, quiet, NULL);
+		fz_set_error_callback(ctx, quiet, NULL);
+	}
+	fz_buffer *buf = NULL; fz_stream *stm = NULL; pdf_document *pdf = NULL;
+	fz_var(buf); fz_var(stm); fz_var(pdf);
+	fz_try(ctx) {
+		buf = fz_new_buffer_from_copied_data(ctx, data, n);
+		stm = fz_open_buffer(ctx, buf);
+		pdf = pdf_open_document_with_stream(ctx, stm);
+		int pages = pdf_count_pages(ctx, pdf);
+		const Rect r = {10, 10, 300, 40};
+		if (pages > 0 && pages < 50) {
+			edit_mark(ctx, pdf, 0, &r, 1, MARK_HIGHLIGHT, false, "note");
+			free(edit_note(ctx, pdf, 0, &r, 1));
+			edit_marked(ctx, pdf, 0, &r, 1, -1);
+			for (float y = 0; y < 800; y += 97) {
+				Field_info f;
+				if (!edit_field(ctx, pdf, 0, 100, y, &f)) continue;
+				edit_field_set(ctx, pdf, 0, 100, y, f.noptions ? f.exports[0] : "x");
+				edit_field_free(&f);
+			}
+			edit_page_turn(ctx, pdf, 0, 90);
+			edit_page_move(ctx, pdf, 0, pages - 1);
+			edit_page_delete(ctx, pdf, 0);
+		}
+	}
+	fz_always(ctx) { pdf_drop_document(ctx, pdf); fz_drop_stream(ctx, stm); fz_drop_buffer(ctx, buf); }
+	fz_catch(ctx) fz_ignore_error(ctx);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 {
 	static char path[64];
@@ -33,7 +71,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		binds_default();
 	}
 	if (!n) return 0;
-	const uint8_t kind = data[0] % 4;
+	const uint8_t kind = data[0] % 6;
 	data++, n--;
 	if (kind == 0) {
 		write_file(path, data, n);
@@ -53,6 +91,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		Rect r;
 		synctex_inverse(ctx, path, 0, 100, 100, file, sizeof file, &line);
 		synctex_forward(ctx, path, "main.tex", 5, &page, &r);
+	} else if (kind == 4) {
+		char *s = xrealloc(NULL, n + 1);
+		memcpy(s, data, n);
+		s[n] = 0;
+		const char *p = s;
+		size_t len, left = strlen(s) + 1;
+		while (next_line(&p, 72, &len)) if (!len || !--left) abort(); /* it must end */
+		free(s);
+	} else if (kind == 5) {
+		edit_pdf(data, n);
 	} else {
 		/* "query\0text" */
 		char *s = xcalloc(n + 2, 1);

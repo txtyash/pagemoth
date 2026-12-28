@@ -896,17 +896,8 @@ static void show_note(const char *text)
 {
 	char *rows[64];
 	int n = 0;
-	for (const char *p = text; *p && n < COUNT(rows);) {
-		size_t len = strcspn(p, "\r\n");
-		if (len > 72) {
-			len = 72;
-			while (len > 40 && p[len] != ' ') len--;
-			while ((p[len] & 0xc0) == 0x80) len--; /* not inside a character */
-		}
-		if (len) rows[n++] = xstrndup(p, len);
-		p += len;
-		p += strspn(p, " \r\n");
-	}
+	size_t len;
+	for (const char *p; n < COUNT(rows) && (p = next_line(&text, 72, &len));) rows[n++] = xstrndup(p, len);
 	if (n) ui_choose("Note", rows, n, nothing_chosen);
 	for (int i = 0; i < n; i++) free(rows[i]);
 }
@@ -1148,11 +1139,24 @@ static void c_recognise(int n, char c)
 
 /* ---- TeX: from the page to the source, and back ---- */
 
+/* The name comes out of a file that came with the PDF: it must name a real
+ * file. Where the editor may be a command script, as code is on Windows, the
+ * characters such a script acts on are refused too. */
+static bool source_usable(const char *path)
+{
+	if (!plat_is_file(path)) return false;
+#ifdef _WIN32
+	if (strpbrk(path, "&|<>^%!\"")) return false;
+#endif
+	return true;
+}
+
 static void open_source(const Doc *d, const char *file, int line)
 {
 	char path[PATH_CAP + 8];
 	if (!plat_is_absolute(file)) SDL_snprintf(path, sizeof path, "%.*s%s", (int)(path_base(d->path) - d->path), d->path, file);
 	else SDL_strlcpy(path, file, sizeof path);
+	if (!source_usable(path)) { app_toast("No such source file: %s", path_base(path)); return; }
 	if (!cfg.editor) {
 		char where[PATH_CAP + 32];
 		SDL_snprintf(where, sizeof where, "%s:%d", path, line);

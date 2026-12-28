@@ -24,7 +24,7 @@
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
+ *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, links N, chars N, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -213,6 +213,8 @@ static void expect(char *args)
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
 	else if (!strcmp(what, "zoom")) got = d && d->placed ? (long)(d->s / view_zoom100() * 100 + .5) : 0; /* percent */
 	else if (!strcmp(what, "npages")) got = d ? d->npages : 0;
+	else if (!strcmp(what, "links")) got = d ? d->pages[0].nlinks : 0; /* of the first page */
+	else if (!strcmp(what, "chars")) got = d && d->pages[0].text ? d->pages[0].text->n : 0;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "saved-marks") || !strcmp(what, "saved-fields")) got = count_saved(d, what[6] == 'm');
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;
@@ -358,7 +360,7 @@ void script_step(bool busy)
 	}
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
-	settled = !busy && app_idle() && !work_pending() ? settled + 1 : 0;
+	settled = !busy && app_idle() && !work_busy() ? settled + 1 : 0;
 	if (settled < 4) return;
 	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */

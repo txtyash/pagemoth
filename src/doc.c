@@ -104,6 +104,15 @@ Msg *work_next(int max_uploads, int *uploads)
 	return m;
 }
 
+bool work_busy(void)
+{
+	SDL_LockMutex(q.m);
+	bool r = q.head != NULL || q.nwants > 0;
+	for (int i = 0; i < MAX_WORKERS; i++) r |= q.jobs[i].active; /* its answer is still to come */
+	SDL_UnlockMutex(q.m);
+	return r;
+}
+
 bool work_pending(void)
 {
 	SDL_LockMutex(q.m);
@@ -142,20 +151,22 @@ void work_want(const Want *w, int n)
 
 static uint16_t quant(float v, float unit) { return (uint16_t)CLAMP(v / unit + .5f, 0.f, 65535.f); }
 
+#define MAX_PAGE_CHARS (1 << 20) /* far past any real page */
+
 PageText *text_from_stext(fz_context *ctx, fz_stext_page *st, float w, float h, float ox, float oy)
 {
 	(void)ctx;
 	int n = 0;
 	for (fz_stext_block *b = st->first_block; b; b = b->next) if (b->type == FZ_STEXT_BLOCK_TEXT)
 		for (fz_stext_line *l = b->u.t.first_line; l; l = l->next)
-			for (fz_stext_char *c = l->first_char; c; c = c->next) n++;
+			for (fz_stext_char *c = l->first_char; c && n < MAX_PAGE_CHARS; c = c->next) n++;
 	PageText *t = xcalloc(1, sizeof *t + (size_t)n * sizeof(Char));
 	t->unit = MAX(MAX(w, h), 1) / 65535;
 	for (fz_stext_block *b = st->first_block; b; b = b->next) if (b->type == FZ_STEXT_BLOCK_TEXT) {
 		int block_start = t->n;
 		for (fz_stext_line *l = b->u.t.first_line; l; l = l->next) {
 			int line_start = t->n;
-			for (fz_stext_char *c = l->first_char; c; c = c->next) {
+			for (fz_stext_char *c = l->first_char; c && t->n < n; c = c->next) {
 				fz_rect r = fz_rect_from_quad(c->quad);
 				uint32_t cp = c->c < 32 || c->c > 0x10ffff ? ' ' : (uint32_t)c->c;
 				t->ch[t->n++] = (Char){quant(r.x0 - ox, t->unit), quant(r.y0 - oy, t->unit),
@@ -473,13 +484,17 @@ static int keep_photos(Rect *v, int n, const uint8_t *px, int w, int h, const Pa
 	return kept;
 }
 
+#define MAX_LINKS 4096 /* of each kind, on one page */
+#define MAX_LINK_BYTES (1 << 20) /* all of a page's addresses and notes */
+
 static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 {
 	Page *p = &d->pages[page];
 	Msg *m = msg_new(MSG_PAGE, d, page);
 	fz_page *pg = NULL; fz_link *links = NULL;
 	int cap = 0;
-	fz_var(pg); fz_var(links);
+	size_t bytes = 0;
+	fz_var(pg); fz_var(links); fz_var(bytes);
 
 	SDL_LockMutex(d->lock);
 	fz_try(ctx) {
@@ -487,11 +502,12 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 		m->list = fz_new_display_list_from_page(ctx, pg);
 		m->ok = true;
 		links = fz_load_links(ctx, pg);
-		for (fz_link *l = links; l; l = l->next) {
+		for (fz_link *l = links; l && m->nlinks < MAX_LINKS && bytes < MAX_LINK_BYTES; l = l->next) {
 			Link k = {.r = {l->rect.x0 - p->ox, l->rect.y0 - p->oy, l->rect.x1 - p->ox, l->rect.y1 - p->oy}, .page = -1};
 			if (!l->uri) continue;
 			if (fz_is_external_link(ctx, l->uri)) {
 				k.uri = xstrndup(l->uri, MAX_URI);
+				bytes += strlen(k.uri);
 			} else {
 				float x = 0, y = 0;
 				fz_location loc = fz_resolve_link(ctx, d->fz, l->uri, &x, &y);
@@ -504,14 +520,15 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 		}
 		/* notes to show and form fields to fill in come after the links */
 		pdf_page *pp = pdf_page_from_fz_page(ctx, pg);
-		for (pdf_annot *a = pp ? pdf_first_annot(ctx, pp) : NULL; a; a = pdf_next_annot(ctx, a)) {
+		for (pdf_annot *a = pp ? pdf_first_annot(ctx, pp) : NULL; a && m->nlinks < 2 * MAX_LINKS && bytes < 2 * MAX_LINK_BYTES; a = pdf_next_annot(ctx, a)) {
 			if (!pdf_annot_has_quad_points(ctx, a) || !*pdf_annot_contents(ctx, a)) continue;
 			fz_rect r = pdf_bound_annot(ctx, a);
 			Link k = {.r = {r.x0 - p->ox, r.y0 - p->oy, r.x1 - p->ox, r.y1 - p->oy}, .page = LINK_MARK};
 			k.uri = xstrndup(pdf_annot_contents(ctx, a), 4000);
+			bytes += strlen(k.uri);
 			VEC_PUSH(m->links, m->nlinks, cap, k);
 		}
-		for (pdf_annot *w = pp ? pdf_first_widget(ctx, pp) : NULL; w; w = pdf_next_widget(ctx, w)) {
+		for (pdf_annot *w = pp ? pdf_first_widget(ctx, pp) : NULL; w && m->nlinks < 3 * MAX_LINKS; w = pdf_next_widget(ctx, w)) {
 			if (pdf_widget_is_readonly(ctx, w)) continue;
 			fz_rect r = pdf_bound_widget(ctx, w);
 			Link k = {.r = {r.x0 - p->ox, r.y0 - p->oy, r.x1 - p->ox, r.y1 - p->oy}, .page = LINK_FIELD};
@@ -818,6 +835,7 @@ void doc_take_text(Msg *m)
 	if (p->text) return;
 	SDL_LockMutex(q.m);
 	p->text = m->text;
+	if (p->text) m->doc->text_bytes += sizeof *p->text + (size_t)p->text->n * sizeof(Char);
 	SDL_UnlockMutex(q.m);
 	m->text = NULL;
 }
@@ -883,11 +901,13 @@ static int SDLCALL search_thread(void *arg)
 			int page = (from + dir * i + d->npages) % d->npages;
 			SDL_LockMutex(q.m);
 			PageText *t = d->pages[page].text; /* once set it lives as long as the document */
+			size_t held = d->text_bytes;
 			SDL_UnlockMutex(q.m);
 			PageText *mine = t ? NULL : extract_page(ctx, d, page, true);
 			Range *hits;
 			int n = text_find(t ? t : mine, query, nq, exact, &hits);
-			if (mine) { Msg *m = msg_new(MSG_TEXT, d, page); m->text = mine; post(m); }
+			if (mine && text_worth_keeping(held, n)) { Msg *m = msg_new(MSG_TEXT, d, page); m->text = mine; post(m); }
+			else free(mine);
 			if (n) { Msg *m = msg_new(MSG_HITS, d, page); m->hits = hits; m->nhits = n; m->gen = gen; post(m); }
 		}
 		if (i == d->npages) { Msg *m = msg_new(MSG_SEARCH_END, d, 0); m->gen = gen; post(m); }

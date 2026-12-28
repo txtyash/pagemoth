@@ -448,6 +448,9 @@ void view_tile(const Msg *m, double now)
 	while (ntiles >= cap) {
 		int old = 0;
 		for (int i = 1; i < ntiles; i++) if (tiles[i].used < tiles[old].used) old = i;
+		/* many tiny pages can want more than the cap: evicting one of those
+		 * would have it drawn again, for ever */
+		if (tiles[old].used >= frame - 1) break;
 		if (t.tex) gfx_tex_free(t.tex);
 		t.tex = tiles[old].tex; /* reuse the storage */
 		tiles[old] = tiles[--ntiles];

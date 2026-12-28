@@ -163,6 +163,34 @@ def synctex(where):
     (where / "main.tex").write_text("\n" * 130)
 
 
+def tiny(pages):
+    """Far more pages than one screen can hold at any sensible size."""
+    kids = " ".join(f"{3 + i} 0 R" for i in range(pages)).encode()
+    mark = b"0 0 m 20 20 l S"
+    return assemble([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count %d /Kids [%s] >>" % (pages, kids),
+        *[b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 20] /Contents %d 0 R >>" % (3 + pages)] * pages,
+        b"<< /Length %d >>\nstream\n" % len(mark) + mark + b"\nendstream",
+    ])
+
+
+def greedy():
+    """One page asking for more links and more text than any real one has."""
+    # 110 short lines of 10000 tiny letters, all on the page
+    paint = zlib.compress(b"BT /F 0.05 Tf 1 TL 10 700 Td " + (b"(" + b"a" * 10000 + b") ' ") * 110 + b"ET")
+    link = b"<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A << /S /URI /URI (https://example.org/) >> >>"
+    return assemble([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [" + b"6 0 R " * 6000 +
+        b"] /Resources << /Font << /F 5 0 R >> >> >>",
+        b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(paint) + paint + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        link,
+    ])
+
+
 def assemble(objs):
     out = bytearray(b"%PDF-1.7\n")
     offsets = []
@@ -183,6 +211,8 @@ if __name__ == "__main__":
     (where / "notes.pdf").write_bytes(build(3, outline=False))
     (where / "form.pdf").write_bytes(form())
     (where / "scan.pdf").write_bytes(scan())
+    (where / "tiny.pdf").write_bytes(tiny(600))
+    (where / "greedy.pdf").write_bytes(greedy())
     synctex(where)
     (where / "a-much-longer-file-name-about-scheduling-work-across-shared-queues.pdf").write_bytes(build(2))
     (where / "many").mkdir(exist_ok=True)

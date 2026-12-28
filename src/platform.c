@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/file.h>
+#include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -130,6 +131,12 @@ bool plat_realpath(const char *path, char out[PATH_CAP])
 	if (!n || n >= PATH_CAP || GetFileAttributesA(out) == INVALID_FILE_ATTRIBUTES) return false;
 	slashes(out);
 	return true;
+}
+
+bool plat_is_file(const char *path)
+{
+	DWORD a = GetFileAttributesA(path);
+	return a != INVALID_FILE_ATTRIBUTES && !(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE));
 }
 
 bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)
@@ -292,7 +299,13 @@ void plat_dir(const char *xdg_var, const char *fallback, char *out, size_t cap)
 {
 	const char *base = getenv(xdg_var), *home = getenv("HOME");
 	if (base && base[0] == '/') SDL_snprintf(out, cap, "%s/" APP_NAME, base);
-	else SDL_snprintf(out, cap, "%s/%s/" APP_NAME, home ? home : "/tmp", fallback);
+	else {
+		if (!home || home[0] != '/') {
+			const struct passwd *me = getpwuid(getuid());
+			home = me && me->pw_dir ? me->pw_dir : "/nonexistent";
+		}
+		SDL_snprintf(out, cap, "%s/%s/" APP_NAME, home, fallback);
+	}
 }
 
 bool plat_mkdirs(const char *path)
@@ -311,6 +324,12 @@ bool plat_realpath(const char *path, char out[PATH_CAP])
 	bool ok = SDL_strlcpy(out, r, PATH_CAP) < PATH_CAP;
 	free(r);
 	return ok;
+}
+
+bool plat_is_file(const char *path)
+{
+	struct stat st;
+	return !stat(path, &st) && S_ISREG(st.st_mode);
 }
 
 bool plat_stat(const char *path, int64_t *mtime_ns, int64_t *size, bool *is_dir)

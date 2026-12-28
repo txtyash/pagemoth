@@ -12,6 +12,7 @@
 
 #define SP_PER_BP 65781.76
 #define MAX_SYNCTEX (64 << 20) /* bytes, unpacked */
+#define MAX_INPUTS 4096 /* lines naming a source file that are looked at */
 
 /* The file's records, one call each. tag is the input's number. */
 typedef struct { int page, tag, line; double x, y, w, h, d; bool box; } Spot;
@@ -29,15 +30,18 @@ static char *slurp(fz_context *ctx, const char *pdf)
 	for (int packed = 1; packed >= 0 && !text; packed--) {
 		char path[PATH_CAP + 16];
 		SDL_snprintf(path, sizeof path, "%.*s.synctex%s", stem, pdf, packed ? ".gz" : "");
-		if (!plat_stat(path, NULL, NULL, NULL)) continue;
+		if (!plat_is_file(path)) continue; /* a pipe would never end */
 		fz_try(ctx) {
 			file = fz_open_file(ctx, path);
 			/* 47: take the gzip wrapper off */
 			flat = packed ? fz_open_flated(ctx, file, 47) : fz_keep_stream(ctx, file);
-			buf = fz_read_all(ctx, flat, 1 << 16);
+			unsigned char chunk[1 << 16];
+			buf = fz_new_buffer(ctx, sizeof chunk);
+			size_t got, n = 0;
+			while (n <= MAX_SYNCTEX && (got = fz_read(ctx, flat, chunk, sizeof chunk)) > 0) { fz_append_data(ctx, buf, chunk, got); n += got; }
 			unsigned char *data;
-			size_t n = fz_buffer_storage(ctx, buf, &data);
-			if (n < MAX_SYNCTEX) { text = xrealloc(NULL, n + 1); memcpy(text, data, n); text[n] = 0; }
+			n = fz_buffer_storage(ctx, buf, &data);
+			if (n <= MAX_SYNCTEX) { text = xrealloc(NULL, n + 1); memcpy(text, data, n); text[n] = 0; }
 		}
 		fz_always(ctx) { fz_drop_buffer(ctx, buf); fz_drop_stream(ctx, flat); fz_drop_stream(ctx, file); buf = NULL; flat = file = NULL; }
 		fz_catch(ctx) fz_ignore_error(ctx);
@@ -124,6 +128,7 @@ bool synctex_inverse(fz_context *ctx, const char *pdf, int page, float x, float 
 	Back b = {.page = page, .x = x, .y = y};
 	if (text) walk(text, back_spot, &b);
 	if (b.any) name = input_name(text, b.found.tag);
+	if (name && path_foreign_share(name, pdf)) { free(name); name = NULL; }
 	if (name) { SDL_strlcpy(file, name, cap); *line = b.found.line; }
 	free(text); free(name);
 	return name != NULL;
@@ -150,6 +155,7 @@ static bool ahead_spot(void *user, const Spot *s)
 static bool same_file(const char *pdf, const char *input, const char *asked)
 {
 	char a[PATH_CAP], b[PATH_CAP], full[PATH_CAP + 8];
+	if (path_foreign_share(input, pdf)) return false;
 	if (plat_is_absolute(input)) SDL_strlcpy(full, input, sizeof full);
 	else SDL_snprintf(full, sizeof full, "%.*s%s", (int)(path_base(pdf) - pdf), pdf, input);
 	if (plat_realpath(full, a) && plat_realpath(asked, b)) return !strcmp(a, b);
@@ -163,10 +169,12 @@ bool synctex_forward(fz_context *ctx, const char *pdf, const char *file, int lin
 	char *text = slurp(ctx, pdf);
 	if (!text) return false;
 	char tags[4096] = {0};
-	for (const char *p = text; p; p = strchr(p, '\n'), p = p ? p + 1 : NULL) {
+	int inputs = 0;
+	for (const char *p = text; p && inputs < MAX_INPUTS; p = strchr(p, '\n'), p = p ? p + 1 : NULL) {
 		if (strncmp(p, "Input:", 6)) continue;
+		inputs++;
 		int tag = atoi(p + 6);
-		char *name = tag >= 0 && tag < COUNT(tags) ? input_name(p, tag) : NULL;
+		char *name = tag >= 0 && tag < COUNT(tags) && !tags[tag] ? input_name(p, tag) : NULL;
 		if (name && same_file(pdf, name, file)) tags[tag] = 1;
 		free(name);
 	}

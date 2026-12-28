@@ -1,0 +1,6 @@
+# A page cannot ask for unlimited links or text.
+#open docs/greedy.pdf
+wait
+expect links 4096
+expect chars 1048576
+quit

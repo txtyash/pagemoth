@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int failed, passed;
 #define CHECK(x) do { if (x) passed++; else { failed++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -500,12 +501,67 @@ static void test_synctex(void)
 	fz_drop_context(ctx);
 }
 
+static void test_hostile_names(void)
+{
+	/* a share of someone else's is not even looked at */
+	CHECK(path_foreign_share("//attacker.example/share/a.tex", "/home/me/x.pdf"));
+	CHECK(path_foreign_share("\\\\attacker.example\\share\\a.tex", "C:/Users/me/x.pdf"));
+	CHECK(path_foreign_share("//server/other/a.tex", "//server/papers/x.pdf"));
+	CHECK(path_foreign_share("//server/papers", "//server/papers/x.pdf"));
+	CHECK(!path_foreign_share("//server/papers/tex/a.tex", "//server/papers/x.pdf"));
+	CHECK(!path_foreign_share("\\\\server\\papers\\a.tex", "//server/papers/x.pdf"));
+	CHECK(!path_foreign_share("/home/me/a.tex", "/home/me/x.pdf"));
+	CHECK(!path_foreign_share("a.tex", "/home/me/x.pdf"));
+	CHECK(text_worth_keeping(0, 0));
+	CHECK(!text_worth_keeping((size_t)200 << 20, 0));
+	CHECK(text_worth_keeping((size_t)200 << 20, 1));
+	CHECK(!text_worth_keeping((size_t)600 << 20, 1));
+#ifndef _WIN32
+	char dir[PATH_CAP], out[PATH_CAP], fifo[PATH_CAP + 16];
+	temp_name(dir, sizeof dir, "nohome");
+	CHECK(mkdtemp(dir) != NULL);
+	SDL_snprintf(fifo, sizeof fifo, "%s/x.synctex", dir);
+	CHECK(!mkfifo(fifo, 0600) && !plat_is_file(fifo) && !plat_is_file(dir));
+	remove(fifo); rmdir(dir);
+	const char *home = getenv("HOME");
+	char *was = home ? xstrdup(home) : NULL;
+	unsetenv("HOME");
+	plat_dir("PAGEMOTH_UNSET", ".config", out, sizeof out);
+	CHECK(strncmp(out, "/tmp", 4));
+	if (was) setenv("HOME", was, 1);
+	free(was);
+#endif
+}
+
+static void test_lines(void)
+{
+	const char *p = "  one two three four\r\nfive";
+	size_t len;
+	const char *l = next_line(&p, 10, &len);
+	CHECK(l && len == 7 && !strncmp(l, "one two", len));
+	l = next_line(&p, 10, &len);
+	CHECK(l && len == 10 && !strncmp(l, "three four", len));
+	l = next_line(&p, 10, &len);
+	CHECK(l && len == 4 && !strncmp(l, "five", len));
+	CHECK(!next_line(&p, 10, &len));
+	/* a note that is not really text must not stop the reader for ever */
+	char junk[301];
+	memset(junk, 0x80, 300);
+	junk[300] = 0;
+	p = junk;
+	int lines = 0;
+	while (lines < 100 && next_line(&p, 72, &len)) lines++;
+	CHECK(lines == 5);
+}
+
 int main(void)
 {
 	test_edit();
 	test_edit_edges();
 	test_edit_pages();
 	test_synctex();
+	test_lines();
+	test_hostile_names();
 	test_synctex_is_quick();
 	test_delete_leaves_nothing();
 	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();

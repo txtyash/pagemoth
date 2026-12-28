@@ -94,3 +94,39 @@ const char *path_base(const char *path)
 	const char *s = strrchr(path, '/');
 	return s && s[1] ? s + 1 : path;
 }
+
+const char *next_line(const char **s, size_t max, size_t *len)
+{
+	const char *p = *s;
+	p += strspn(p, "\r\n ");
+	if (!*p) { *s = p; return NULL; }
+	size_t n = strcspn(p, "\r\n");
+	if (n > max) {
+		for (n = max; n > max / 2 && p[n] != ' ';) n--;
+		while (n && (p[n] & 0xc0) == 0x80) n--;
+		if (!n) n = max; /* not really text: it must still move on */
+	}
+	*s = p + n;
+	*len = n;
+	return p;
+}
+
+static bool slash(char c) { return c == '/' || c == '\\'; }
+
+bool path_foreign_share(const char *name, const char *pdf)
+{
+	if (!slash(name[0]) || !slash(name[1])) return false;
+	/* //host/share/ must be where the PDF is */
+	int parts = 0;
+	for (size_t i = 2; name[i]; i++) {
+		if (slash(name[i]) ? !slash(pdf[i]) : name[i] != pdf[i]) return true;
+		if (slash(name[i]) && ++parts == 2) return !slash(pdf[0]) || !slash(pdf[1]);
+	}
+	return true;
+}
+
+bool text_worth_keeping(size_t held, int nhits)
+{
+	/* pages with something to highlight get four times the room */
+	return held < (nhits ? (size_t)512 << 20 : (size_t)128 << 20);
+}

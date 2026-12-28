@@ -1,0 +1,12 @@
+# A screen full of tiny pages settles: nothing is drawn over and over.
+#open docs/tiny.pdf
+#window 900 700
+wait
+key 1
+key 0
+key z
+key z
+wait
+expect zoom 10
+shot crowd.bmp
+quit
