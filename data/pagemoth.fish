@@ -1,5 +1,6 @@
 complete -c pagemoth -s p -l page -x -d 'Start at this page'
 complete -c pagemoth -s w -l windows -d 'One window per file'
+complete -c pagemoth -l forward -x -d 'Show where a TeX source line is (LINE:FILE)'
 complete -c pagemoth -s f -l foreground -d 'Stay attached to the terminal'
 complete -c pagemoth -s c -l config -r -d 'Use another config file'
 complete -c pagemoth -l theme -x -a 'auto light dark sepia mint solarized-light solarized-dark nord gruvbox rose black' -d 'Colour theme'

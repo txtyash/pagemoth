@@ -117,6 +117,8 @@ void w_icon(int icon, float cx, float cy, float size, Color c)
 	}
 }
 
+void w_area(const char *name, Rect r, Action fn, int arg) { add(r, fn, arg, name); }
+
 void w_button(const char *name, Rect r, int icon, const char *label, bool on, float a, Action fn, int arg)
 {
 	float u = dpi, radius = (r.y1 - r.y0) / 2;

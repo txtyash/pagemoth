@@ -52,7 +52,7 @@ void ui_theme(float t)
 
 /* ---- eased values ---- */
 
-static float a_pill, a_toast, a_find, a_help, a_search, a_link, a_bar, a_tool, a_menu, sel_y, scroll_y, scroll_to, help_y, help_to;
+static float a_pages, a_pill, a_toast, a_find, a_help, a_search, a_link, a_bar, a_tool, a_menu, sel_y, scroll_y, scroll_to, help_y, help_to;
 static bool about_sheet;
 /* The menu opens under the pointer and closes shortly after it leaves; a click
  * or tap holds it open. */
@@ -642,6 +642,8 @@ static void draw_row(const Item *it, Rect r, bool sel, float a)
 	gfx_clip(NULL);
 }
 
+static void act_end_present(int i) { (void)i; cmd_run(cmd_find("present"), 0, 0); }
+
 static void draw_find(void)
 {
 	if (a_find < .01f) return;
@@ -886,9 +888,9 @@ static void draw_help(void)
 
 static bool vertical(void) { return app.bar == BAR_LEFT || app.bar == BAR_RIGHT; }
 static float reserved(void) { return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi; }
-float ui_inset_top(void) { return app.bar == BAR_TOP ? reserved() : 0; }
-float ui_inset_bottom(void) { return app.bar == BAR_BOTTOM ? reserved() : 0; }
-float ui_inset_side(void) { return vertical() ? reserved() : 0; }
+float ui_inset_top(void) { return !app.present && app.bar == BAR_TOP ? reserved() : 0; }
+float ui_inset_bottom(void) { return !app.present && app.bar == BAR_BOTTOM ? reserved() : 0; }
+float ui_inset_side(void) { return !app.present && vertical() ? reserved() : 0; }
 
 /* Where the bar's strip starts across the window: y for a row, x for a column.
  * On the right it leaves room for the scrollbar. It slides in from its edge. */
@@ -1466,6 +1468,8 @@ bool ui_step(double dt)
 	m |= ease(&a_link, app.hover_uri[0] ? 1 : 0, dt, 18, .01f);
 	m |= ease(&a_find, app.mode == MODE_FINDER ? 1 : 0, dt, 24, .01f);
 	m |= ease(&a_help, app.mode == MODE_HELP ? 1 : 0, dt, 22, .01f);
+	m |= ease(&a_pages, app.mode == MODE_PAGES ? 1 : 0, dt, 22, .01f);
+	m |= pages_step(dt);
 	m |= ease(&a_search, app.mode == MODE_SEARCH ? 1 : 0, dt, 24, .01f);
 	m |= ease(&help_y, help_to, dt, 18, .5f);
 	if (app.mode == MODE_FINDER) {
@@ -1482,12 +1486,31 @@ bool ui_step(double dt)
 	return m;
 }
 
+/* Presenting: the page, what was just said, and a way out while the mouse is
+ * moving. */
+static void draw_present(double now, bool *busy)
+{
+	(void)busy;
+	gfx_backdrop(14 * u, 2);
+	if (now < app.bar_until) {
+		Rect r = {vw - EDGE - BTN, EDGE, vw - EDGE, EDGE + BTN};
+		w_glass(r, BTN / 2, 1, GLASS_BAR);
+		w_button("present-end", r, ICON_CLOSE, NULL, false, 1, act_end_present, 0);
+	}
+	if (a_toast > .01f) {
+		float size = 13 * u, w = gfx_text_width(FONT_REGULAR, size, app.toast), h = 34 * u, x = floorf((vw - w) / 2), y = vh - h - EDGE;
+		w_glass((Rect){x - 16 * u, y, x + w + 16 * u, y + h}, h / 2, a_toast, GLASS_BAR);
+		gfx_text(FONT_REGULAR, size, x, floorf(y + h / 2 + size * .36f), with_alpha(theme.text, a_toast), app.toast);
+	}
+}
+
 void ui_draw(double now, bool *busy)
 {
 	u = dpi;
 	Doc *d = cur_doc();
 	bool live = d && d->placed;
 	w_begin();
+	if (app.present && live) { draw_present(now, busy); return; }
 	if (!live) draw_message(d, now, busy);
 	if (live) draw_caret(d);
 	/* What is under the glass, blurred once for all of the small pieces. */
@@ -1500,6 +1523,7 @@ void ui_draw(double now, bool *busy)
 		draw_status(d);
 		draw_copy(d);
 		draw_search(d);
+		if (now < app.flash_until) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
 	}
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
 	if (a_link > .01f && app.hover_uri[0]) {
@@ -1518,6 +1542,11 @@ void ui_draw(double now, bool *busy)
 		gfx_backdrop(20 * u, 3);
 		draw_menu(d);
 	} else menu.panel = (Rect){0};
+	if (app.mode == MODE_PAGES && a_pages > .01f) {
+		gfx_backdrop(20 * u, 3);
+		w_layer();
+		pages_draw(a_pages, busy);
+	}
 	if (a_find > .01f || a_help > .01f) {
 		gfx_backdrop(20 * u, 3); /* a sheet also blurs the glass under it */
 		w_layer();

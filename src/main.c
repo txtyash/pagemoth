@@ -11,6 +11,7 @@ static const char usage[] =
 	"the finder opens with what you read last.\n\n"
 	"  -p, --page N       start at page N\n"
 	"  -w, --windows      one window per file instead of tabs\n"
+	"      --forward L:F  show where line L of TeX source F is in the PDF\n"
 	"  -f, --foreground   stay attached to the terminal\n"
 	"  -c, --config FILE  use another config file\n"
 	"      --theme T      auto, light, dark, sepia, nord, ...\n"
@@ -111,7 +112,7 @@ int main(int argc, char **argv)
 	setlocale(LC_CTYPE, ""); /* X11 needs this for file names in window titles */
 	int page = 0, theme_arg = -1, nfiles = 0;
 	bool foreground = false, windows = false;
-	const char *config = NULL;
+	const char *config = NULL, *forward = NULL;
 	char **files = xcalloc((size_t)argc + 1, sizeof *files);
 	char **opts = xcalloc((size_t)argc + 1, sizeof *opts); /* for another copy of ourselves */
 	int nopts = 0;
@@ -128,6 +129,7 @@ int main(int argc, char **argv)
 		else if (OPT("-f", "--foreground")) foreground = true;
 		else if (OPT("-w", "--windows")) windows = true;
 		else if (OPT("-c", "--config")) config = VALUE();
+		else if (!strcmp(a, "--forward")) { forward = VALUE(); if (atoi(forward) < 1 || !strchr(forward, ':')) { fprintf(stderr, "pagemoth: --forward takes LINE:FILE\n"); return 2; } }
 		else if (!strcmp(a, "--script")) {
 			const char *v = VALUE();
 			if (!script_open(v)) { fprintf(stderr, "pagemoth: cannot read %s\n", v); return 2; }
@@ -161,6 +163,13 @@ int main(int argc, char **argv)
 	if (nfiles && !good) return 1;
 	nfiles = good;
 
+	char source[PATH_CAP] = "";
+	int source_line = forward ? atoi(forward) : 0;
+	if (forward && nfiles) {
+		if (!plat_realpath(strchr(forward, ':') + 1, source)) SDL_strlcpy(source, strchr(forward, ':') + 1, sizeof source);
+		if (app_forward_send(files[0], source, source_line)) return 0; /* a window had it */
+	}
+
 	if (windows && nfiles > 1) { /* one process per window */
 		files[0] = files[plat_split(files, nfiles, opts, nopts)];
 		nfiles = 1;
@@ -177,7 +186,9 @@ int main(int argc, char **argv)
 	app.theme = theme_arg < 0 && theme_find(hist_ui_theme) >= 0 ? theme_find(hist_ui_theme) : cfg.theme;
 	app.bar = hist_ui_bar >= 0 ? hist_ui_bar : cfg.bar;
 	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
+	if (cfg.ocr) doc_recognise(true);
 	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */
+	if (forward && nfiles) app_forward(files[0], source, source_line);
 	if (page && nfiles) { app.docs[0]->start = (Pos){page - 1, 0}; app.docs[0]->has_start = true; if (app.docs[0]->start_zoom <= 0) app.docs[0]->start_zoom = 1; }
 	for (int i = 0; i < nfiles; i++) free(files[i]);
 	free(files);
@@ -226,7 +237,7 @@ int main(int argc, char **argv)
 		busy = false;
 		ui_theme(app.dark);
 		const Look *look = app.theme >= THEME_NAMED ? &looks[app.theme - THEME_NAMED] : NULL;
-		gfx_begin(vw, vh, theme.canvas, app.dark, cfg.keep_images, look && !look->dark ? look->paper : cfg.paper,
+		gfx_begin(vw, vh, app.present ? 0x000000ff : theme.canvas, app.dark, cfg.keep_images, look && !look->dark ? look->paper : cfg.paper,
 			look && look->dark ? look->paper : cfg.dark_bg, look && look->dark ? look->fg : cfg.dark_fg);
 		if (cur_doc()) view_draw(cur_doc(), app.now, &busy);
 		ui_draw(app.now, &busy);

@@ -98,6 +98,8 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "kinetic")) return to_bool(v, &cfg.kinetic);
 	if (!strcmp(k, "watch")) return to_bool(v, &cfg.watch);
 	if (!strcmp(k, "titlebar")) return to_bool(v, &cfg.titlebar);
+	if (!strcmp(k, "ocr")) return to_bool(v, &cfg.ocr);
+	if (!strcmp(k, "editor")) { free(cfg.editor); cfg.editor = *v ? xstrdup(v) : NULL; return true; }
 	if (!strcmp(k, "scroll_speed")) return to_float(v, .1f, 10, &cfg.scroll_speed);
 	if (!strcmp(k, "ui_scale")) return to_float(v, .5f, 4, &cfg.ui_scale);
 	if (!strcmp(k, "paper")) return parse_color(v, &cfg.paper);
@@ -118,7 +120,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "editor", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

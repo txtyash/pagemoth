@@ -3,10 +3,10 @@ _pagemoth() {
 	case $prev in
 		--theme) mapfile -t COMPREPLY < <(compgen -W "auto light dark sepia mint solarized-light solarized-dark nord gruvbox rose black" -- "$cur"); return ;;
 		-c|--config) compopt -o default; COMPREPLY=(); return ;;
-		-p|--page) return ;;
+		-p|--page|--forward) return ;;
 	esac
 	if [[ $cur == -* ]]; then
-		mapfile -t COMPREPLY < <(compgen -W "--page --windows --foreground --config --theme --help --version" -- "$cur")
+		mapfile -t COMPREPLY < <(compgen -W "--page --windows --forward --foreground --config --theme --help --version" -- "$cur")
 		return
 	fi
 	compopt -o filenames

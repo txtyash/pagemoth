@@ -43,6 +43,15 @@ ui_scale = 1.0
 # Reload a document when its file changes
 watch = yes
 
+# Read the text in scanned pages from the start (or press go when needed).
+# English only, and slow on large scans.
+ocr = no
+
+# What "open the TeX source here" (gs, or Ctrl+click) runs. %f is the file and
+# %l the line. Without it the place is copied to the clipboard.
+# editor = code -g %f:%l
+# editor = gvim --remote-silent +%l %f
+
 # Where the file finder looks. Repeat for more folders. Without any,
 # it looks through your home folder.
 # search_dir = ~/Documents

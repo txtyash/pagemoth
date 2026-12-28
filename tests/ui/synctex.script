@@ -1,0 +1,20 @@
+# Between a PDF and its TeX source, both ways.
+#window 900 700
+#open docs/book.pdf
+wait
+forward 50 docs/main.tex
+sleep 1500
+wait
+expect page 5
+expect toast Line 50 of main.tex
+shot forward.bmp
+# without an editor to start, the place is named and copied
+key g
+key s
+wait
+expect toast main.tex line 50
+forward 9999 docs/nothing.tex
+sleep 1500
+wait
+expect toast No SyncTeX
+quit

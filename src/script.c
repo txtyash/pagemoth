@@ -16,13 +16,15 @@
  *   tap X Y                 with a finger
  *   drag X0 Y0 X1 Y1        with a finger when written "swipe"
  *   spoil                   overwrite the open file with rubbish
+ *   back-click X Y          a click of the right button
+ *   forward LINE FILE       show where a line of TeX source is
  *   drop FILE               as if dropped on the window
  *   shot FILE.bmp
  *   record FILE             raw RGBA frames from here on, RECORD_FPS a second,
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect printed TEXT, row TEXT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
+ *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -59,6 +61,7 @@ static void fail(const char *what, const char *detail)
 
 static void later(SDL_Event e) { if (queue.n < COUNT(queue.e)) queue.e[queue.n++] = e; }
 
+static bool right_button; /* the clicks made meanwhile are its */
 static void mouse(Uint32 type, float x, float y, bool touch)
 {
 	SDL_Event e = {0};
@@ -71,7 +74,7 @@ static void mouse(Uint32 type, float x, float y, bool touch)
 	} else {
 		e.button.windowID = SDL_GetWindowID(app.win);
 		e.button.which = touch ? SDL_TOUCH_MOUSEID : 1;
-		e.button.button = SDL_BUTTON_LEFT;
+		e.button.button = right_button ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
 		e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
 		e.button.timestamp = (Uint64)(vclock * 1e9); /* double clicks go by the same clock */
 		e.button.x = x * k; e.button.y = y * k;
@@ -110,7 +113,7 @@ static void key(const char *name)
 
 static const char *mode_name(void)
 {
-	static const char *const names[] = {"normal", "visual", "hints", "search", "finder", "help"};
+	static const char *const names[] = {"normal", "visual", "hints", "search", "finder", "help", "pages"};
 	return names[app.mode];
 }
 
@@ -158,6 +161,14 @@ static void expect(char *args)
 		if (!strstr(got, args + 8)) fail("lp was given", got);
 		return;
 	}
+	if (!strncmp(args, "toast ", 6)) { /* part of what was last said */
+		if (!strstr(app.toast, args + 6)) fail("said", app.toast);
+		return;
+	}
+	if (!strncmp(args, "file ", 5)) {
+		if (!plat_stat(args + 5, NULL, NULL, NULL)) fail("no file", args + 5);
+		return;
+	}
 	if (!strncmp(args, "row ", 4)) { /* a line of the list on screen */
 		if (!ui_find_has(args + 4)) fail("no row", args + 4);
 		return;
@@ -200,6 +211,7 @@ static void expect(char *args)
 		return;
 	}
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
+	else if (!strcmp(what, "npages")) got = d ? d->npages : 0;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "saved-marks") || !strcmp(what, "saved-fields")) got = count_saved(d, what[6] == 'm');
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;
@@ -278,6 +290,11 @@ static void run(char *s)
 	else if (!strcmp(s, "up")) mouse(SDL_EVENT_MOUSE_BUTTON_UP, app.mouse_x, app.mouse_y, false);
 	else if (!strcmp(s, "move")) mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, false);
 	else if (!strcmp(s, "click")) click(v[0] * vw, v[1] * vh);
+	else if (!strcmp(s, "back-click")) { /* the other button */
+		right_button = true;
+		click(v[0] * vw, v[1] * vh);
+		right_button = false;
+	}
 	else if (!strcmp(s, "tap")) {
 		mouse(SDL_EVENT_MOUSE_MOTION, v[0] * vw, v[1] * vh, true); /* SDL sends this first */
 		mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, v[0] * vw, v[1] * vh, true);
@@ -294,6 +311,13 @@ static void run(char *s)
 		e.wheel.y = v[0];
 		later(e);
 	} else if (!strcmp(s, "drop")) app_open(args, true);
+	else if (!strcmp(s, "forward")) { /* LINE FILE, as --forward would ask */
+		char path[PATH_CAP];
+		int line = atoi(args);
+		const char *file = strchr(args, ' ');
+		if (!cur_doc() || !file) fail("forward LINE FILE", args);
+		else app_forward(cur_doc()->path, plat_realpath(file + 1, path) ? path : file + 1, line);
+	}
 	else if (!strcmp(s, "spoil")) { /* as another program would, mid-write */
 		FILE *f = cur_doc() ? fopen(cur_doc()->path, "wb") : NULL;
 		if (f) { fputs("half written", f); fclose(f); } else fail("cannot spoil", "");

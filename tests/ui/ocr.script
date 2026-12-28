@@ -1,0 +1,21 @@
+# A scanned page has no text until it is asked to be read.
+#system Linux Darwin MINGW64_NT UCRT64_NT
+#window 900 700
+#open docs/scan.pdf
+wait
+key /
+text Pelican
+wait
+expect hits 0
+key Escape
+wait
+key g
+key o
+wait
+key /
+text harbour
+sleep 3000
+wait
+expect hits 1
+shot found.bmp
+quit

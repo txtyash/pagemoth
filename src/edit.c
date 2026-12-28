@@ -203,6 +203,77 @@ bool edit_field_set(fz_context *ctx, pdf_document *pdf, int page, float x, float
 	return ok;
 }
 
+/* ---- whole pages ---- */
+
+bool edit_page_turn(fz_context *ctx, pdf_document *pdf, int page, int degrees)
+{
+	bool ok = false;
+	fz_var(ok);
+	fz_try(ctx) {
+		pdf_obj *obj = pdf_lookup_page_obj(ctx, pdf, page);
+		int now = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, obj, PDF_NAME(Rotate)));
+		pdf_dict_put_int(ctx, obj, PDF_NAME(Rotate), ((now + degrees) % 360 + 360) % 360);
+		ok = true;
+	}
+	fz_catch(ctx) fz_ignore_error(ctx);
+	return ok;
+}
+
+bool edit_page_delete(fz_context *ctx, pdf_document *pdf, int page)
+{
+	bool ok = false;
+	fz_var(ok);
+	fz_try(ctx) {
+		int n = pdf_count_pages(ctx, pdf);
+		if (n > 1 && page >= 0 && page < n) { pdf_delete_page(ctx, pdf, page); ok = true; }
+	}
+	fz_catch(ctx) fz_ignore_error(ctx);
+	return ok;
+}
+
+bool edit_page_move(fz_context *ctx, pdf_document *pdf, int from, int to)
+{
+	pdf_obj *obj = NULL;
+	bool ok = false;
+	fz_var(obj); fz_var(ok);
+	fz_try(ctx) {
+		int n = pdf_count_pages(ctx, pdf);
+		if (from >= 0 && from < n && to >= 0 && to < n && from != to) {
+			obj = pdf_keep_obj(ctx, pdf_lookup_page_obj(ctx, pdf, from));
+			/* what a page inherits from the tree must come along */
+			pdf_flatten_inheritable_page_items(ctx, obj);
+			pdf_delete_page(ctx, pdf, from);
+			pdf_insert_page(ctx, pdf, to, obj);
+			ok = true;
+		}
+	}
+	fz_always(ctx) pdf_drop_obj(ctx, obj);
+	fz_catch(ctx) fz_ignore_error(ctx);
+	return ok;
+}
+
+/* All the pages of another PDF, before page `at`. Returns how many, or -1. */
+int edit_insert(fz_context *ctx, pdf_document *pdf, int at, const char *path, char *error, size_t cap)
+{
+	pdf_document *src = NULL;
+	pdf_graft_map *map = NULL;
+	int added = -1;
+	fz_var(src); fz_var(map); fz_var(added);
+	fz_try(ctx) {
+		src = pdf_open_document(ctx, path);
+		if (pdf_needs_password(ctx, src)) fz_throw(ctx, FZ_ERROR_ARGUMENT, "it needs a password");
+		if (!fz_has_permission(ctx, (fz_document *)src, FZ_PERMISSION_COPY)) fz_throw(ctx, FZ_ERROR_ARGUMENT, "it does not allow copying");
+		int n = pdf_count_pages(ctx, src);
+		if (pdf_count_pages(ctx, pdf) + n > MAX_PAGES) fz_throw(ctx, FZ_ERROR_LIMIT, "too many pages");
+		map = pdf_new_graft_map(ctx, pdf);
+		for (int i = 0; i < n; i++) pdf_graft_mapped_page(ctx, map, at + i, src, i);
+		added = n;
+	}
+	fz_always(ctx) { pdf_drop_graft_map(ctx, map); pdf_drop_document(ctx, src); }
+	fz_catch(ctx) { SDL_strlcpy(error, fz_caught_message(ctx), cap); fz_ignore_error(ctx); added = -1; }
+	return added;
+}
+
 /* ---- saving ---- */
 
 /* Into the file that is there, keeping it and its permissions. */
@@ -221,7 +292,7 @@ static bool copy_into(const char *from, const char *to)
 /* Writes beside the file and then renames over it, so that whatever goes wrong
  * the old file is still whole. Changes are appended where the format allows,
  * which keeps earlier signatures and whatever MuPDF does not understand. */
-bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, char *error, size_t cap)
+bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, bool rewrite, char *error, size_t cap)
 {
 	char tmp[PATH_CAP];
 	if (!plat_temp_beside(path, tmp, sizeof tmp)) { SDL_strlcpy(error, "cannot write in that folder", cap); return false; }
@@ -229,7 +300,9 @@ bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, char *error
 	fz_var(ok);
 	fz_try(ctx) {
 		pdf_write_options opts = pdf_default_write_options;
-		opts.do_incremental = pdf_can_be_saved_incrementally(ctx, pdf);
+		opts.do_incremental = !rewrite && pdf_can_be_saved_incrementally(ctx, pdf);
+		/* a removed page must be gone from the file, not only from its list */
+		if (rewrite) opts.do_garbage = 2;
 		/* appending needs the original to append to */
 		if (opts.do_incremental && !copy_into(path, tmp)) fz_throw(ctx, FZ_ERROR_SYSTEM, "%s", SDL_GetError());
 		pdf_save_document(ctx, pdf, tmp, &opts);

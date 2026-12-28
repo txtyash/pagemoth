@@ -8,12 +8,16 @@ pagemoth \- quiet, keyboard\-driven PDF reader
 Opens each file in a tab and returns to the shell at once.
 Without files, the finder opens with what you read last.
 Documents reopen where you left them. Files are reloaded when they change on disk.
-Marks, notes and filled-in form fields are saved into the PDF.
+Marks, notes, filled-in form fields and changes to pages are saved into the PDF.
 Besides PDF, EPUB, CBZ and XPS files can be read.
 .SH OPTIONS
 .TP
 \fB\-p\fR, \fB\-\-page\fR \fIN\fR
 Start the first file at page N.
+.TP
+\fB\-\-forward\fR \fIline\fR:\fIsource\fR
+Show where that line of a TeX source is in the PDF, in the window that already
+has it. Needs the .synctex.gz that TeX writes with \-synctex=1.
 .TP
 \fB\-w\fR, \fB\-\-windows\fR
 Open one window per file instead of tabs.
@@ -148,6 +152,9 @@ Strike out the selection. (\fIstrike\-out\fR)
 \fBM\fR
 Write a note on the selection. (\fInote\fR)
 .TP
+\fBgo\fR
+Read the text in scanned pages, or stop. (\fIrecognize\-text\fR)
+.TP
 \fB*\fR
 Search for the selection. (\fIsearch\-selection\fR)
 .SS View
@@ -263,6 +270,33 @@ Print. (\fIprint\fR)
 .TP
 \fBgi\fR
 Document properties. (\fIproperties\fR)
+.TP
+\fBT\fR
+Pictures of the pages. (\fIthumbnails\fR)
+.TP
+\fBP\fR
+Present, one page at a time. (\fIpresent\fR)
+.TP
+\fBgs\fR
+Open the TeX source here; also Ctrl+click. (\fIedit\-source\fR)
+.TP
+\fBgr\fR
+Turn the page a quarter round, and save. (\fIturn\-page\fR)
+.TP
+\fBgd\fR
+Delete the page; press twice. (\fIdelete\-page\fR)
+.TP
+\fBg<\fR
+Move the page earlier. (\fImove\-page\-earlier\fR)
+.TP
+\fBg>\fR
+Move the page later. (\fImove\-page\-later\fR)
+.TP
+\fBga\fR
+Add the pages of another PDF after this one. (\fIadd\-pdf\fR)
+.TP
+\fBge\fR
+Save the page as a PNG beside the file. (\fIexport\-image\fR)
 .TP
 \fBg?  <F1>\fR
 Show all keys. (\fIhelp\fR)

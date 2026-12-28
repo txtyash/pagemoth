@@ -1,5 +1,5 @@
 /* Fuzzes the parsers of text that pagemoth did not write itself: the config
- * file, the history file and finder queries against file names. PDF parsing is
+ * file, the history file, SyncTeX files and finder queries against file names. PDF parsing is
  * MuPDF's job and is fuzzed upstream. The first byte picks the target.
  *
  *   make BUNDLED=1 fuzz FUZZ_SECONDS=60
@@ -33,7 +33,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		binds_default();
 	}
 	if (!n) return 0;
-	const uint8_t kind = data[0] % 3;
+	const uint8_t kind = data[0] % 4;
 	data++, n--;
 	if (kind == 0) {
 		write_file(path, data, n);
@@ -43,6 +43,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		write_file(path, data, n);
 		hist_set_file(path);
 		hist_load();
+	} else if (kind == 3) {
+		char sync[80], file[PATH_CAP];
+		static fz_context *ctx;
+		if (!ctx) ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+		SDL_snprintf(sync, sizeof sync, "%s.synctex", path);
+		write_file(sync, data, n);
+		int line, page;
+		Rect r;
+		synctex_inverse(ctx, path, 0, 100, 100, file, sizeof file, &line);
+		synctex_forward(ctx, path, "main.tex", 5, &page, &r);
 	} else {
 		/* "query\0text" */
 		char *s = xcalloc(n + 2, 1);

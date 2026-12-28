@@ -50,9 +50,13 @@ void app_refresh_theme(void)
 	app.system_dark = dark;
 }
 
+static void take_request(void);
+static void show_wanted(void);
+
 static void set_mode(int mode)
 {
 	if (app.mode == mode) return;
+	if (app.mode == MODE_PAGES) pages_forget();
 	app.mode = mode;
 	app.pending[0] = 0; app.count = 0; app.hold.code = 0;
 	if (mode == MODE_SEARCH || mode == MODE_FINDER) SDL_StartTextInput(app.win);
@@ -297,6 +301,8 @@ void app_close_tab(int i)
 
 void app_check_files(void)
 {
+	take_request();
+	show_wanted();
 	if (!cfg.watch) return;
 	for (int i = 0; i < app.ndocs; i++) {
 		Doc *d = app.docs[i];
@@ -337,6 +343,7 @@ static void swap_reloaded(Doc *n)
 		if (i == app.cur) {
 			if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
 			app.hover_uri[0] = 0;
+			pages_forget();
 			if (ui_find_is(FIND_TOC) || ui_find_is(FIND_INPUT) || ui_find_is(FIND_CHOICE)) ui_find_close();
 			if (searched) { app.search_from = view_pos(n); app_search(app.query); app.search_jump = false; }
 			if (!old->saved) app_toast("Reloaded");
@@ -576,6 +583,7 @@ static void c_next_hit(int n, char c) { DOC; for (int i = 0; i < N; i++) next_hi
 static void c_prev_hit(int n, char c) { DOC; for (int i = 0; i < N; i++) next_hit(d, app.search_back ? 1 : -1); }
 static void c_clear(int n, char c)
 {
+	if (app.mode == MODE_PAGES) { set_mode(MODE_NORMAL); return; }
 	DOC;
 	d->has_sel = false;
 	if (d->hits_total || d->searching) stop_search(d);
@@ -672,11 +680,12 @@ static pdf_document *editable(Doc *d, fz_permission need)
 }
 
 /* Writes the change and reads the file back, which shows it. */
+static bool rewrite; /* the next save writes the file anew */
 static void save_edit(Doc *d, pdf_document *pdf, bool changed, const char *done)
 {
 	char error[256] = "it could not be changed";
 	SDL_LockMutex(d->lock);
-	bool ok = changed && edit_save(main_ctx, pdf, d->path, error, sizeof error);
+	bool ok = changed && edit_save(main_ctx, pdf, d->path, rewrite, error, sizeof error);
 	SDL_UnlockMutex(d->lock);
 	if (!ok) app_toast("Not saved: %s", error);
 	d->saved = ok ? done : ""; /* "": the reason is on screen, say nothing more */
@@ -934,6 +943,316 @@ static void c_properties(int n, char c)
 	for (int i = 0; i < count; i++) free(rows[i]);
 }
 
+/* ---- whole pages ---- */
+
+static int chosen_page(const Doc *d) { return app.mode == MODE_PAGES ? pages_selected() : view_page(d); }
+
+enum { OP_TURN, OP_DELETE, OP_EARLIER, OP_LATER };
+static void page_op(int op)
+{
+	Doc *d = ready();
+	if (!d) return;
+	int page = chosen_page(d);
+	if (op == OP_DELETE && d->npages < 2) { app_toast("The only page cannot be removed"); return; }
+	if ((op == OP_EARLIER && page == 0) || (op == OP_LATER && page == d->npages - 1)) return;
+	/* there is no undo: ask by having it pressed twice */
+	static const Doc *armed_doc; static int armed_page; static double armed_until;
+	if (op == OP_DELETE && (armed_doc != d || armed_page != page || app.now > armed_until)) {
+		armed_doc = d; armed_page = page; armed_until = app.now + 4;
+		app_toast("Delete page %d? Press Delete again", page + 1);
+		app.toast_until = armed_until;
+		return;
+	}
+	pdf_document *pdf = editable(d, FZ_PERMISSION_EDIT);
+	if (!pdf) return;
+	int to = op == OP_EARLIER ? page - 1 : op == OP_LATER ? page + 1 : page;
+	SDL_LockMutex(d->lock);
+	bool ok = op == OP_TURN ? edit_page_turn(main_ctx, pdf, page, 90) : op == OP_DELETE ? edit_page_delete(main_ctx, pdf, page) : edit_page_move(main_ctx, pdf, page, to);
+	SDL_UnlockMutex(d->lock);
+	armed_doc = NULL;
+	rewrite = op == OP_DELETE;
+	static const char *const done[] = {"Page turned", "Page deleted", "Page moved", "Page moved"};
+	save_edit(d, pdf, ok, done[op]);
+	rewrite = false;
+	pages_select(op == OP_DELETE ? MIN(page, d->npages - 2) : to);
+}
+static void c_turn_page(int n, char c) { APP; page_op(OP_TURN); }
+static void c_delete_page(int n, char c) { APP; page_op(OP_DELETE); }
+static void c_page_earlier(int n, char c) { APP; page_op(OP_EARLIER); }
+static void c_page_later(int n, char c) { APP; page_op(OP_LATER); }
+
+/* ---- adding the pages of another PDF ---- */
+
+static struct { char **paths; int n; bool from_sheet; } others;
+
+static bool is_pdf_name(const char *path)
+{
+	size_t n = strlen(path);
+	return n > 4 && !SDL_strcasecmp(path + n - 4, ".pdf");
+}
+
+static void add_other(const char *path)
+{
+	if (others.n >= 200 || !is_pdf_name(path) || !plat_stat(path, NULL, NULL, NULL)) return;
+	for (int i = 0; i < others.n; i++) if (!strcmp(others.paths[i], path)) return;
+	others.paths = xrealloc(others.paths, (size_t)(others.n + 1) * sizeof *others.paths);
+	others.paths[others.n++] = xstrdup(path);
+}
+
+static void other_chosen(const char *text, int choice)
+{
+	(void)text;
+	Doc *d = ready();
+	if (!d || d != asked_for.doc || choice < 0 || choice >= others.n) return;
+	pdf_document *pdf = editable(d, FZ_PERMISSION_EDIT);
+	if (!pdf) return;
+	char error[256] = "";
+	SDL_LockMutex(d->lock);
+	int added = edit_insert(main_ctx, pdf, asked_for.page + 1, others.paths[choice], error, sizeof error);
+	SDL_UnlockMutex(d->lock);
+	save_edit(d, pdf, added > 0, "Pages added");
+	if (added < 0) app_toast("Not added: %s", error);
+	if (others.from_sheet) { pages_open(); pages_select(asked_for.page + 1); set_mode(MODE_PAGES); }
+}
+
+static void c_add_pdf(int n, char c)
+{
+	DOC;
+	if (!d->pdf) { app_toast("Only PDF files can be changed"); return; }
+	for (int i = 0; i < others.n; i++) free(others.paths[i]);
+	others.n = 0;
+	for (int i = 0; i < app.ndocs; i++) if (app.docs[i] != d) add_other(app.docs[i]->path);
+	for (int i = 0; i < nhist; i++) if (strcmp(hist[i].path, d->path)) add_other(hist[i].path);
+	if (!others.n) { app_toast("Open the other PDF first, then add it here"); return; }
+	asked_for.doc = d; asked_for.page = chosen_page(d);
+	others.from_sheet = app.mode == MODE_PAGES;
+	char **names = xcalloc((size_t)others.n, sizeof *names), line[PATH_CAP], hint[64];
+	for (int i = 0; i < others.n; i++) { path_tilde(others.paths[i], line, sizeof line); names[i] = xstrdup(line); }
+	SDL_snprintf(hint, sizeof hint, "Add which PDF after page %d?", asked_for.page + 1);
+	ui_choose(hint, names, others.n, other_chosen);
+	for (int i = 0; i < others.n; i++) free(names[i]);
+	free(names);
+}
+
+/* ---- a page as a picture ---- */
+
+static void c_export_image(int n, char c)
+{
+	DOC;
+	SDL_LockMutex(d->lock);
+	bool allowed = fz_has_permission(main_ctx, d->fz, FZ_PERMISSION_COPY);
+	SDL_UnlockMutex(d->lock);
+	if (!allowed) { app_toast("This document does not allow copying"); return; }
+	int page = chosen_page(d);
+	const char *dot = strrchr(path_base(d->path), '.');
+	int stem = dot ? (int)(dot - d->path) : (int)strlen(d->path);
+	char out[PATH_CAP + 48];
+	SDL_snprintf(out, sizeof out, "%.*s-page-%d.png", stem, d->path, page + 1);
+	for (int i = 2; plat_stat(out, NULL, NULL, NULL) && i < 1000; i++) SDL_snprintf(out, sizeof out, "%.*s-page-%d-%d.png", stem, d->path, page + 1, i);
+	fz_page *pg = NULL; fz_pixmap *pix = NULL;
+	bool ok = false;
+	fz_var(pg); fz_var(pix); fz_var(ok);
+	SDL_LockMutex(d->lock);
+	fz_try(main_ctx) {
+		pg = fz_load_page(main_ctx, d->fz, page);
+		fz_rect r = fz_bound_page(main_ctx, pg);
+		/* 200 dots an inch, within reason */
+		float k = MIN(200.f / 72, 6000 / MAX(MAX(r.x1 - r.x0, r.y1 - r.y0), 1.f));
+		pix = fz_new_pixmap_from_page(main_ctx, pg, fz_scale(k, k), fz_device_rgb(main_ctx), 0);
+		if (!plat_stat(out, NULL, NULL, NULL)) { fz_save_pixmap_as_png(main_ctx, pix, out); ok = true; }
+	}
+	fz_always(main_ctx) { fz_drop_pixmap(main_ctx, pix); fz_drop_page(main_ctx, pg); }
+	fz_catch(main_ctx) { fz_ignore_error(main_ctx); ok = false; }
+	SDL_UnlockMutex(d->lock);
+	if (ok) app_toast("Saved %s", path_base(out)); else app_toast("The picture could not be saved");
+}
+
+/* ---- the sheet of pages, presenting, reading pictures ---- */
+
+static void c_thumbnails(int n, char c)
+{
+	DOC;
+	if (app.mode == MODE_PAGES) { set_mode(MODE_NORMAL); return; }
+	if (app.present) return;
+	d->has_sel = false;
+	pages_open();
+	set_mode(MODE_PAGES);
+}
+
+static struct { int fit, spread; } unpresented;
+static void c_present(int n, char c)
+{
+	DOC;
+	if (!app.present) {
+		int page = chosen_page(d);
+		set_mode(MODE_NORMAL);
+		unpresented.fit = d->fit; unpresented.spread = d->spread;
+		if (d->spread) { d->spread = 0; view_layout(d, false); }
+		d->has_sel = false; app.hover_uri[0] = 0; app.bar_until = 0;
+		app.present = true; app.present_page = page;
+		SDL_SetWindowFullscreen(app.win, true);
+		view_present(d, page);
+	} else {
+		app.present = false;
+		SDL_SetWindowFullscreen(app.win, app.fullscreen);
+		if (unpresented.spread) { d->spread = unpresented.spread; view_layout(d, false); }
+		view_fit(d, unpresented.fit);
+		view_goto(d, (Pos){app.present_page, 0}, false);
+	}
+}
+
+static void present_step(Doc *d, int by) { view_present(d, app.present_page + by); app.dirty = true; }
+
+/* False for keys presenting has no use for. */
+static bool present_key(Doc *d, const SDL_KeyboardEvent *k)
+{
+	if (k->mod & (MOD_PRIMARY | SDL_KMOD_ALT)) return false;
+	switch (k->key) {
+	case SDLK_SPACE: present_step(d, k->mod & SDL_KMOD_SHIFT ? -1 : 1); return true;
+	case SDLK_RIGHT: case SDLK_DOWN: case SDLK_PAGEDOWN: case SDLK_RETURN: case SDLK_J: case SDLK_L: case SDLK_N: present_step(d, 1); return true;
+	case SDLK_LEFT: case SDLK_UP: case SDLK_PAGEUP: case SDLK_BACKSPACE: case SDLK_K: case SDLK_H: present_step(d, -1); return true;
+	case SDLK_HOME: present_step(d, -d->npages); return true;
+	case SDLK_END: present_step(d, d->npages); return true;
+	case SDLK_ESCAPE: case SDLK_Q: case SDLK_P: case SDLK_F11: c_present(0, 0); return true;
+	default: return true; /* nothing else moves while presenting */
+	}
+}
+
+static void c_recognise(int n, char c)
+{
+	APP;
+	bool on = !doc_recognising();
+	if (!doc_recognise(on)) { app_toast("This build cannot recognise text"); return; }
+	/* read again: the pages so far have no text, or too much */
+	for (int i = 0; i < app.ndocs; i++) {
+		Doc *d = app.docs[i];
+		if (d->state != DOC_READY || d->saved) continue;
+		d->saved = on ? "Reading the text in scanned pages" : "Scanned pages are pictures again";
+		doc_unref(doc_open(d->path, d->password, d), main_ctx);
+	}
+	app_toast(on ? "Reading the text in scanned pages" : "Scanned pages are pictures again");
+}
+
+/* ---- TeX: from the page to the source, and back ---- */
+
+static void open_source(const Doc *d, const char *file, int line)
+{
+	char path[PATH_CAP + 8];
+	if (!plat_is_absolute(file)) SDL_snprintf(path, sizeof path, "%.*s%s", (int)(path_base(d->path) - d->path), d->path, file);
+	else SDL_strlcpy(path, file, sizeof path);
+	if (!cfg.editor) {
+		char where[PATH_CAP + 32];
+		SDL_snprintf(where, sizeof where, "%s:%d", path, line);
+		SDL_SetClipboardText(where);
+		app_toast("%s line %d, copied", path_base(path), line);
+		return;
+	}
+	/* no shell: the file's name is one argument, whatever is in it */
+	char *words = xstrdup(cfg.editor), *args[34], *save = NULL;
+	int n = 0;
+	for (char *w = SDL_strtok_r(words, " ", &save); w && n < 32; w = SDL_strtok_r(NULL, " ", &save)) {
+		char out[PATH_CAP + 64];
+		size_t len = 0;
+		for (const char *p = w; *p && len + 1 < sizeof out;) {
+			if (p[0] == '%' && p[1] == 'f') { len += SDL_strlcpy(out + len, path, sizeof out - len); p += 2; }
+			else if (p[0] == '%' && p[1] == 'l') { len += (size_t)SDL_snprintf(out + len, sizeof out - len, "%d", line); p += 2; }
+			else out[len++] = *p++;
+			len = MIN(len, sizeof out - 1);
+		}
+		out[len] = 0;
+		args[n++] = xstrdup(out);
+	}
+	args[n] = NULL;
+	SDL_PropertiesID props = SDL_CreateProperties();
+	SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
+	SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+	SDL_Process *p = n ? SDL_CreateProcessWithProperties(props) : NULL;
+	if (!p) app_toast("Could not start the editor");
+	else app_toast("%s line %d", path_base(path), line);
+	SDL_DestroyProcess(p);
+	SDL_DestroyProperties(props);
+	for (int i = 0; i < n; i++) free(args[i]);
+	free(words);
+}
+
+static void source_at(Doc *d, float x, float y)
+{
+	int page, line; float px, py;
+	char file[PATH_CAP];
+	if (!view_hit(d, x, y, &page, &px, &py)) return;
+	if (synctex_inverse(main_ctx, d->path, page, px, py, file, sizeof file, &line)) open_source(d, file, line);
+	else app_toast("No SyncTeX information for this spot");
+}
+static void c_edit_source(int n, char c) { DOC; source_at(d, vw / 2.f, vh / 3.f); }
+
+/* A request to show a line, waiting for its document to open. */
+static struct { char pdf[PATH_CAP], file[PATH_CAP]; int line; } wanted;
+
+void app_forward(const char *pdf, const char *file, int line)
+{
+	SDL_strlcpy(wanted.pdf, pdf, sizeof wanted.pdf);
+	SDL_strlcpy(wanted.file, file, sizeof wanted.file);
+	wanted.line = line;
+}
+
+static void request_path(char *out, size_t cap)
+{
+	char dir[PATH_CAP];
+	plat_dir("XDG_STATE_HOME", ".local/state", dir, sizeof dir);
+	plat_mkdirs(dir);
+	SDL_snprintf(out, cap, "%s/forward", dir);
+}
+
+/* The request is a file that whichever window has the PDF takes away. */
+bool app_forward_send(const char *pdf, const char *file, int line)
+{
+	char path[PATH_CAP + 16], tmp[PATH_CAP], text[2 * PATH_CAP + 32];
+	request_path(path, sizeof path);
+	int n = SDL_snprintf(text, sizeof text, "%s\n%d\n%s\n", pdf, line, file);
+	if (!plat_temp_beside(path, tmp, sizeof tmp)) return false;
+	if (!SDL_SaveFile(tmp, text, (size_t)n) || !plat_replace(tmp, path)) { SDL_RemovePath(tmp); return false; }
+	for (int i = 0; i < 25; i++) {
+		SDL_Delay(100);
+		if (!plat_stat(path, NULL, NULL, NULL)) return true;
+	}
+	SDL_RemovePath(path);
+	return false;
+}
+
+static void take_request(void)
+{
+	static char path[PATH_CAP + 16];
+	if (!*path) request_path(path, sizeof path);
+	if (!plat_stat(path, NULL, NULL, NULL)) return;
+	size_t n = 0;
+	char *text = SDL_LoadFile(path, &n), *save = NULL;
+	char *pdf = text ? SDL_strtok_r(text, "\n", &save) : NULL, *line = pdf ? SDL_strtok_r(NULL, "\n", &save) : NULL, *file = line ? SDL_strtok_r(NULL, "\n", &save) : NULL;
+	for (int i = 0; file && i < app.ndocs; i++) {
+		if (strcmp(app.docs[i]->path, pdf)) continue;
+		SDL_RemovePath(path);
+		app_forward(pdf, file, atoi(line));
+		app_focus(i);
+		SDL_RaiseWindow(app.win);
+		break;
+	}
+	SDL_free(text);
+}
+
+static void show_wanted(void)
+{
+	Doc *d = ready();
+	if (!wanted.line || !d || strcmp(d->path, wanted.pdf)) return;
+	int page; Rect r;
+	if (synctex_forward(main_ctx, d->path, wanted.file, wanted.line, &page, &r) && page >= 0 && page < d->npages) {
+		set_mode(MODE_NORMAL);
+		view_push_jump(d);
+		if (app.present) view_present(d, page); else view_reveal(d, page, r);
+		app.flash_page = page; app.flash = r; app.flash_until = app.now + 2;
+		app_toast("Line %d of %s", wanted.line, path_base(wanted.file));
+	} else app_toast("No SyncTeX information for that line");
+	wanted.line = 0;
+}
+
 static void c_hints(int n, char c)
 {
 	DOC;
@@ -1073,6 +1392,16 @@ const Command commands[] = {
 	{"reopen-tab", "Reopen the closed tab", c_reopen, G_FILE, true},
 	{"reload", "Reload from disk", c_reload, G_FILE, true},
 	{"print", "Print", c_print, G_FILE, true},
+	{"thumbnails", "Pictures of the pages", c_thumbnails, G_JUMP, true},
+	{"present", "Present: one page, full screen", c_present, G_VIEW, true},
+	{"recognize-text", "Read the text in scanned pages", c_recognise, G_FIND, true},
+	{"edit-source", "Open the TeX source here (SyncTeX)", c_edit_source, G_JUMP, true},
+	{"turn-page", "Turn the page round, and save", c_turn_page, G_FILE, true},
+	{"delete-page", "Delete the page", c_delete_page, G_FILE, true},
+	{"move-page-earlier", "Move the page earlier", c_page_earlier, G_FILE, true},
+	{"move-page-later", "Move the page later", c_page_later, G_FILE, true},
+	{"add-pdf", "Add the pages of another PDF", c_add_pdf, G_FILE, true},
+	{"export-image", "Save the page as a picture", c_export_image, G_FILE, true},
 	{"properties", "Document properties", c_properties, G_FILE, true},
 	{"help", "Show all keys", c_help, G_FILE, true},
 	{"about", "About pagemoth", c_about, G_FILE, true},
@@ -1113,6 +1442,8 @@ static const char *const defaults[][2] = {
 	{"o", "open"}, {"<C-p>", "open"}, {"b", "tabs"}, {":", "commands"},
 	{"gt", "next-tab"}, {"<C-Tab>", "next-tab"}, {"gT", "previous-tab"}, {"<C-S-Tab>", "previous-tab"},
 	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"}, {"p", "print"}, {"gi", "properties"},
+	{"T", "thumbnails"}, {"P", "present"}, {"go", "recognize-text"}, {"gs", "edit-source"},
+	{"gr", "turn-page"}, {"gd", "delete-page"}, {"g<", "move-page-earlier"}, {"g>", "move-page-later"}, {"ga", "add-pdf"}, {"ge", "export-image"},
 	{"g?", "help"}, {"<F1>", "help"}, {"q", "quit"}, {"ZZ", "quit"}, {"<C-q>", "quit"},
 };
 
@@ -1407,17 +1738,19 @@ static void mouse_move(float x, float y, bool finger)
 	SDL_ShowCursor();
 	int over = w_hover(x, y);
 	if (over != hovered) { hovered = over; app.dirty = true; }
+	if (app.present) { app.bar_until = app.now + 2; app.dirty = true; return; }
 	if (ptr.held && ptr.sheet) { /* drag the list in the finder or the help */
 		if (!ptr.moved && fabsf(y - ptr.y) < 8 * dpi) return;
 		ptr.moved = true;
 		if (app.mode == MODE_FINDER) ui_find_drag(y - ptr.last_y);
 		else if (app.mode == MODE_HELP) ui_help_scroll(ptr.last_y - y);
+		else if (app.mode == MODE_PAGES) pages_scroll(ptr.last_y - y);
 		ptr.last_y = y;
 		return;
 	}
 	if (app.mode == MODE_FINDER) { ui_find_mouse(x, y, false, 0); set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	Doc *d = ready();
-	if (!d || app.mode == MODE_HELP) { set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
+	if (!d || app.mode == MODE_HELP || app.mode == MODE_PAGES) { set_cursor(over > 0 ? SDL_SYSTEM_CURSOR_POINTER : SDL_SYSTEM_CURSOR_DEFAULT); return; }
 	bool dragging = ptr.sel || ptr.pan || app.drag_scrollbar;
 	if (!dragging && !finger) show_bar(2);
 	if (x > vw - 14 * dpi && !ptr.sel && !ptr.pan) show_pill();
@@ -1488,6 +1821,21 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 	ptr.x = x; ptr.y = ptr.last_y = y; ptr.moved = false; ptr.clicks = clicks;
 	ptr.since = ptr.last = app.now;
 	app.mouse_x = x; app.mouse_y = y; app.mouse_in = true;
+	if (app.present) {
+		Doc *d = ready();
+		if (w_press(x, y) || !d) return;
+		/* the right button, or a tap near the left edge, goes back */
+		if (b->button == SDL_BUTTON_LEFT) present_step(d, ptr.touch && x < vw / 3.f ? -1 : 1);
+		else if (b->button == SDL_BUTTON_RIGHT) present_step(d, -1);
+		if (ptr.touch) app.bar_until = app.now + 3;
+		return;
+	}
+	if (app.mode == MODE_PAGES) {
+		if (b->button != SDL_BUTTON_LEFT) return;
+		w_press(x, y);
+		ptr.held = ptr.sheet = true; /* a finger may yet drag the list */
+		return;
+	}
 	/* a press beside an open menu only closes it */
 	if (ui_menu_open() && !ui_menu_has(x, y) && w_hover(x, y) < 0) { ui_menu_close(); return; }
 	if (b->button == SDL_BUTTON_LEFT && w_press(x, y)) return; /* a button or a panel */
@@ -1549,6 +1897,8 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	ptr.sel = ptr.pan = app.drag_scrollbar = false;
 	capture(false);
 	if (ptr.touch) app.mouse_in = false; /* a finger does not hover */
+	/* a list that was dragged has not had anything picked from it */
+	if (sheet && !still && app.mode == MODE_PAGES) x = y = -1;
 	if (b->button == SDL_BUTTON_LEFT && w_release(x, y)) return;
 	if (sheet) {
 		if (still && app.mode == MODE_FINDER) ui_find_mouse(x, y, true, 0);
@@ -1560,7 +1910,8 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	if (click) {
 		int page; float px, py;
 		const Link *l = link_at(d, x, y);
-		if (l && view_hit(d, x, y, &page, &px, &py)) follow(d, l, page);
+		if (SDL_GetModState() & MOD_PRIMARY) source_at(d, x, y);
+		else if (l && view_hit(d, x, y, &page, &px, &py)) follow(d, l, page);
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
 	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
@@ -1591,6 +1942,8 @@ static void wheel(const SDL_MouseWheelEvent *w)
 	float dx = w->x, dy = w->y;
 	if (app.mode == MODE_FINDER) { ui_find_mouse(app.mouse_x, app.mouse_y, false, dy); return; }
 	if (app.mode == MODE_HELP) { ui_help_scroll(-dy * 60 * dpi); return; }
+	if (app.mode == MODE_PAGES) { pages_scroll(-dy * 80 * dpi); return; }
+	if (app.present) { Doc *p = ready(); if (p && dy != 0) present_step(p, dy < 0 ? 1 : -1); return; }
 	Doc *d = ready();
 	if (!d) return;
 	SDL_Keymod mod = SDL_GetModState();
@@ -1654,6 +2007,8 @@ void app_event(const SDL_Event *e)
 			break;
 		}
 		if (app.mode == MODE_HINTS) { Doc *d = ready(); if (d) hint_key(d, &e->key); break; }
+		if (app.mode == MODE_PAGES && pages_key(&e->key)) break;
+		if (app.present) { Doc *d = ready(); if (d && present_key(d, &e->key)) break; }
 		if (ui_menu_open() && e->key.key == SDLK_ESCAPE) { ui_menu_close(); break; }
 		if (!(e->key.mod & (MOD_PRIMARY | SDL_KMOD_ALT)) && e->key.key < SDLK_CAPSLOCK) SDL_HideCursor();
 		normal_key(&e->key);
@@ -1690,6 +2045,7 @@ bool app_step(double dt)
 		moving = true;
 	}
 	if (!d) return moving;
+	if (app.present) { view_present(d, app.present_page); return moving; }
 	if (app.hold.code && app.mode != MODE_VISUAL) {
 		double v = MAX(vh * 1.15, 700 * dpi) * cfg.scroll_speed * dt;
 		view_scroll(d, app.hold.dx * v, app.hold.dy * v, false);
@@ -1731,7 +2087,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);

@@ -119,6 +119,8 @@ typedef struct {
 	float scroll_speed, ui_scale;
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
+	bool ocr;     /* read the text in scanned pages */
+	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
 } Config;
 extern Config cfg;
@@ -285,6 +287,8 @@ void doc_evict_page(Page *p);
 void doc_take_page(Msg *m); /* moves the result into the document */
 void doc_take_text(Msg *m);
 void doc_need_text(Doc *d, int page); /* reads it now, on the main thread */
+bool doc_recognise(bool on); /* read pictures of text from now on; false when this build cannot */
+bool doc_recognising(void);
 void search_start(Doc *d, const char *query, int from_page, int dir, int gen);
 bool scan_start(void); /* false when a scan is already running */
 PageText *text_from_stext(fz_context *ctx, fz_stext_page *st, float w, float h, float ox, float oy);
@@ -305,7 +309,26 @@ char *edit_note(fz_context *ctx, pdf_document *pdf, int page, const Rect *r, int
 bool edit_field(fz_context *ctx, pdf_document *pdf, int page, float x, float y, Field_info *out);
 void edit_field_free(Field_info *f);
 bool edit_field_set(fz_context *ctx, pdf_document *pdf, int page, float x, float y, const char *value); /* toggles ignore value */
-bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, char *error, size_t cap);
+bool edit_page_turn(fz_context *ctx, pdf_document *pdf, int page, int degrees);
+bool edit_page_delete(fz_context *ctx, pdf_document *pdf, int page); /* never the last one */
+bool edit_page_move(fz_context *ctx, pdf_document *pdf, int from, int to);
+int edit_insert(fz_context *ctx, pdf_document *pdf, int at, const char *path, char *error, size_t cap); /* pages added, or -1 */
+/* rewrite: write the whole file anew, so nothing removed stays inside it */
+bool edit_save(fz_context *ctx, pdf_document *pdf, const char *path, bool rewrite, char *error, size_t cap);
+
+/* ---- synctex.c: between a PDF and the TeX that made it ---- */
+bool synctex_inverse(fz_context *ctx, const char *pdf, int page, float x, float y, char *file, size_t cap, int *line);
+bool synctex_forward(fz_context *ctx, const char *pdf, const char *file, int line, int *page, Rect *r);
+
+/* ---- pages.c: the sheet of page pictures ---- */
+void pages_open(void);
+void pages_draw(float alpha, bool *busy);
+bool pages_step(double dt);
+bool pages_key(const SDL_KeyboardEvent *k); /* false: it should close */
+void pages_scroll(float px);
+int pages_selected(void);
+void pages_select(int page);
+void pages_forget(void); /* the pictures: they are of an older document */
 
 /* ---- view.c: layout, camera, page drawing ---- */
 extern int vw, vh;       /* viewport, pixels */
@@ -340,6 +363,7 @@ double view_max_y(const Doc *d);
 double view_anchor_y(const Doc *d, int page, float below); /* camera y that shows a point of a page */
 double view_row_top(const Doc *d, int row);
 void page_size(const Doc *d, int page, float *w, float *h); /* rotated */
+void view_present(Doc *d, int page); /* that page alone, filling the window */
 void view_quit(void);
 
 /* ---- text selection (select.c) ---- */
@@ -361,7 +385,7 @@ void script_frame(void);
 int script_failures(void);
 
 /* ---- app.c: state, commands, input ---- */
-enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP };
+enum { MODE_NORMAL, MODE_VISUAL, MODE_HINTS, MODE_SEARCH, MODE_FINDER, MODE_HELP, MODE_PAGES };
 typedef struct {
 	SDL_Window *win;
 	int mode;
@@ -387,6 +411,9 @@ typedef struct {
 	double density; /* window units to pixels */
 	struct { int code; float dx, dy; } hold; /* scroll key being held */
 	bool drag_scrollbar;
+	bool present; int present_page; /* one page at a time, and nothing else */
+	/* where a line of TeX source ended up, shown for a moment */
+	double flash_until; int flash_page; Rect flash;
 } App;
 extern App app;
 static inline Doc *cur_doc(void) { return app.ndocs ? app.docs[app.cur] : NULL; }
@@ -425,6 +452,9 @@ bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
+/* Show where a line of a TeX source ended up, once that PDF is open. */
+void app_forward(const char *pdf, const char *file, int line);
+bool app_forward_send(const char *pdf, const char *file, int line); /* to a window that has it; false: none does */
 
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
@@ -442,6 +472,7 @@ bool w_top(float x, float y, Rect *out); /* what a click there would hit */
 void w_glass(Rect r, float radius, float alpha, int kind);
 void w_icon(int icon, float cx, float cy, float size, Color c);
 /* icon < 0 for a text button; label NULL for an icon button. */
+void w_area(const char *name, Rect r, Action fn, int arg); /* clickable, drawn by the caller */
 void w_button(const char *name, Rect r, int icon, const char *label, bool on, float alpha, Action fn, int arg);
 
 /* ---- ui.c: everything drawn over the page ---- */

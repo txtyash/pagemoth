@@ -11,11 +11,13 @@ MUPDF_VERSION=1.28.7
 MUPDF_COMMIT=7f219ad862f17bb33eb1f4f716a8c03c1b588d9e
 SDL_VERSION=3.4.22
 SDL_SHA256=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+# English for text recognition, as published by the Tesseract.js project.
+OCR_DATA_SHA256=c9bddf2e2f0a214ac7918f3f4a3caf45e09ce8674fe26662ae7787ac8927f7bb
 
 root=$PWD/deps
 prefix=$root/prefix
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION"
+stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION-ocr"
 [ -e "$stamp" ] && { echo "deps: up to date"; exit 0; }
 mkdir -p "$root/src" "$prefix"
 
@@ -54,13 +56,23 @@ MINGW* | MSYS*)
 	;;
 esac
 
-# Only the libraries: no viewer, no tools.
+# Only the libraries: no viewer, no tools. Text recognition is Tesseract,
+# from the copy that comes with MuPDF.
 make -C "$mupdf" -j "$jobs" build=release HAVE_X11=no HAVE_GLUT=no shared=no \
-	OUT="$out" prefix="$prefix" XCFLAGS="$xcflags" install-libs
+	OUT="$out" prefix="$prefix" XCFLAGS="$xcflags" \
+	USE_TESSERACT=yes USE_SYSTEM_TESSERACT=no USE_SYSTEM_LEPTONICA=no install-libs
+
+data=$root/src/eng.tgz
+[ -e "$data" ] || curl -fsSL -o "$data" https://registry.npmjs.org/@tesseract.js-data/eng/-/eng-1.0.0.tgz
+[ "$(sha256 "$data")" = "$OCR_DATA_SHA256" ] || { echo "deps: language data checksum mismatch" >&2; exit 1; }
+mkdir -p "$prefix/share/tessdata"
+tar -xzOf "$data" package/4.0.0_best_int/eng.traineddata.gz | gzip -d >"$prefix/share/tessdata/eng.traineddata"
 
 # Packaging ships these next to the binaries that link them.
 mkdir -p "$prefix/share/licenses/pagemoth-deps"
 cp "$mupdf/COPYING" "$prefix/share/licenses/pagemoth-deps/MuPDF-COPYING.txt"
+cp "$mupdf/thirdparty/tesseract/LICENSE" "$prefix/share/licenses/pagemoth-deps/Tesseract-LICENSE.txt"
+cp "$mupdf/thirdparty/leptonica/leptonica-license.txt" "$prefix/share/licenses/pagemoth-deps/Leptonica-LICENSE.txt"
 cp "$root/src/SDL3-$SDL_VERSION/LICENSE.txt" "$prefix/share/licenses/pagemoth-deps/SDL3-LICENSE.txt"
 
 touch "$stamp"

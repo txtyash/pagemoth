@@ -40,6 +40,9 @@ SDL_CFLAGS := $(shell $(BUNDLED_PC) --cflags sdl3)
 SDL_LIBS := $(shell $(BUNDLED_PC) --static --libs sdl3)
 MUPDF_CFLAGS := -Ideps/prefix/include
 MUPDF_LIBS := -Ldeps/prefix/lib -lmupdf -lmupdf-third
+# Tesseract is C++; its English data travels inside the program.
+MUPDF_LIBS += $(if $(filter Darwin,$(shell uname -s)),-lc++,-lstdc++)
+MUPDF_CFLAGS += -DOCR_DATA='"$(ROOT)/deps/prefix/share/tessdata/eng.traineddata"'
 else
 ifneq ($(shell $(PKG_CONFIG) --exists sdl3 && echo yes),yes)
 $(error SDL3 was not found. See "Installing" in README.md)

@@ -1,6 +1,7 @@
 # Pagemoth
 
-A quiet PDF reader in C: SDL3 (window, input), MuPDF (parsing, rendering), a small
+A quiet PDF reader in C: SDL3 (window, input), MuPDF (parsing, rendering, and its
+bundled Tesseract for scanned pages), a small
 OpenGL 3.3 / ES 3.0 renderer. Linux, macOS, Windows. No other dependencies; do not
 add any without being asked.
 
@@ -21,7 +22,9 @@ add any without being asked.
     src/gfx.c       OpenGL, shaders (including the glass), text
     src/view.c      camera, scrolling, zoom, page layout
     src/doc.c       MuPDF workers, caches, page text
-    src/edit.c      marks, notes, form fields, saving the PDF
+    src/edit.c      marks, notes, form fields, pages, saving the PDF
+    src/pages.c     the sheet of page pictures
+    src/synctex.c   between a PDF and its TeX source
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, fuzz/

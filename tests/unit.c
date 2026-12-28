@@ -280,7 +280,7 @@ static void test_edit(void)
 	char *note = edit_note(ctx, pdf, 0, &line, 1);
 	CHECK(note && !strcmp(note, "why \xc3\xa9?"));
 	free(note);
-	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	CHECK(edit_save(ctx, pdf, path, false, error, sizeof error));
 	pdf_drop_document(ctx, pdf);
 
 	pdf = open_in_memory(ctx, path); /* what was written is what comes back */
@@ -289,7 +289,7 @@ static void test_edit(void)
 	free(note);
 	CHECK(edit_mark(ctx, pdf, 0, &line, 1, MARK_HIGHLIGHT, true, NULL));
 	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
-	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	CHECK(edit_save(ctx, pdf, path, false, error, sizeof error));
 	pdf_drop_document(ctx, pdf);
 	pdf = open_in_memory(ctx, path);
 	CHECK(!edit_marked(ctx, pdf, 0, &line, 1, -1));
@@ -297,7 +297,7 @@ static void test_edit(void)
 	CHECK(!edit_mark(ctx, pdf, 9, &line, 1, MARK_STRIKE, false, NULL));
 	Field_info f;
 	CHECK(!edit_field(ctx, pdf, 0, 10, 10, &f));
-	CHECK(!edit_save(ctx, pdf, "/nonexistent/x.pdf", error, sizeof error) && *error);
+	CHECK(!edit_save(ctx, pdf, "/nonexistent/x.pdf", false, error, sizeof error) && *error);
 	pdf_drop_document(ctx, pdf);
 	remove(path);
 	fz_drop_context(ctx);
@@ -343,7 +343,7 @@ static void test_edit_edges(void)
 	SDL_snprintf(other, sizeof other, "%s.other", path);
 	FILE *o = fopen(other, "wb"); fputs("mine", o); fclose(o);
 	CHECK(!symlink(other, trap));
-	CHECK(edit_save(ctx, pdf, path, error, sizeof error));
+	CHECK(edit_save(ctx, pdf, path, false, error, sizeof error));
 	char got[8] = "";
 	o = fopen(other, "rb"); CHECK(fread(got, 1, 7, o) == 4 && !strcmp(got, "mine")); fclose(o);
 	remove(trap); remove(other);
@@ -355,10 +355,97 @@ static void test_edit_edges(void)
 	fz_drop_context(ctx);
 }
 
+static void write_text(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "wb");
+	CHECK(f != NULL);
+	if (f) { fputs(text, f); fclose(f); }
+}
+
+/* Pages told apart by their width: 100, 200, 300. */
+static void make_pages(fz_context *ctx, const char *path, int n, int first)
+{
+	pdf_document *pdf = pdf_create_document(ctx);
+	for (int i = 0; i < n; i++) {
+		pdf_obj *page = pdf_add_page(ctx, pdf, (fz_rect){0, 0, (float)(first + 100 * i), 500}, 0, NULL, NULL);
+		pdf_insert_page(ctx, pdf, -1, page);
+		pdf_drop_obj(ctx, page);
+	}
+	pdf_save_document(ctx, pdf, path, NULL);
+	pdf_drop_document(ctx, pdf);
+}
+
+static float width_of(fz_context *ctx, pdf_document *pdf, int page)
+{
+	fz_page *pg = fz_load_page(ctx, (fz_document *)pdf, page);
+	fz_rect r = fz_bound_page(ctx, pg);
+	fz_drop_page(ctx, pg);
+	return r.x1 - r.x0;
+}
+
+static void test_edit_pages(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char dir[PATH_CAP], path[PATH_CAP + 16], more[PATH_CAP + 16], error[256];
+	temp_name(dir, sizeof dir, "pages");
+	CHECK(mkdtemp(dir) != NULL);
+	SDL_snprintf(path, sizeof path, "%s/a.pdf", dir);
+	SDL_snprintf(more, sizeof more, "%s/b.pdf", dir);
+	make_pages(ctx, path, 3, 100);
+	make_pages(ctx, more, 2, 700);
+
+	pdf_document *pdf = open_in_memory(ctx, path);
+	CHECK(edit_page_move(ctx, pdf, 2, 0));
+	CHECK(width_of(ctx, pdf, 0) == 300 && width_of(ctx, pdf, 1) == 100 && width_of(ctx, pdf, 2) == 200);
+	CHECK(edit_page_turn(ctx, pdf, 0, 90) && width_of(ctx, pdf, 0) == 500);
+	CHECK(edit_page_turn(ctx, pdf, 0, -90) && width_of(ctx, pdf, 0) == 300);
+	CHECK(edit_insert(ctx, pdf, 1, more, error, sizeof error) == 2);
+	CHECK(pdf_count_pages(ctx, pdf) == 5 && width_of(ctx, pdf, 1) == 700 && width_of(ctx, pdf, 2) == 800 && width_of(ctx, pdf, 3) == 100);
+	CHECK(edit_insert(ctx, pdf, 0, "/nonexistent.pdf", error, sizeof error) == -1 && *error);
+	CHECK(edit_page_delete(ctx, pdf, 0) && !edit_page_delete(ctx, pdf, 9));
+	CHECK(edit_save(ctx, pdf, path, true, error, sizeof error));
+	pdf_drop_document(ctx, pdf);
+	pdf = open_in_memory(ctx, path);
+	CHECK(pdf_count_pages(ctx, pdf) == 4 && width_of(ctx, pdf, 0) == 700 && width_of(ctx, pdf, 3) == 200);
+	while (pdf_count_pages(ctx, pdf) > 1) CHECK(edit_page_delete(ctx, pdf, 0));
+	CHECK(!edit_page_delete(ctx, pdf, 0)); /* never the last one */
+	pdf_drop_document(ctx, pdf);
+	remove(path); remove(more); rmdir(dir);
+	fz_drop_context(ctx);
+}
+
+static void test_synctex(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char dir[PATH_CAP], pdf[PATH_CAP + 16], sync[PATH_CAP + 16], file[PATH_CAP];
+	temp_name(dir, sizeof dir, "tex");
+	CHECK(mkdtemp(dir) != NULL);
+	SDL_snprintf(pdf, sizeof pdf, "%s/doc.pdf", dir);
+	SDL_snprintf(sync, sizeof sync, "%s/doc.synctex", dir);
+	int line = 0, page = -1;
+	Rect r;
+	CHECK(!synctex_inverse(ctx, pdf, 0, 1, 1, file, sizeof file, &line)); /* nothing beside it */
+	/* 65781.76 of TeX's units to the point */
+	write_text(sync, "SyncTeX Version:1\nInput:1:/src/main.tex\nInput:2:chap.tex\nUnit:1\nContent:\n"
+		"{1\n[1,1:0,0:39469056,52625408,0\n(1,7:6578176,6578176:13156352,657818,0\nx1,7:6578176,6578176\n)\n]\n}1\n"
+		"{2\n(2,3,4:6578176,13156352:13156352,657818,0\n)\n}2\n");
+	CHECK(synctex_inverse(ctx, pdf, 0, 150, 96, file, sizeof file, &line) && line == 7 && !strcmp(file, "/src/main.tex"));
+	CHECK(synctex_inverse(ctx, pdf, 1, 150, 195, file, sizeof file, &line) && line == 3 && !strcmp(file, "chap.tex"));
+	CHECK(!synctex_inverse(ctx, pdf, 5, 1, 1, file, sizeof file, &line));
+	CHECK(synctex_forward(ctx, pdf, "/src/main.tex", 2, &page, &r) && page == 0); /* the next line that made something */
+	CHECK(r.x0 > 99 && r.x0 < 101 && r.x1 > 299 && r.x1 < 301 && r.y1 > 99 && r.y1 < 103);
+	CHECK(synctex_forward(ctx, pdf, "chap.tex", 3, &page, &r) && page == 1);
+	CHECK(!synctex_forward(ctx, pdf, "other.tex", 3, &page, &r));
+	remove(sync); rmdir(dir);
+	fz_drop_context(ctx);
+}
+
 int main(void)
 {
 	test_edit();
 	test_edit_edges();
+	test_edit_pages();
+	test_synctex();
 	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed != 0;

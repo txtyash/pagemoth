@@ -132,6 +132,17 @@ sleep 1100
 key g
 key g
 sleep 800
+# every page at a glance
+key S-T
+sleep 900
+glide thumb-3
+down
+up
+sleep 900
+glide close
+down
+up
+sleep 600
 # the bar goes to any edge
 glide menu
 sleep 700

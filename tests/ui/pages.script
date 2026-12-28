@@ -1,0 +1,54 @@
+# The sheet of pages: find one by its look, turn, move, delete, add, save.
+#window 900 700
+#open docs/book.pdf docs/notes.pdf
+wait
+expect npages 12
+key S-T
+wait
+expect mode pages
+shot sheet.bmp
+key Right
+key Right
+press page-image
+wait
+expect file docs/book-page-3.png
+press page-later
+wait
+expect toast Page moved
+expect npages 12
+press page-turn
+wait
+expect toast Page turned
+shot turned.bmp
+# deleting asks twice
+press page-delete
+wait
+expect npages 12
+expect toast again
+press page-delete
+wait
+expect npages 11
+press page-earlier
+wait
+expect toast Page moved
+# the pages of another tab
+press page-add
+wait
+expect row notes.pdf
+key Return
+wait
+expect npages 14
+expect mode pages
+# a click chooses, a second one opens
+press thumb-5
+wait
+press thumb-5
+wait
+expect mode normal
+expect page 5
+key S-T
+wait
+key Escape
+wait
+expect mode normal
+quit

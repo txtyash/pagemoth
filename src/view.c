@@ -85,6 +85,7 @@ double view_anchor_y(const Doc *d, int page, float below) { return d->pages[page
 
 static void clamp_target(Doc *d)
 {
+	if (app.present) return; /* a page is centred wherever it is */
 	double view_height = vh / d->ts;
 	if (d->total_h <= view_height - inset(d) - below(d)) d->ty = (d->total_h - view_height - inset(d) + below(d)) / 2;
 	else d->ty = CLAMP(d->ty, view_min_y(d), view_max_y(d));
@@ -197,6 +198,21 @@ void view_place(Doc *d)
 	clamp_target(d);
 	settle(d);
 	d->placed = true;
+}
+
+void view_present(Doc *d, int page)
+{
+	double cx;
+	app.present_page = page = CLAMP(page, 0, d->npages - 1);
+	int row = d->pages[page].row;
+	d->ts = limit_scale(fit_scale(d, FIT_PAGE, row, &cx));
+	float w, h;
+	page_size(d, page, &w, &h);
+	d->tx = d->pages[page].lx + w / 2;
+	d->ty = d->pages[page].ly + h / 2 - vh / d->ts / 2;
+	d->fit = FIT_PAGE;
+	d->inset = 0;
+	settle(d);
 }
 
 void view_resize(Doc *d)
@@ -581,6 +597,7 @@ void view_draw(Doc *d, double now, bool *busy)
 	for (int row = first; row < d->nrows; row++) {
 		if ((d->pages[d->rows[row]].ly - d->y - GAP * 4) * d->s > vh && row > first) break;
 		for (int i = d->rows[row]; i < d->rows[row + 1]; i++) {
+			if (app.present && i != app.present_page) continue;
 			Page *p = &d->pages[i];
 			Rect r = view_page_rect(d, i);
 			if (r.y0 >= vh || r.y1 <= 0 || r.x0 >= vw || r.x1 <= 0) continue;

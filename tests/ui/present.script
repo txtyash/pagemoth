@@ -1,0 +1,42 @@
+# Presenting: a page at a time, and nothing else on the screen.
+#window 900 700
+#open docs/book.pdf
+wait
+key s
+wait
+key S-J
+wait
+key S-P
+wait
+expect no-button menu
+shot present.bmp
+expect page 2
+key Space
+wait
+expect page 3
+key Left
+wait
+expect page 2
+click 0.5 0.5
+wait
+expect page 3
+back-click 0.5 0.5
+wait
+expect page 2
+wheel -1
+wait
+expect page 3
+key End
+wait
+expect page 12
+key Home
+wait
+expect page 1
+move 0.5 0.6
+wait
+expect button present-end
+press present-end
+wait
+expect button menu
+expect page 1
+quit

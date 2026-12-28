@@ -20,7 +20,7 @@ static void cancel(fz_cookie *c) { __atomic_store_n(&c->abort, 1, __ATOMIC_RELAX
 static bool cancelled(fz_cookie *c) { return __atomic_load_n(&c->abort, __ATOMIC_RELAXED); }
 
 static fz_context *seed_ctx; /* only ever cloned, under seed_lock */
-static SDL_Mutex *seed_lock, *fz_mutex[FZ_LOCK_MAX];
+static SDL_Mutex *seed_lock, *ocr_lock, *fz_mutex[FZ_LOCK_MAX];
 fz_context *main_ctx;
 
 static struct {
@@ -212,6 +212,81 @@ static int parse_query(const char *s, uint32_t out[256], bool *exact)
 	return n;
 }
 
+/* ---- text recognition, for pages that are only a picture ---- */
+
+static SDL_AtomicInt recognising;
+static char ocr_dir[PATH_CAP]; /* holds the language data once written out */
+
+#ifdef OCR_DATA
+extern const unsigned char ocr_eng[], ocr_eng_end[];
+#ifdef __APPLE__
+__asm__(".const_data\n.globl _ocr_eng\n_ocr_eng:\n.incbin \"" OCR_DATA "\"\n.globl _ocr_eng_end\n_ocr_eng_end:\n.byte 0\n.text\n");
+#elif defined(_WIN32)
+__asm__(".section .rdata,\"dr\"\n.globl ocr_eng\nocr_eng:\n.incbin \"" OCR_DATA "\"\n.globl ocr_eng_end\nocr_eng_end:\n.byte 0\n.text\n");
+#else
+__asm__(".pushsection .rodata\n.globl ocr_eng\nocr_eng:\n.incbin \"" OCR_DATA "\"\n.globl ocr_eng_end\nocr_eng_end:\n.byte 0\n.popsection\n");
+#endif
+#endif
+
+bool doc_recognise(bool on)
+{
+#ifdef OCR_DATA
+	if (on && !*ocr_dir) {
+		/* Tesseract reads its data from a file: put ours in the cache once */
+		char dir[PATH_CAP], path[PATH_CAP + 32];
+		plat_dir("XDG_CACHE_HOME", ".cache", dir, sizeof dir);
+		SDL_snprintf(path, sizeof path, "%s/eng.traineddata", dir);
+		size_t n = (size_t)(ocr_eng_end - ocr_eng);
+		int64_t have = -1;
+		if (!plat_stat(path, NULL, &have, NULL) || have != (int64_t)n) {
+			char tmp[PATH_CAP];
+			if (!plat_mkdirs(dir) || !plat_temp_beside(path, tmp, sizeof tmp)) return false;
+			if (!SDL_SaveFile(tmp, ocr_eng, n) || !plat_replace(tmp, path)) { SDL_RemovePath(tmp); return false; }
+		}
+		SDL_strlcpy(ocr_dir, dir, sizeof ocr_dir);
+	}
+	SDL_SetAtomicInt(&recognising, on);
+	return true;
+#else
+	(void)on;
+	return false;
+#endif
+}
+
+bool doc_recognising(void) { return SDL_GetAtomicInt(&recognising); }
+
+static int ocr_interrupted(fz_context *ctx, void *unused, int percent)
+{
+	(void)ctx; (void)unused; (void)percent;
+	return SDL_GetAtomicInt(&quitting); /* do not hold up quitting */
+}
+
+/* Reads the text in a page's pictures. NULL when it cannot. Tesseract takes
+ * one page at a time. */
+static PageText *recognise(fz_context *ctx, fz_display_list *list, const Page *p)
+{
+	fz_stext_page *st = NULL; fz_device *text = NULL, *ocr = NULL;
+	PageText *t = NULL;
+	fz_var(st); fz_var(text); fz_var(ocr); fz_var(t);
+	SDL_LockMutex(ocr_lock);
+	fz_try(ctx) {
+		fz_rect box = fz_make_rect(p->ox, p->oy, p->ox + p->w, p->oy + p->h);
+		st = fz_new_stext_page(ctx, box);
+		text = fz_new_stext_device(ctx, st, NULL);
+		/* 300 dots an inch, as scans are read best, but no more than 4000 across */
+		float k = MIN(300.f / 72, 4000 / MAX(MAX(p->w, p->h), 1.f));
+		ocr = fz_new_ocr_device(ctx, text, fz_scale(k, k), box, true, "eng", ocr_dir, ocr_interrupted, NULL);
+		fz_run_display_list(ctx, list, ocr, fz_identity, fz_infinite_rect, NULL);
+		fz_close_device(ctx, ocr);
+		fz_close_device(ctx, text);
+		t = text_from_stext(ctx, st, p->w, p->h, p->ox, p->oy);
+	}
+	fz_always(ctx) { fz_drop_device(ctx, ocr); fz_drop_device(ctx, text); fz_drop_stext_page(ctx, st); }
+	fz_catch(ctx) fz_report_error(ctx);
+	SDL_UnlockMutex(ocr_lock);
+	return t;
+}
+
 static PageText *extract_list(fz_context *ctx, fz_display_list *list, const Page *p)
 {
 	PageText *t = NULL;
@@ -224,6 +299,10 @@ static PageText *extract_list(fz_context *ctx, fz_display_list *list, const Page
 	}
 	fz_always(ctx) fz_drop_stext_page(ctx, st);
 	fz_catch(ctx) { fz_ignore_error(ctx); t = xcalloc(1, sizeof *t); t->unit = 1; }
+	if (t && !t->n && SDL_GetAtomicInt(&recognising)) {
+		PageText *seen = recognise(ctx, list, p);
+		if (seen) { free(t); t = seen; }
+	}
 	return t;
 }
 
@@ -233,8 +312,9 @@ static PageText *extract_page(fz_context *ctx, Doc *d, int page)
 	Page *p = &d->pages[page];
 	PageText *t = NULL;
 	fz_page *pg = NULL; fz_stext_page *st = NULL; fz_device *dev = NULL;
+	fz_display_list *list = NULL;
 	fz_stext_options opt = {.flags = FZ_STEXT_CLIP};
-	fz_var(pg); fz_var(st); fz_var(dev);
+	fz_var(pg); fz_var(st); fz_var(dev); fz_var(list);
 	SDL_LockMutex(d->lock);
 	fz_try(ctx) {
 		pg = fz_load_page(ctx, d->fz, page);
@@ -243,10 +323,16 @@ static PageText *extract_page(fz_context *ctx, Doc *d, int page)
 		fz_run_page(ctx, pg, dev, fz_identity, NULL);
 		fz_close_device(ctx, dev);
 		t = text_from_stext(ctx, st, p->w, p->h, p->ox, p->oy);
+		if (t && !t->n && SDL_GetAtomicInt(&recognising)) list = fz_new_display_list_from_page(ctx, pg);
 	}
 	fz_always(ctx) { fz_drop_device(ctx, dev); fz_drop_stext_page(ctx, st); fz_drop_page(ctx, pg); }
 	fz_catch(ctx) { fz_ignore_error(ctx); t = xcalloc(1, sizeof *t); t->unit = 1; }
-	SDL_UnlockMutex(d->lock);
+	SDL_UnlockMutex(d->lock); /* reading a picture takes seconds: not under it */
+	if (list) {
+		PageText *seen = recognise(ctx, list, p);
+		if (seen) { free(t); t = seen; }
+		fz_drop_display_list(ctx, list);
+	}
 	return t;
 }
 
@@ -856,6 +942,7 @@ bool work_init(void)
 {
 	for (int i = 0; i < FZ_LOCK_MAX; i++) fz_mutex[i] = SDL_CreateMutex();
 	seed_lock = SDL_CreateMutex();
+	ocr_lock = SDL_CreateMutex();
 	static fz_locks_context locks = {NULL, lock_fn, unlock_fn};
 	seed_ctx = fz_new_context(NULL, &locks, 96 << 20);
 	if (!seed_ctx) return false;

@@ -31,11 +31,10 @@ It also reads EPUB, CBZ and XPS.
 
 This is an early release (0.2). It has been stress-tested, but not yet used widely, so
 [bug reports](https://github.com/txtyash/pagemoth/issues) are very welcome. Pagemoth is a
-reader, not an editor: it marks and fills in PDFs, but does not change their pages.
-It does not yet have:
+reader, not a full editor. It does not yet have:
 
-- drawing, signatures, or rearranging pages
-- SyncTeX
+- drawing or signatures
+- text recognition in languages other than English
 
 Printing opens the system's dialog on Windows. On Linux and macOS it goes to the
 default printer through `lp` (CUPS), after asking which pages.
@@ -104,7 +103,7 @@ With SDL3 and MuPDF development packages from your system:
 
 Or with pinned copies of both, linked statically, as the releases are built:
 
-    scripts/linux-deps.sh     # compiler and headers (Debian, Ubuntu)
+    scripts/linux-deps.sh     # compilers and headers (Debian, Ubuntu)
     scripts/build-deps.sh
     make BUNDLED=1
 
@@ -131,6 +130,10 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `v V`, then motions, `y` | select and copy |
 | `H U S`, `M` | highlight, underline, strike out the selection; write a note on it |
 | `p`, `gi` | print, document properties |
+| `T`, `P` | pictures of the pages, present |
+| `gr gd g< g>` | turn, delete, move the page |
+| `ga`, `ge` | add another PDF's pages, save the page as a picture |
+| `go`, `gs` | read scanned text, open the TeX source |
 | `Ctrl-o Ctrl-i`, `ma 'a` | jump back and forward, set and use marks |
 | `s a c` | fit width, page, or text without margins |
 | `+ - zz` | zoom in, out, 100% |
@@ -141,6 +144,25 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 
 Marks, notes and filled-in form fields (click one) are written into the PDF at once.
 Select marked text and press the same key to take the mark away.
+
+Turning, deleting, moving and adding pages also change the PDF at once, and there is
+no undo; deleting asks you to press twice. The same actions are buttons under the
+pictures of the pages (`T`).
+
+While presenting, `Space`, the arrows, a click or the wheel change page, and `Esc` ends it.
+
+### Scanned pages
+
+`go` reads the text in pages that are only pictures, so it can be searched, selected
+and marked. It is Tesseract, built in, for English. It takes a few seconds a page,
+and nothing is written into the file. Builds against a system's own MuPDF may not
+have it.
+
+### LaTeX
+
+With `pdflatex -synctex=1`, `gs` or `Ctrl`+click opens the source line that made a spot,
+using the `editor` setting, and `pagemoth --forward 42:main.tex main.pdf` shows where
+line 42 is, in the window that already has the PDF.
 
 In the finder, type to filter, move with `Ctrl-j` and `Ctrl-k`, start with `~/` or `/`
 to browse folders, and press `Ctrl-x` to forget a file.
@@ -189,5 +211,6 @@ window gains focus.
 
 Copyright (C) 2026 the Pagemoth contributors.
 
-AGPL-3.0-or-later. MuPDF is under the AGPL, so Pagemoth is too. The interface font is Inter, under the SIL Open
+AGPL-3.0-or-later. MuPDF is under the AGPL, so Pagemoth is too. Text recognition is Tesseract
+(Apache 2.0) with Leptonica (BSD). The interface font is Inter, under the SIL Open
 Font License (`assets/Inter-LICENSE.txt`).
