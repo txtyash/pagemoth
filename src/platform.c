@@ -115,6 +115,7 @@ bool plat_curl(SDL_PropertiesID process, char *path, size_t cap)
 	UINT n = GetSystemDirectoryA(dir, sizeof dir);
 	if (!n || n >= sizeof dir) return false;
 	SDL_snprintf(path, cap, "%s\\curl.exe", dir);
+	slashes(path);
 	/* without this a console window opens for it each time */
 	SDL_SetBooleanProperty(process, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
 	return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
