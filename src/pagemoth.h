@@ -56,6 +56,8 @@ char *xstrndup(const char *s, size_t max); /* cut at a UTF-8 boundary */
 	(v)[(n)++] = (item); } while (0)
 int utf8_decode(const char *s, uint32_t *cp); /* bytes consumed; 0 at end; invalid bytes give U+FFFD */
 int utf8_encode(uint32_t cp, char out[4]);
+/* Whether a path can go to a Windows command script, as code is, unchanged. */
+bool script_safe(const char *path);
 /* Whether a name read out of a file would lead to another machine's share that
  * the PDF itself is not on: merely looking there hands Windows' login to it. */
 bool path_foreign_share(const char *name, const char *pdf);
@@ -376,6 +378,7 @@ double view_row_top(const Doc *d, int row);
 void page_size(const Doc *d, int page, float *w, float *h); /* rotated */
 void view_present(Doc *d, int page); /* that page alone, filling the window */
 void view_restore(Doc *d, int fit, double scale, double x, Pos at);
+int view_ntiles(void); /* sharp pieces held, for tests */
 void view_quit(void);
 
 /* ---- text selection (select.c) ---- */

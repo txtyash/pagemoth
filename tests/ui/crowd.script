@@ -8,5 +8,7 @@ key z
 key z
 wait
 expect zoom 10
+# hundreds of pages show, yet none of them gets tiles of its own
+expect many-tiles 0
 shot crowd.bmp
 quit

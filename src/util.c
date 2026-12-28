@@ -130,3 +130,5 @@ bool text_worth_keeping(size_t held, int nhits)
 	/* pages with something to highlight get four times the room */
 	return held < (nhits ? (size_t)512 << 20 : (size_t)128 << 20);
 }
+
+bool script_safe(const char *path) { return !strpbrk(path, "&|<>^%!\""); }

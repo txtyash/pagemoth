@@ -92,6 +92,7 @@ static Rect hit_rect(const Page *p, int i)
 static void go_to_hit(Doc *d, int page, int hit)
 {
 	d->cur_page = page; d->cur_hit = hit;
+	doc_need_text(d, page); /* a very large search does not keep every page's */
 	view_reveal(d, page, hit_rect(&d->pages[page], hit));
 	if (app.mode != MODE_SEARCH) show_pill();
 }
@@ -1140,23 +1141,16 @@ static void c_recognise(int n, char c)
 /* ---- TeX: from the page to the source, and back ---- */
 
 /* The name comes out of a file that came with the PDF: it must name a real
- * file. Where the editor may be a command script, as code is on Windows, the
- * characters such a script acts on are refused too. */
-static bool source_usable(const char *path)
-{
-	if (!plat_is_file(path)) return false;
-#ifdef _WIN32
-	if (strpbrk(path, "&|<>^%!\"")) return false;
-#endif
-	return true;
-}
-
+ * file, and only an ordinary one is handed on. */
 static void open_source(const Doc *d, const char *file, int line)
 {
 	char path[PATH_CAP + 8];
 	if (!plat_is_absolute(file)) SDL_snprintf(path, sizeof path, "%.*s%s", (int)(path_base(d->path) - d->path), d->path, file);
 	else SDL_strlcpy(path, file, sizeof path);
-	if (!source_usable(path)) { app_toast("No such source file: %s", path_base(path)); return; }
+	if (!plat_is_file(path)) { app_toast("No such source file: %s", path_base(path)); return; }
+#ifdef _WIN32
+	if (cfg.editor && !script_safe(path)) { app_toast("This file's path cannot be passed to the editor"); return; }
+#endif
 	if (!cfg.editor) {
 		char where[PATH_CAP + 32];
 		SDL_snprintf(where, sizeof where, "%s:%d", path, line);

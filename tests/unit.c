@@ -512,6 +512,7 @@ static void test_hostile_names(void)
 	CHECK(!path_foreign_share("\\\\server\\papers\\a.tex", "//server/papers/x.pdf"));
 	CHECK(!path_foreign_share("/home/me/a.tex", "/home/me/x.pdf"));
 	CHECK(!path_foreign_share("a.tex", "/home/me/x.pdf"));
+	CHECK(script_safe("C:/Users/me/paper/main.tex") && !script_safe("C:/a&calc.tex") && !script_safe("C:/%PATH%.tex"));
 	CHECK(text_worth_keeping(0, 0));
 	CHECK(!text_worth_keeping((size_t)200 << 20, 0));
 	CHECK(text_worth_keeping((size_t)200 << 20, 1));

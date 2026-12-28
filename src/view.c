@@ -9,6 +9,9 @@
 #include <string.h>
 
 #define GAP 8.0f
+/* A page no bigger than this on screen, in pixels, is drawn from its preview
+ * alone. Hundreds can show at once, and a tile for each would never all fit. */
+#define TINY_PAGE 64
 
 #define FADE .09
 
@@ -433,6 +436,8 @@ void view_forget(Doc *d)
 	for (int i = 0; i < ntiles; i++) if (tiles[i].doc == d) { gfx_tex_free(tiles[i].tex); tiles[i--] = tiles[--ntiles]; }
 }
 
+int view_ntiles(void) { return ntiles; }
+
 void view_quit(void)
 {
 	for (int i = 0; i < ntiles; i++) gfx_tex_free(tiles[i].tex);
@@ -448,9 +453,6 @@ void view_tile(const Msg *m, double now)
 	while (ntiles >= cap) {
 		int old = 0;
 		for (int i = 1; i < ntiles; i++) if (tiles[i].used < tiles[old].used) old = i;
-		/* many tiny pages can want more than the cap: evicting one of those
-		 * would have it drawn again, for ever */
-		if (tiles[old].used >= frame - 1) break;
 		if (t.tex) gfx_tex_free(t.tex);
 		t.tex = tiles[old].tex; /* reuse the storage */
 		tiles[old] = tiles[--ntiles];
@@ -488,6 +490,9 @@ static int want_tiles(Doc *d, double x, double y, double top, double bottom, Wan
 		for (int i = d->rows[r]; i < d->rows[r + 1]; i++) {
 			Span t;
 			if (d->pages[i].state != ST_READY || !tile_span(d, i, x, y, top, bottom, &t)) continue;
+			float w, h;
+			page_size(d, i, &w, &h);
+			if (MAX(w, h) * s <= TINY_PAGE) continue;
 			for (int ty = t.y0; ty <= t.y1; ty++) for (int tx = t.x0; tx <= t.x1 && n < cap; tx++) {
 				Tile *have = tile_find(d, i, s, d->rot, tx, ty);
 				if (have) { have->used = frame; continue; }

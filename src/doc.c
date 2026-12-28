@@ -540,7 +540,7 @@ static void do_page(fz_context *ctx, Doc *d, int page, fz_cookie *cookie)
 	SDL_UnlockMutex(d->lock);
 
 	if (m->list) {
-		float s = 360 / MAX(MAX(p->w, p->h) * .72f, 1);
+		float s = MIN(360 / MAX(MAX(p->w, p->h) * .72f, 1), 4); /* a stamp-sized page stays small */
 		m->w = CLAMP((int)ceilf(p->w * s), 1, 1024);
 		m->h = CLAMP((int)ceilf(p->h * s), 1, 1024);
 		fz_rect box = fz_empty_rect;
