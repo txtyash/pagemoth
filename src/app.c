@@ -661,6 +661,27 @@ static void visual(bool line)
 }
 static void c_visual(int n, char c) { APP; visual(false); }
 static void c_visual_line(int n, char c) { APP; visual(true); }
+static void c_dictionary(int n, char c)
+{
+	APP;
+	cfg.dictionary = !cfg.dictionary;
+	app_toast(!dict_built() ? "This build has no dictionary" : cfg.dictionary ? "Meanings of selected words are shown" : "Meanings are hidden");
+}
+static void c_wiktionary(int n, char c)
+{
+	APP;
+	char word[64], url[256] = "https://en.wiktionary.org/wiki/";
+	if (!ui_selected_word(cur_doc(), word, sizeof word)) { app_toast("Select a word first"); return; }
+	size_t at = strlen(url);
+	for (const unsigned char *p = (const unsigned char *)word; *p && at + 4 < sizeof url; p++) {
+		if ((*p >= 'a' && *p <= 'z') || *p == '-') url[at++] = (char)*p;
+		else if (*p == ' ') url[at++] = '_';
+		else at += (size_t)SDL_snprintf(url + at, sizeof url - at, "%%%02X", *p);
+	}
+	url[at] = 0;
+	if (script_active()) app_toast("%s", url); /* a test opens no browser */
+	else if (!SDL_OpenURL(url)) app_toast("Could not open the browser");
+}
 static void c_copy(int n, char c)
 {
 	DOC;
@@ -1441,6 +1462,8 @@ const Command commands[] = {
 	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
 	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
 	{"edit-toolbar", "Choose the buttons on the bar", c_edit_toolbar, G_VIEW, true},
+	{"dictionary", "Show or hide the meanings of selected words", c_dictionary, G_VIEW, true},
+	{"wiktionary", "Look the selected word up on Wiktionary", c_wiktionary, G_FIND, true},
 	{"tutorial", "Take the tour, or leave it", c_tour, G_VIEW, true},
 	{"tutorial-next", "Tour: the next step", c_tour_next, G_VIEW, true},
 	{"tutorial-back", "Tour: the step before", c_tour_back, G_VIEW, true},
@@ -1518,7 +1541,7 @@ static const char *const defaults[][2] = {
 	{"o", "open"}, {"<C-p>", "open"}, {"b", "tabs"}, {":", "commands"},
 	{"gt", "next-tab"}, {"<C-Tab>", "next-tab"}, {"gT", "previous-tab"}, {"<C-S-Tab>", "previous-tab"},
 	{"x", "close-tab"}, {"<C-w>", "close-tab"}, {"X", "reopen-tab"}, {"R", "reload"}, {"<F5>", "reload"}, {"p", "print"}, {"gi", "properties"},
-	{"gb", "edit-toolbar"}, {"gh", "tutorial"}, {"g.", "tutorial-next"}, {"g,", "tutorial-back"}, {"T", "thumbnails"}, {"P", "present"}, {"go", "recognize-text"}, {"gs", "edit-source"},
+	{"gb", "edit-toolbar"}, {"gh", "tutorial"}, {"gw", "wiktionary"}, {"g.", "tutorial-next"}, {"g,", "tutorial-back"}, {"T", "thumbnails"}, {"P", "present"}, {"go", "recognize-text"}, {"gs", "edit-source"},
 	{"gr", "turn-page"}, {"gd", "delete-page"}, {"g<", "move-page-earlier"}, {"g>", "move-page-later"}, {"ga", "add-pdf"}, {"ge", "export-image"},
 	{"g?", "help"}, {"<F1>", "help"}, {"q", "quit"}, {"ZZ", "quit"}, {"<C-q>", "quit"},
 };
@@ -1793,6 +1816,9 @@ static void select_word(Doc *d, TextPos at, int clicks)
 	d->sel_a.ch = ptr.word.a; d->sel_b.ch = ptr.word.b;
 	d->has_sel = true;
 }
+
+/* Still being dragged out: not yet a word that was chosen. */
+bool ptr_selecting(void) { return ptr.held && ptr.sel; }
 
 /* A finger dragging the page: follow it, and remember how fast it goes. */
 static void drag_page(Doc *d, float x, float y)

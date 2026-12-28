@@ -1,5 +1,6 @@
 /* Fuzzes the parsers of text that pagemoth did not write itself: the config
- * file, the history file, SyncTeX files and finder queries against file names. PDF parsing is
+ * file, the history file, SyncTeX files and finder queries against file names, and
+ * selected text on its way into the dictionary. PDF parsing is
  * MuPDF's job and is fuzzed upstream. The first byte picks the target.
  *
  *   make BUNDLED=1 fuzz FUZZ_SECONDS=60
@@ -71,7 +72,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		binds_default();
 	}
 	if (!n) return 0;
-	const uint8_t kind = data[0] % 6;
+	const uint8_t kind = data[0] % 7;
 	data++, n--;
 	if (kind == 0) {
 		write_file(path, data, n);
@@ -98,6 +99,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
 		const char *p = s;
 		size_t len, left = strlen(s) + 1;
 		while (next_line(&p, 72, &len)) if (!len || !--left) abort(); /* it must end */
+		free(s);
+	} else if (kind == 6) {
+		/* "selection\0dictionary text" */
+		char *s = xcalloc(n + 2, 1), word[64];
+		memcpy(s, data, n);
+		const char *text = s + strlen(s) + 1;
+		if (text > s + n) text = s;
+		if (dict_word(s, word, sizeof word)) {
+			Sense sense;
+			dict_line(text, (size_t)(s + n - text), word);
+			dict_sense(text, (size_t)(s + n - text), word, &sense);
+		}
 		free(s);
 	} else if (kind == 5) {
 		edit_pdf(data, n);

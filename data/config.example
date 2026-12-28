@@ -14,6 +14,11 @@ fit = width
 # pointer moves or the page is tapped, and it can also be always or never.
 toolbar = auto
 
+# A selected word, or short phrase, shows its meaning beside it, from the
+# dictionary built in (English; nothing is sent anywhere). The Wiktionary button
+# on it opens your browser, and only when pressed.
+dictionary = yes
+
 # Where the bar sits: bottom, top, left or right. A place chosen in the menu
 # counts over this.
 bar = bottom

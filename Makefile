@@ -43,6 +43,8 @@ MUPDF_LIBS := -Ldeps/prefix/lib -lmupdf -lmupdf-third
 # Tesseract is C++; its English data travels inside the program.
 MUPDF_LIBS += $(if $(filter Darwin,$(shell uname -s)),-lc++,-lstdc++)
 MUPDF_CFLAGS += -DOCR_DATA='"$(ROOT)/deps/prefix/share/tessdata/eng.traineddata"'
+# Open English WordNet travels inside it too.
+DICT_ZIP ?= $(ROOT)/deps/prefix/share/dict/oewn2024.zip
 else
 ifneq ($(shell $(PKG_CONFIG) --exists sdl3 && echo yes),yes)
 $(error SDL3 was not found. See "Installing" in README.md)
@@ -53,6 +55,11 @@ SDL_LIBS := $(shell $(PKG_CONFIG) --libs sdl3)
 MUPDF_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mupdf 2>/dev/null)
 MUPDF_LIBS ?= $(shell $(PKG_CONFIG) --libs mupdf 2>/dev/null || echo -lmupdf)
 endif
+endif
+
+# The dictionary to build in; a build without one has no definitions.
+ifneq ($(DICT_ZIP),)
+MUPDF_CFLAGS += -DDICT_DATA='"$(DICT_ZIP)"'
 endif
 
 ALL_CFLAGS = -std=gnu11 $(WARNINGS) $(CFLAGS) $(SAN) \

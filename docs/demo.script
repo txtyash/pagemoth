@@ -115,6 +115,19 @@ key N
 sleep 800
 key Escape
 sleep 400
+# a selected word shows its meaning
+key /
+text schedulers
+sleep 200
+key Return
+sleep 500
+key v
+sleep 2600
+press define-close
+sleep 300
+key Escape
+key Escape
+sleep 400
 # files and sections
 cmd open
 sleep 900

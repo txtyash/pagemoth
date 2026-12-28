@@ -1,0 +1,49 @@
+# A selected word shows its meaning beside it; more of them on Wiktionary.
+#window 900 700
+#open docs/book.pdf
+wait
+expect no-button define-close
+# find a word and take it whole, by keys
+key /
+text scheduler
+key Return
+wait
+key v
+wait
+expect button copy
+expect button define-close
+expect clear copy
+expect clear define-online
+shot definition.bmp
+cmd theme-dark
+sleep 600
+shot definition-dark.bmp
+cmd theme-light
+sleep 600
+key g
+key w
+sleep 100
+press define-close
+wait
+expect no-button define-close
+expect button copy
+key Escape
+wait
+# part of a word is not looked up
+key v
+key l
+wait
+expect no-button define-close
+key Escape
+wait
+# it can be turned off
+cmd dictionary
+key /
+text queues
+key Return
+wait
+key v
+wait
+expect button copy
+expect no-button define-close
+quit

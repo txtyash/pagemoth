@@ -13,11 +13,13 @@ SDL_VERSION=3.4.22
 SDL_SHA256=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
 # English for text recognition, as published by the Tesseract.js project.
 OCR_DATA_SHA256=c9bddf2e2f0a214ac7918f3f4a3caf45e09ce8674fe26662ae7787ac8927f7bb
+# The dictionary: Open English WordNet, in the WordNet file format (CC-BY 4.0).
+DICT_SHA256=12ce54dd051b9420353f6c4ea74b34c736e23c8233d6d0bbd75407526f1fc732
 
 root=$PWD/deps
 prefix=$root/prefix
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION-ocr"
+stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION-ocr-dict"
 [ -e "$stamp" ] && { echo "deps: up to date"; exit 0; }
 mkdir -p "$root/src" "$prefix"
 
@@ -68,12 +70,24 @@ data=$root/src/eng.tgz
 mkdir -p "$prefix/share/tessdata"
 tar -xzOf "$data" package/4.0.0_best_int/eng.traineddata.gz | gzip -d >"$prefix/share/tessdata/eng.traineddata"
 
+dict=$root/src/oewn2024.zip
+[ -e "$dict" ] || curl -fsSL -o "$dict" https://github.com/globalwordnet/english-wordnet/releases/download/2024-edition/english-wordnet-2024.zip
+[ "$(sha256 "$dict")" = "$DICT_SHA256" ] || { echo "deps: dictionary checksum mismatch" >&2; exit 1; }
+mkdir -p "$prefix/share/dict"
+cp "$dict" "$prefix/share/dict/oewn2024.zip"
+
 # Packaging ships these next to the binaries that link them.
 mkdir -p "$prefix/share/licenses/pagemoth-deps"
 cp "$mupdf/COPYING" "$prefix/share/licenses/pagemoth-deps/MuPDF-COPYING.txt"
 cp "$mupdf/thirdparty/tesseract/LICENSE" "$prefix/share/licenses/pagemoth-deps/Tesseract-LICENSE.txt"
 cp "$mupdf/thirdparty/leptonica/leptonica-license.txt" "$prefix/share/licenses/pagemoth-deps/Leptonica-LICENSE.txt"
 cp "$root/src/SDL3-$SDL_VERSION/LICENSE.txt" "$prefix/share/licenses/pagemoth-deps/SDL3-LICENSE.txt"
+cat >"$prefix/share/licenses/pagemoth-deps/OpenEnglishWordNet-LICENSE.txt" <<'EOF'
+The dictionary is Open English WordNet 2024, https://en-word.net, by the Open
+English WordNet team, used unchanged under Creative Commons Attribution 4.0:
+https://creativecommons.org/licenses/by/4.0/
+It is derived from Princeton WordNet, Copyright Princeton University.
+EOF
 
 touch "$stamp"
 echo "deps: built into $prefix"

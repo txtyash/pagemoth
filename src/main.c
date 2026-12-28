@@ -258,6 +258,7 @@ int main(int argc, char **argv)
 	view_quit();
 	ui_quit();
 	gfx_quit();
+	dict_quit(); /* before the contexts its thread cloned from go */
 	work_quit();
 	SDL_DestroyWindow(app.win);
 	SDL_Quit();

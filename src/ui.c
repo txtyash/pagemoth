@@ -828,7 +828,7 @@ static void draw_about(void)
 	centered("Version " APP_VERSION, FONT_REGULAR, 12.5f * u, floorf(b.y0 + 152 * u), with_alpha(theme.dim, a));
 	centered("A quiet PDF reader", FONT_REGULAR, 13.5f * u, floorf(b.y0 + 180 * u), with_alpha(theme.text, a));
 	centered("Free software under the AGPL, version 3 or later", FONT_REGULAR, 12 * u, floorf(b.y0 + 204 * u), with_alpha(theme.dim, a));
-	centered("Built with MuPDF, SDL and the Inter typeface", FONT_REGULAR, 12 * u, floorf(b.y0 + 222 * u), with_alpha(theme.dim, a));
+	centered("Built with MuPDF, SDL, Inter and Open English WordNet", FONT_REGULAR, 12 * u, floorf(b.y0 + 222 * u), with_alpha(theme.dim, a));
 	float live = app.mode == MODE_HELP ? a : 0, bw = 150 * u;
 	Rect go = {floorf((vw - bw) / 2), b.y1 - 56 * u, floorf((vw + bw) / 2), b.y1 - 20 * u};
 	w_button("project", go, -1, "Project page", true, live, act_project, 0);
@@ -1525,7 +1525,136 @@ static void draw_scrollbar(const Doc *d)
 }
 
 /* The Copy button sits by the end of the selection, where the pointer let go. */
-static void draw_copy(const Doc *d)
+/* ---- the dictionary's popup ---- */
+
+/* The word it was closed on: it stays away until another is selected. */
+static struct { char word[64]; TextPos a, b; bool closed; char asked[64]; } defined;
+
+static void act_define_close(int unused)
+{
+	(void)unused;
+	defined.closed = true;
+	app.dirty = true;
+}
+static void act_wiktionary(int unused) { (void)unused; cmd_run(cmd_find("wiktionary"), 0, 0); }
+
+/* The selection, when it is a word or a short phrase taken whole. */
+bool ui_selected_word(Doc *d, char *out, size_t cap)
+{
+	if (!d || !d->has_sel || d->sel_lines) return false;
+	TextPos lo, hi;
+	sel_range(d, &lo, &hi);
+	const PageText *t = d->pages[lo.page].text;
+	if (lo.page != hi.page || !t || hi.ch >= t->n || hi.ch - lo.ch > 60) return false;
+	/* not a piece of a word, as visual mode's cursor often holds */
+	int a, b;
+	sel_word(t, lo.ch, &a, &b);
+	if (a < lo.ch && t->ch[lo.ch].cp != ' ') return false;
+	sel_word(t, hi.ch, &a, &b);
+	if (b > hi.ch && t->ch[hi.ch].cp != ' ') return false;
+	char *s = sel_copy(d);
+	bool ok = dict_word(s, out, cap);
+	free(s);
+	return ok;
+}
+
+/* Lines of text wrapped to a width; draws when `draw`, returns the height. */
+static float paragraph(float x, float y, float w, float size, Color color, const char *text, int most, bool draw)
+{
+	size_t fit = (size_t)MAX(12.f, w / (gfx_text_width(FONT_REGULAR, size, "abcdefghijklmnopqrstuvwxyz ") / 27));
+	const char *p = text, *s;
+	size_t len;
+	float h = 0, step = floorf(size * 1.4f);
+	for (int i = 0; i < most && (s = next_line(&p, fit, &len)); i++, h += step) {
+		char line[400];
+		SDL_snprintf(line, sizeof line, "%.*s%s", (int)len, s, i == most - 1 && *p ? "\u2026" : "");
+		if (draw) gfx_text(FONT_REGULAR, size, x, floorf(y + h + size), color, line);
+	}
+	return h;
+}
+
+/* The meanings, laid out from y; returns the height they take. */
+static float senses(const Entry *e, float x, float y, float w, float limit, bool draw)
+{
+	float h = 0;
+	char s[240];
+	const char *part = "", *of = "";
+	for (int i = 0; i < e->n; i++) {
+		const Sense *m = &e->sense[i];
+		float need = paragraph(x, 0, w - 14 * u, 13 * u, theme.text, m->def, 3, false) + 18 * u;
+		if (i && h + need > limit) break;
+		if (strcmp(m->part, part) || strcmp(m->of, of)) {
+			part = m->part; of = m->of;
+			if (strcmp(of, e->word)) SDL_snprintf(s, sizeof s, "%s \u00b7 %s", of, part);
+			else SDL_strlcpy(s, part, sizeof s);
+			if (draw) gfx_text(FONT_BOLD, 11 * u, x, floorf(y + h + 13 * u), theme.accent, s);
+			h += 19 * u;
+		}
+		if (draw) gfx_text(FONT_REGULAR, 13 * u, x, floorf(y + h + 13 * u), theme.faint, "\u2022");
+		h += paragraph(x + 14 * u, y + h, w - 14 * u, 13 * u, theme.text, m->def, 3, draw);
+		if (*m->example) {
+			SDL_snprintf(s, sizeof s, "\u201c%s\u201d", m->example);
+			h += paragraph(x + 14 * u, y + h, w - 14 * u, 12 * u, theme.dim, s, 2, draw);
+		}
+		if (*m->syn) {
+			SDL_snprintf(s, sizeof s, "Also: %s", m->syn);
+			h += paragraph(x + 14 * u, y + h, w - 14 * u, 12 * u, theme.dim, s, 1, draw);
+		}
+		h += 5 * u;
+	}
+	return h;
+}
+
+/* A panel by the selected word: its meanings, or that they are on their way. */
+static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *busy)
+{
+	char w[64];
+	if (!cfg.dictionary || !dict_built() || ptr_selecting() || !ui_selected_word(d, w, sizeof w)) return;
+	TextPos lo, hi;
+	sel_range(d, &lo, &hi);
+	if (strcmp(w, defined.word) || lo.ch != defined.a.ch || hi.ch != defined.b.ch || lo.page != defined.a.page) {
+		SDL_strlcpy(defined.word, w, sizeof defined.word);
+		defined.a = lo; defined.b = hi;
+		defined.closed = false;
+	}
+	if (defined.closed) return;
+	static Entry e;
+	int state = dict_ask(w, &e);
+	/* a few words that are nothing together are a passage, not a phrase */
+	if (state == DICT_OFF || (strchr(w, ' ') && state != DICT_FOUND)) return;
+
+	float pad = 14 * u, width = MIN(340 * u, vw - 2 * EDGE), inner = width - 2 * pad, head = 40 * u;
+	float bar = reserved(), below = MAX(word.y1, chips_y + 30 * u) + 8 * u, above = MIN(word.y0, chips_y) - 8 * u;
+	float room_below = vh - EDGE - bar - below, room_above = above - EDGE;
+	bool under = room_below >= 220 * u || room_below >= room_above;
+	float room = MIN(under ? room_below : room_above, 330 * u) - head - 26 * u;
+	if (room < 60 * u) return;
+	float body = state == DICT_FOUND ? senses(&e, 0, 0, inner, room, false) : 26 * u;
+	float h = head + body + 24 * u;
+	float x = CLAMP((word.x0 + word.x1 - width) / 2, EDGE + (app.bar == BAR_LEFT ? a_tool * (BAR_H + 14 * u) : 0),
+		MAX(EDGE, vw - width - EDGE - (app.bar == BAR_RIGHT ? a_tool * (BAR_H + 14 * u) : 0)));
+	float y = floorf(under ? below : above - h);
+	Rect b = {floorf(x), y, floorf(x) + width, floorf(y + h)};
+	gfx_backdrop(20 * u, 3); /* it is read: what is under it is blurred as under a sheet */
+	w_glass(b, 18 * u, 1, GLASS_SHEET);
+	w_block(b);
+	gfx_text_fit(FONT_BOLD, 16 * u, b.x0 + pad, floorf(y + 26 * u), inner - 130 * u, false, theme.text, state == DICT_FOUND ? e.word : w);
+	Rect close = {b.x1 - 36 * u, y + 5 * u, b.x1 - 6 * u, y + 35 * u};
+	w_button("define-close", close, ICON_CLOSE, NULL, false, 1, act_define_close, 0);
+	w_button("define-online", (Rect){close.x0 - 90 * u, close.y0, close.x0 - 4 * u, close.y1}, -1, "Wiktionary", false, 1, act_wiktionary, 0);
+	if (state == DICT_FOUND) senses(&e, b.x0 + pad, y + head, inner, room, true);
+	else if (state == DICT_NONE) gfx_text(FONT_REGULAR, 13 * u, b.x0 + pad, floorf(y + head + 14 * u), theme.dim, "Not in the dictionary built in.");
+	else {
+		gfx_text(FONT_REGULAR, 13 * u, b.x0 + pad, floorf(y + head + 10 * u), theme.dim, "Looking it up\u2026");
+		float lw = inner, t = (float)fmod(now, 1.2) / 1.2f, k = .5f - .5f * cosf(t * 6.2831853f), ly = y + head + 20 * u;
+		gfx_rect((Rect){b.x0 + pad, ly, b.x0 + pad + lw, ly + 2 * u}, u, with_alpha(theme.text, .1f));
+		gfx_rect((Rect){b.x0 + pad + (lw - 60 * u) * k, ly, b.x0 + pad + (lw - 60 * u) * k + 60 * u, ly + 2 * u}, u, theme.accent);
+		*busy = true;
+	}
+	gfx_text(FONT_REGULAR, 10 * u, b.x0 + pad, floorf(b.y1 - 9 * u), theme.faint, "Open English WordNet");
+}
+
+static void draw_copy(Doc *d, double now, bool *busy)
 {
 	if (!d->has_sel || (app.mode != MODE_NORMAL && app.mode != MODE_VISUAL)) return;
 	const PageText *t = d->pages[d->sel_b.page].text;
@@ -1536,8 +1665,9 @@ static void draw_copy(const Doc *d)
 	float cw[3], w = -8 * u, h = 30 * u;
 	for (int i = first; i <= last; i++) w += (cw[i] = gfx_text_width(FONT_BOLD, 12 * u, all[i].label) + 24 * u) + 8 * u;
 	float x = (vw - w) / 2, y = EDGE;
+	Rect r = {x, y, x + w, y};
 	if (t && d->sel_b.ch < t->n) {
-		Rect r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+		r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
 		x = (r.x0 + r.x1 - w) / 2;
 		y = r.y0 - h - 8 * u;
 		if (y < EDGE) y = r.y1 + 8 * u;
@@ -1549,6 +1679,7 @@ static void draw_copy(const Doc *d)
 	y = CLAMP(y, EDGE, MAX(EDGE, vh - h - EDGE - reserved()));
 	float right = x + w;
 	for (int i = last; i >= first; i--) right = chip(right, y, all[i].label, FONT_BOLD, GLASS_BAR, 1, all[i].name, all[i].fn);
+	draw_definition(d, r, y, now, busy);
 }
 
 static void draw_status(Doc *d)
@@ -1808,7 +1939,7 @@ void ui_draw(double now, bool *busy)
 		draw_hints(d);
 		draw_scrollbar(d);
 		draw_status(d);
-		draw_copy(d);
+		draw_copy(d, now, busy);
 		draw_search(d);
 		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
 	}

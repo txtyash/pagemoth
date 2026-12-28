@@ -107,7 +107,7 @@ Msg *work_next(int max_uploads, int *uploads)
 bool work_busy(void)
 {
 	SDL_LockMutex(q.m);
-	bool r = q.head != NULL || q.nwants > 0;
+	bool r = q.head != NULL || q.nwants > 0 || dict_loading();
 	for (int i = 0; i < MAX_WORKERS; i++) r |= q.jobs[i].active; /* its answer is still to come */
 	SDL_UnlockMutex(q.m);
 	return r;

@@ -25,6 +25,8 @@ you are already looking, and all of it fades away again.
   photos are left alone. Scans and white-background figures do turn dark.
 - **Vim keys that behave.** Counts, marks, a jump list, `/ ? n N`, `gt`, and a
   visual mode with motions for selecting text. Every key can be remapped.
+- **A dictionary at hand.** Select a word and its meaning appears beside it, from
+  [Open English WordNet](https://en-word.net) built into the program, offline.
 - **It remembers.** Each file reopens where you left it, with its zoom, rotation and marks.
 - **Reloads** a file when it changes, which suits LaTeX, and survives half-written ones.
 
@@ -130,6 +132,7 @@ Pagemoth needs OpenGL 3.3 or OpenGL ES 3.0.
 | `o`, `b`, `:` | find a file, a tab, a command or a page |
 | `/ ? n N` | search |
 | `f` | follow a link, field or note by typing its letters |
+| `gw` | look the selected word up on Wiktionary |
 | `v V`, then motions, `y` | select and copy |
 | `H U S`, `M` | highlight, underline, strike out the selection; write a note on it |
 | `p`, `gi` | print, document properties |

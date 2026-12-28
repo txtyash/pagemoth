@@ -542,6 +542,43 @@ static void test_hostile_names(void)
 #endif
 }
 
+static void test_dict(void)
+{
+	char w[64];
+	CHECK(dict_word("  Queues, ", w, sizeof w) && !strcmp(w, "queues"));
+	CHECK(dict_word("Reader\xe2\x80\x99s", w, sizeof w) && !strcmp(w, "reader"));
+	CHECK(dict_word("\xe2\x80\x9cwell-known\xe2\x80\x9d", w, sizeof w) && !strcmp(w, "well-known"));
+	CHECK(dict_word("New York", w, sizeof w) && !strcmp(w, "new york"));
+	CHECK(!dict_word("a", w, sizeof w) && !dict_word("1984", w, sizeof w) && !dict_word("...", w, sizeof w));
+	CHECK(!dict_word("four words are too many", w, sizeof w) && !dict_word("abcdefgh", w, 4));
+
+	static const char index[] = "  1 a header line\napple n 1\nbee n 2\nbee_hive n 3\ncat n 4\n";
+	size_t n = sizeof index - 1;
+	CHECK(dict_line(index, n, "apple") && !strncmp(dict_line(index, n, "bee"), "bee n", 5));
+	CHECK(dict_line(index, n, "bee_hive") && dict_line(index, n, "cat"));
+	CHECK(!dict_line(index, n, "be") && !dict_line(index, n, "dog") && !dict_line(index, n, "a") && !dict_line("", 0, "a"));
+
+	static const char line[] = "00000001 08 n 02 braid 0 plait(a) 0 001 @ 00000002 n 0000 | hair woven; \"she wore a braid\"  \nnext";
+	Sense s;
+	CHECK(dict_sense(line, sizeof line - 1, "braid", &s) && !strcmp(s.def, "hair woven"));
+	CHECK(!strcmp(s.example, "she wore a braid") && !strcmp(s.syn, "plait"));
+	CHECK(!dict_sense("no bar here\n", 12, "x", &s) && !dict_sense("| \n", 3, "x", &s));
+
+	if (!dict_built()) return;
+	Entry e;
+	CHECK(dict_ask("queue", &e) == DICT_LOADING);
+	while (dict_loading()) SDL_Delay(5);
+	static const char *const forms[][2] = {{"queues", "queue"}, {"mice", "mouse"}, {"ran", "run"}, {"happier", "happy"},
+		{"stopped", "stop"}, {"studies", "study"}, {"making", "make"}, {"quickly", "quickly"}};
+	for (int i = 0; i < COUNT(forms); i++) {
+		bool found = dict_ask(forms[i][0], &e) == DICT_FOUND, has = false;
+		for (int k = 0; k < e.n; k++) has |= !strcmp(e.sense[k].of, forms[i][1]) && *e.sense[k].def;
+		CHECK(found && has);
+	}
+	CHECK(dict_ask("new york", &e) == DICT_FOUND && dict_ask("qwxzv", &e) == DICT_NONE && !e.n);
+	dict_quit();
+}
+
 static void test_tour(void)
 {
 	CHECK(tour_done_by(0, "scroll-down", 0) && !tour_done_by(0, "scroll", 0) && !tour_done_by(0, "down", 0));
@@ -606,6 +643,7 @@ int main(void)
 	test_synctex();
 	test_lines();
 	test_tour();
+	test_dict();
 	test_hostile_names();
 	test_synctex_is_quick();
 	test_delete_leaves_nothing();

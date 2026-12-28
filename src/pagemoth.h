@@ -136,6 +136,7 @@ typedef struct {
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
 	bool ocr;     /* read the text in scanned pages */
+	bool dictionary; /* show the meaning of a selected word */
 	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
@@ -162,6 +163,18 @@ typedef struct { const char *title, *text, *commands; bool counted; } TourStep; 
 extern const TourStep tour[];
 extern const int ntour;
 bool tour_done_by(int step, const char *command, int count);
+
+/* ---- dict.c: the dictionary ---- */
+typedef struct { const char *part; char of[64], def[320], example[160], syn[120]; } Sense;
+typedef struct { char word[64]; int n, more; Sense sense[6]; } Entry;
+enum { DICT_OFF, DICT_LOADING, DICT_NONE, DICT_FOUND };
+bool dict_built(void);
+bool dict_word(const char *selection, char *out, size_t cap);
+const char *dict_line(const char *data, size_t len, const char *word);
+bool dict_sense(const char *line, size_t len, const char *word, Sense *out);
+int dict_ask(const char *word, Entry *out);
+bool dict_loading(void);
+void dict_quit(void);
 
 /* ---- history.c ---- */
 typedef struct {
@@ -572,6 +585,8 @@ bool ui_edit_release(float x, float y);
 bool ui_edit_key(const SDL_KeyboardEvent *k); /* false: leave the mode */
 bool ui_wiggling(void); /* buttons are dancing: keep drawing */
 void ui_wiggle(void);   /* someone is there: dance */
+bool ui_selected_word(Doc *d, char *out, size_t cap); /* one word, or a phrase */
+bool ptr_selecting(void); /* a selection is being dragged out */
 void ui_menu_close(void);
 bool ui_menu_has(float x, float y); /* the point is in the menu or on its button */
 void ui_about(bool about);          /* what the help sheet shows */
