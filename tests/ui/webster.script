@@ -1,0 +1,72 @@
+# Merriam-Webster with a key of the reader's own: the built-in meaning first,
+# then theirs. run.sh puts a curl of its own in the way, so nothing is sent.
+#system Linux Darwin
+#window 900 700
+#open docs/book.pdf
+wait
+key /
+text scheduler
+key Return
+wait
+key v
+wait
+expect button define-key
+expect webster 0
+press define-key
+wait
+expect button save
+expect button paste
+# what is not a key is not kept
+text no
+press save
+wait
+expect button define-key
+press define-key
+wait
+text testkey-1234
+shot key.bmp
+press save
+wait
+expect webster 2
+expect button define-source
+expect clear define-source
+expect clear define-close
+shot webster.bmp
+cmd theme-dark
+sleep 600
+shot webster-dark.bmp
+cmd theme-light
+sleep 600
+# back to the built-in one, and again
+press define-source
+wait
+expect webster 0
+press define-source
+wait
+expect webster 2
+# a word it does not have keeps the built-in meaning
+key Escape
+wait
+key /
+text queues
+key Return
+wait
+key v
+wait
+expect webster 3
+expect button define-source
+# a refused key says so, and offers to change it
+cmd webster-key
+text testkey-refused
+key Return
+wait
+expect webster 5
+expect button define-key
+shot refused.bmp
+# removing it goes back to the built-in one alone
+cmd webster-key
+key Return
+wait
+expect webster 0
+expect button define-key
+quit

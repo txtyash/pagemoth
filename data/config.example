@@ -16,7 +16,9 @@ toolbar = auto
 
 # A selected word, or short phrase, shows its meaning beside it, from the
 # dictionary built in (English; nothing is sent anywhere). The Wiktionary button
-# on it opens your browser, and only when pressed.
+# on it opens your browser, and only when pressed. Merriam-Webster can be used
+# instead with a key of your own: the button on the panel, or :webster-key. Words
+# selected are then sent to dictionaryapi.com. The key is not kept in this file.
 dictionary = yes
 
 # How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an

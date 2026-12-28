@@ -232,6 +232,7 @@ static void expect(char *args)
 	}
 	else if (!strcmp(what, "tour")) got = app.tour;
 	else if (!strcmp(what, "celebrating")) got = cheer_on();
+	else if (!strcmp(what, "webster")) got = ui_webster();
 	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
 	else if (!strcmp(what, "buttons")) {
 		char list[320];

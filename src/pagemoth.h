@@ -195,6 +195,20 @@ void cheer_stop(void);
 bool cheer_on(void);
 void cheer_draw(double now, bool *busy);
 
+/* ---- webster.c: Merriam-Webster, with the reader's own key ---- */
+typedef struct { char part[32]; char def[3][240]; int n; } WebsterUse;
+typedef struct { char word[64], say[64], origin[400]; WebsterUse use[3]; int n; } Webster;
+enum { MW_OFF, MW_LOADING, MW_FOUND, MW_NONE, MW_FAILED, MW_BADKEY, MW_LIMIT, MW_NOCURL };
+void mw_set_file(const char *path); /* tests */
+bool mw_has_key(void);
+bool mw_set_key(const char *value);
+int mw_parse(fz_context *ctx, const char *reply, Webster *out);
+int mw_ask(const char *word, Webster *out);
+void mw_step(void);
+bool mw_pending(void);
+void mw_retry(void);
+void mw_quit(void);
+
 /* ---- history.c ---- */
 typedef struct {
 	char *path, *title;
@@ -213,6 +227,7 @@ extern int hist_ui_bar;
 extern char hist_ui_theme[24];
 extern char hist_ui_style[24];
 extern int hist_ui_sound; /* -1 when never chosen */
+extern int hist_ui_webster; /* 0 when turned off in favour of the built-in one */
 extern char hist_ui_toolbar[320];
 void hist_load(void);
 void hist_save(void); /* merges with what other windows saved */
@@ -611,7 +626,9 @@ void ui_find_drag(float dy); /* a finger or held button moving the list */
 bool ui_find_is(int kind);
 bool ui_find_has(const char *text); /* a row of the list holds it */
 typedef void (*Answer)(const char *text, int choice); /* choice is -1 for typed text */
-void ui_ask(const char *hint, const char *value, Answer done); /* a line of text */
+void ui_ask(const char *hint, const char *value, Answer done);
+void ui_ask_secret(const char *hint, Answer done); /* typed as dots, and forgotten */
+int ui_webster(void); /* tests: MW_..., as the definition panel last had it */ /* a line of text */
 void ui_choose(const char *hint, char *const *options, int n, Answer done);
 int ui_tab_at(float x, float y);
 Rect ui_scrollbar(const Doc *d); /* the thumb */

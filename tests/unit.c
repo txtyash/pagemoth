@@ -621,6 +621,45 @@ static void test_dict(void)
 	dict_quit();
 }
 
+static void test_webster(void)
+{
+	static Webster w;
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	static const char reply[] = "[{\"hwi\":{\"hw\":\"ser*en*dip*i*ty\",\"prs\":[{\"mw\":\"ser-en\"}]},\"fl\":\"noun\","
+		"\"shortdef\":[\"a {it}lucky{/it} find {dx}see {dxt|luck||}{/dx}\",\"{sx|chance||} {a_link|fortune}\"],"
+		"\"et\":[[\"text\",\"from {it}Serendip{/it}{ma}{mat|zemblanity|}{/ma}\"]]},"
+		"{\"hwi\":{\"hw\":\"serendipity berry\"},\"fl\":\"noun\",\"shortdef\":[\"another word\"]},"
+		"{\"hwi\":{\"hw\":\"serendipity\"},\"fl\":\"verb\",\"shortdef\":[\"to chance on\"]}]";
+	CHECK(mw_parse(ctx, reply, &w) == MW_FOUND && w.n == 2);
+	CHECK(!strcmp(w.word, "serendipity") && !strcmp(w.say, "ser-en") && !strcmp(w.origin, "from Serendip"));
+	CHECK(!strcmp(w.use[0].part, "noun") && w.use[0].n == 2 && !strcmp(w.use[1].part, "verb"));
+	CHECK(!strcmp(w.use[0].def[0], "a lucky find") && !strcmp(w.use[0].def[1], "chance fortune"));
+	CHECK(mw_parse(ctx, "[\"serendipitous\"]", &w) == MW_NONE && mw_parse(ctx, "[]", &w) == MW_NONE);
+	CHECK(mw_parse(ctx, "Invalid API key. Not subscribed for this reference.", &w) == MW_BADKEY);
+	CHECK(mw_parse(ctx, "<html>", &w) == MW_FAILED && mw_parse(ctx, "[{\"hwi\":", &w) == MW_FAILED);
+	static char deep[100001];
+	memset(deep, '[', sizeof deep - 1);
+	CHECK(mw_parse(ctx, deep, &w) == MW_FAILED);
+
+	char path[256], file[300];
+	temp_name(path, sizeof path, "key");
+	CHECK(mkdtemp(path) != NULL);
+	SDL_snprintf(file, sizeof file, "%s/key", path);
+	mw_set_file(file);
+	CHECK(!mw_has_key() && !mw_set_key("short") && !mw_set_key("has\"quote-1234") && !mw_set_key("a&b=c-12345"));
+	CHECK(mw_set_key("  0f3a-77bc-12  \n") && mw_has_key());
+	struct stat st;
+	CHECK(!stat(file, &st));
+#ifndef _WIN32
+	CHECK((st.st_mode & 0777) == 0600); /* nobody else may read it */
+#endif
+	mw_set_file(file); /* read again */
+	CHECK(mw_has_key());
+	CHECK(mw_set_key("") && !mw_has_key() && stat(file, &st));
+	rmdir(path);
+	fz_drop_context(ctx);
+}
+
 static void test_tour(void)
 {
 	CHECK(tour_done_by(0, "scroll-down", 0) && !tour_done_by(0, "scroll", 0) && !tour_done_by(0, "down", 0));
@@ -686,6 +725,7 @@ int main(void)
 	test_lines();
 	test_tour();
 	test_dict();
+	test_webster();
 	test_reading();
 	test_hostile_names();
 	test_synctex_is_quick();

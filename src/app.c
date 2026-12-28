@@ -695,6 +695,27 @@ static void c_dictionary(int n, char c)
 	cfg.dictionary = !cfg.dictionary;
 	app_toast(!dict_built() ? "This build has no dictionary" : cfg.dictionary ? "Meanings of selected words are shown" : "Meanings are hidden");
 }
+static void key_given(const char *text, int unused)
+{
+	(void)unused;
+	bool had = mw_has_key();
+	if (!mw_set_key(text)) { app_toast("That is not a Merriam-Webster key"); return; }
+	if (*text) { hist_ui_webster = 1; app_toast("Key saved: words you select are now asked of Merriam-Webster"); }
+	else if (had) app_toast("Key removed");
+}
+static void c_webster_key(int n, char c)
+{
+	APP;
+	ui_ask_secret("Merriam-Webster key from dictionaryapi.com (empty removes it)", key_given);
+}
+static void c_webster(int n, char c)
+{
+	APP;
+	if (!mw_has_key()) { c_webster_key(n, c); return; }
+	hist_ui_webster = hist_ui_webster == 0;
+	mw_retry();
+	app_toast(hist_ui_webster ? "Dictionary: Merriam-Webster" : "Dictionary: built in");
+}
 static void c_wiktionary(int n, char c)
 {
 	APP;
@@ -1497,6 +1518,8 @@ const Command commands[] = {
 	{"celebrate", "Celebrate, as finishing a book does", c_celebrate, G_VIEW, true},
 	{"dictionary", "Show or hide the meanings of selected words", c_dictionary, G_VIEW, true},
 	{"wiktionary", "Look the selected word up on Wiktionary", c_wiktionary, G_FIND, true},
+	{"webster", "Dictionary: Merriam-Webster or the built-in one", c_webster, G_FIND, true},
+	{"webster-key", "Add, change or remove your Merriam-Webster key", c_webster_key, G_FIND, true},
 	{"tutorial", "Take the tour, or leave it", c_tour, G_VIEW, true},
 	{"tutorial-next", "Tour: the next step", c_tour_next, G_VIEW, true},
 	{"tutorial-back", "Tour: the step before", c_tour_back, G_VIEW, true},
@@ -2229,6 +2252,7 @@ static void reading(Doc *d)
 
 bool app_step(double dt)
 {
+	mw_step();
 	sound_step(); /* first: an audio device is let go whatever is on screen */
 	Doc *d = ready();
 	bool moving = false;
@@ -2284,7 +2308,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until, sound_until()};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);
