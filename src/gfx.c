@@ -37,11 +37,13 @@ enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_
 #define BATCH 6144
 
 static SDL_GLContext glctx;
-static GLuint prog, scenery, vbo, vao, atlas, bound;
+static GLuint prog, scenery, piece, vbo, vao, atlas, bound;
 static GLint u_view, u_dark, u_keep, u_paper, u_bg, u_fg, u_screen, u_lens;
 static struct { GLint view, dark, screen; } sc; /* the same, in the scenery program */
+static GLint piece_view;
 static float frame_dark;
-static bool in_scenery;
+enum { P_MAIN, P_SCENERY, P_PIECE };
+static int in_use;
 static struct { GLuint copy, tex[LEVELS], fbo[LEVELS]; int w, h, lw[LEVELS], lh[LEVELS]; bool ok; } back;
 static int view_w;
 static Vert batch[BATCH];
@@ -163,6 +165,8 @@ static const char *const fs_src =
 	"  if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z, int(v_p.w + 0.5)), 1.0);\n"
 	"  else if (m == 11) c = light(v_uv, v_p.xy);\n"
 	"  else c = washi(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
+	"#elif defined(PIECE)\n"
+	"  c = vec4(texture(u_tex, v_uv).rgb * v_col.rgb, v_col.a);\n"
 	"#else\n"
 	"  if (m == 0) { if (v_p.z >= 0.0) c.a *= clamp(0.5 - box(v_uv, v_p.xy, v_p.z), 0.0, 1.0); }\n"
 	"  else if (m == 1) c.a *= texture(u_tex, v_uv).r;\n"
@@ -173,7 +177,6 @@ static const char *const fs_src =
 	"  else if (m == 7) c = vec4(down(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 8) c = vec4(up(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 9) { vec4 t = texture(u_tex, v_uv); c = vec4(t.rgb / max(t.a, 0.001), t.a * v_col.a); }\n"
-	"  else if (m == 13) c = vec4(texture(u_tex, v_uv).rgb * v_col.rgb, v_col.a);\n"
 	"  else { float d = box(v_uv, v_p.xy, v_p.z) / v_p.w; float s = clamp(0.5 - 0.5 * d, 0.0, 1.0); c.a *= s * s * (3.0 - 2.0 * s); }\n"
 	"#endif\n"
 	"  o = vec4(c.rgb * c.a, c.a); }\n";
@@ -222,21 +225,22 @@ static void bind(GLuint tex)
 	bound = tex;
 }
 
-/* Switches programs, carrying over what both are told each frame. */
-static void use(bool want)
+/* Switches programs, carrying over what each is told per frame. */
+static void use(int want)
 {
-	if (want == in_scenery) return;
+	if (want == in_use) return;
 	flush();
-	in_scenery = want;
-	gl.UseProgram(want ? scenery : prog);
-	gl.Uniform2f(want ? sc.view : u_view, (float)view_w, (float)view_h);
-	gl.Uniform2f(want ? sc.screen : u_screen, (float)view_w, (float)view_h);
-	gl.Uniform1f(want ? sc.dark : u_dark, frame_dark);
+	in_use = want;
+	gl.UseProgram(want == P_SCENERY ? scenery : want == P_PIECE ? piece : prog);
+	gl.Uniform2f(want == P_SCENERY ? sc.view : want == P_PIECE ? piece_view : u_view, (float)view_w, (float)view_h);
+	if (want == P_PIECE) return;
+	gl.Uniform2f(want == P_SCENERY ? sc.screen : u_screen, (float)view_w, (float)view_h);
+	gl.Uniform1f(want == P_SCENERY ? sc.dark : u_dark, frame_dark);
 }
 
 static void quad(Rect r, float u0, float v0, float u1, float v1, Color c, const float p[4], int mode)
 {
-	use(mode == M_SCENE || mode == M_LIGHT || mode == M_WASHI);
+	use(mode == M_SCENE || mode == M_LIGHT || mode == M_WASHI ? P_SCENERY : P_MAIN);
 	if (nbatch + 6 > BATCH) flush();
 	Vert a = {.c = {(uint8_t)(c >> 24), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}, .mode = (float)mode};
 	memcpy(a.p, p, sizeof a.p);
@@ -299,10 +303,12 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
 	*error = NULL;
 	prog = program(head, "", error);
 	scenery = *error ? 0 : program(head, "#define SCENERY\n", error);
+	piece = *error ? 0 : program(head, "#define PIECE\n", error);
 	if (*error) return false;
 	sc.view = gl.GetUniformLocation(scenery, "u_view");
 	sc.dark = gl.GetUniformLocation(scenery, "u_dark");
 	sc.screen = gl.GetUniformLocation(scenery, "u_screen");
+	piece_view = gl.GetUniformLocation(piece, "u_view");
 	gl.UseProgram(prog);
 	gl.Uniform1i(gl.GetUniformLocation(prog, "u_tex"), 0);
 	u_view = gl.GetUniformLocation(prog, "u_view");
@@ -401,7 +407,7 @@ static void blur_pass(GLuint src, int sw, int sh, int dst, int mode)
 void gfx_backdrop(float lens, int levels)
 {
 	flush();
-	use(false);
+	use(P_MAIN);
 	backdrop_resize(view_w, view_h);
 	gl.Uniform1f(u_lens, lens);
 	if (!back.ok) return;
@@ -434,7 +440,7 @@ void gfx_glass(Rect r, float radius, Color tint, float opacity)
 
 void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
 {
-	use(false);
+	use(P_MAIN);
 	if (nbatch + 6 > BATCH) flush();
 	float dx = x1 - x0, dy = y1 - y0, len = hypotf(dx, dy), h = width / 2;
 	float ux = len > 0 ? dx / len : 1, uy = len > 0 ? dy / len : 0;
@@ -480,7 +486,7 @@ void gfx_snapshot(unsigned *tex, int *tw, int *th)
  * it now has (top left, top right, bottom left, bottom right), shade how lit. */
 void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right)
 {
-	use(false);
+	use(P_PIECE);
 	bind(tex);
 	if (nbatch + 6 > BATCH) flush();
 	Vert q[4];
@@ -532,7 +538,7 @@ static void uniform_rgb(GLint u, Color c)
 
 void gfx_begin(int w, int h, Color clear, float dark, bool keep, Color paper, Color bg, Color fg)
 {
-	use(false);
+	use(P_MAIN);
 	view_h = h; view_w = w;
 	frame_dark = dark;
 	gl.Viewport(0, 0, w, h);
