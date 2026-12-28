@@ -250,6 +250,7 @@ int main(int argc, char **argv)
 	}
 
 	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
+	app_end_present(); /* so that the reader's own view is what is remembered */
 	app_save_positions();
 	SDL_HideWindow(app.win); /* feels instant; tidying up follows */
 	while (app.ndocs) doc_close(app.docs[--app.ndocs]);

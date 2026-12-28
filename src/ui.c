@@ -316,6 +316,7 @@ bool ui_find_has(const char *text)
 
 void ui_find(int kind)
 {
+	app_end_present();
 	fd.kind = kind;
 	fd.in_dir = false;
 	rest_pointer();
@@ -1523,7 +1524,7 @@ void ui_draw(double now, bool *busy)
 		draw_status(d);
 		draw_copy(d);
 		draw_search(d);
-		if (now < app.flash_until) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
+		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
 	}
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
 	if (a_link > .01f && app.hover_uri[0]) {

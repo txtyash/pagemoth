@@ -414,6 +414,66 @@ static void test_edit_pages(void)
 	fz_drop_context(ctx);
 }
 
+static bool file_holds(const char *path, const char *word)
+{
+	FILE *f = fopen(path, "rb");
+	static char buf[1 << 16];
+	size_t n = f ? fread(buf, 1, sizeof buf, f) : 0, m = strlen(word);
+	if (f) fclose(f);
+	for (size_t i = 0; i + m <= n; i++) if (!memcmp(buf + i, word, m)) return true;
+	return false;
+}
+
+/* A bookmark, a link and a form field all point at the page that goes. */
+static void test_delete_leaves_nothing(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char path[PATH_CAP], error[256];
+	temp_name(path, sizeof path, "secret");
+	int fd = mkstemp(path);
+	CHECK(fd >= 0);
+	close(fd);
+	write_text(path, "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /AcroForm << /Fields [8 0 R] >> >> endobj\n"
+		"2 0 obj << /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >> endobj\n"
+		"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [9 0 R] >> endobj\n"
+		"4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R /Annots [8 0 R] >> endobj\n"
+		"5 0 obj << /Length 24 >>\nstream\nBT (TOPSECRET) Tj ET    \nendstream endobj\n"
+		"6 0 obj << /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >> endobj\n"
+		"7 0 obj << /Title (there) /Parent 6 0 R /Dest [4 0 R /Fit] >> endobj\n"
+		"8 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (n) /V (PRIVATEVALUE) /Rect [1 1 50 20] /P 4 0 R >> endobj\n"
+		"9 0 obj << /Type /Annot /Subtype /Link /Rect [1 1 50 20] /Dest [4 0 R /Fit] >> endobj\n"
+		"trailer << /Root 1 0 R >>\n");
+	pdf_document *pdf = open_in_memory(ctx, path);
+	CHECK(file_holds(path, "TOPSECRET") && file_holds(path, "PRIVATEVALUE"));
+	CHECK(edit_page_delete(ctx, pdf, 1));
+	CHECK(edit_save(ctx, pdf, path, true, error, sizeof error));
+	CHECK(!file_holds(path, "TOPSECRET") && !file_holds(path, "PRIVATEVALUE"));
+	pdf_drop_document(ctx, pdf);
+	remove(path);
+	fz_drop_context(ctx);
+}
+
+static void test_synctex_is_quick(void)
+{
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char dir[PATH_CAP], pdf[PATH_CAP + 16], sync[PATH_CAP + 16], file[PATH_CAP];
+	temp_name(dir, sizeof dir, "bigtex");
+	CHECK(mkdtemp(dir) != NULL);
+	SDL_snprintf(pdf, sizeof pdf, "%s/doc.pdf", dir);
+	SDL_snprintf(sync, sizeof sync, "%s/doc.synctex", dir);
+	FILE *f = fopen(sync, "wb");
+	fputs("SyncTeX Version:1\nInput:1:main.tex\nUnit:1\nContent:\n{1\n", f);
+	for (int i = 0; i < 200000; i++) fprintf(f, "x1,%d:6578176,%d\n", i + 1, i);
+	fputs("}1\n", f);
+	fclose(f);
+	int line = 0;
+	Uint64 t0 = SDL_GetTicks();
+	CHECK(synctex_inverse(ctx, pdf, 0, 100, 1, file, sizeof file, &line));
+	CHECK(SDL_GetTicks() - t0 < 5000); /* reading it all once per record takes minutes */
+	remove(sync); rmdir(dir);
+	fz_drop_context(ctx);
+}
+
 static void test_synctex(void)
 {
 	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
@@ -446,6 +506,8 @@ int main(void)
 	test_edit_edges();
 	test_edit_pages();
 	test_synctex();
+	test_synctex_is_quick();
+	test_delete_leaves_nothing();
 	test_fuzzy(); test_utf8(); test_text(); test_history(); test_config(); test_thumb(); test_choices();
 	printf("%d passed, %d failed\n", passed, failed);
 	return failed != 0;

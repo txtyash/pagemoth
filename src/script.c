@@ -24,7 +24,7 @@
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
+ *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -211,6 +211,7 @@ static void expect(char *args)
 		return;
 	}
 	else if (!strcmp(what, "tabs")) got = app.ndocs;
+	else if (!strcmp(what, "zoom")) got = d && d->placed ? (long)(d->s / view_zoom100() * 100 + .5) : 0; /* percent */
 	else if (!strcmp(what, "npages")) got = d ? d->npages : 0;
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "saved-marks") || !strcmp(what, "saved-fields")) got = count_saved(d, what[6] == 'm');

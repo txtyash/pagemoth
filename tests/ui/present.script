@@ -39,4 +39,25 @@ press present-end
 wait
 expect button menu
 expect page 1
+# a zoom of one's own comes back afterwards
+key =
+key =
+wait
+expect zoom 154
+key S-P
+wait
+key Escape
+wait
+expect zoom 154
+# anything that opens over the page ends it first
+key S-P
+wait
+key C-p
+wait
+expect mode finder
+key Escape
+wait
+move 0.5 0.7
+wait
+expect button menu
 quit

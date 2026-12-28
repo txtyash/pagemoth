@@ -215,6 +215,17 @@ void view_present(Doc *d, int page)
 	settle(d);
 }
 
+void view_restore(Doc *d, int fit, double scale, double x, Pos at)
+{
+	d->fit = fit;
+	d->ts = scale;
+	d->inset = ui_inset_top();
+	d->tx = x;
+	d->ty = pos_y(d, at);
+	clamp_target(d);
+	settle(d);
+}
+
 void view_resize(Doc *d)
 {
 	if (!d->placed) return;

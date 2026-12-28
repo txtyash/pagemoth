@@ -57,6 +57,7 @@ static void set_mode(int mode)
 {
 	if (app.mode == mode) return;
 	if (app.mode == MODE_PAGES) pages_forget();
+	if (mode != MODE_NORMAL) app_end_present();
 	app.mode = mode;
 	app.pending[0] = 0; app.count = 0; app.hold.code = 0;
 	if (mode == MODE_SEARCH || mode == MODE_FINDER) SDL_StartTextInput(app.win);
@@ -244,6 +245,7 @@ void app_save_positions(void)
 void app_focus(int i)
 {
 	stop_selecting();
+	app_end_present();
 	if (!app.ndocs) { app.cur = 0; app.hover_uri[0] = 0; update_title(); app.dirty = true; return; }
 	if (app.mode == MODE_VISUAL || app.mode == MODE_HINTS) set_mode(MODE_NORMAL);
 	if (ui_find_is(FIND_TOC) || ui_find_is(FIND_INPUT) || ui_find_is(FIND_CHOICE)) ui_find_close(); /* about the other one */
@@ -284,6 +286,7 @@ void app_open(const char *arg, bool focus)
 void app_close_tab(int i)
 {
 	if (i < 0 || i >= app.ndocs) return;
+	app_end_present();
 	Doc *d = app.docs[i];
 	if (d->state == DOC_READY) {
 		remember(d);
@@ -731,7 +734,10 @@ static void mark_selection(Doc *d, int kind, const char *note)
 	TextPos lo, hi;
 	sel_range(d, &lo, &hi);
 	/* pages the selection runs over without having been on screen */
-	for (int p = lo.page; p <= hi.page; p++) doc_need_text(d, p);
+	for (int p = lo.page; p <= hi.page; p++) {
+		doc_need_text(d, p);
+		if (!d->pages[p].text) { app_toast("Page %d has not been read yet: look at it first", p + 1); return; }
+	}
 	sel_range(d, &lo, &hi);
 	bool remove = !note && selection_marked(d, kind), ok = true;
 	SDL_LockMutex(d->lock);
@@ -1079,26 +1085,33 @@ static void c_thumbnails(int n, char c)
 	set_mode(MODE_PAGES);
 }
 
-static struct { int fit, spread; } unpresented;
+static struct { int fit, spread, page; double scale, x; Pos at; } unpresented;
+void app_end_present(void)
+{
+	Doc *d = ready();
+	if (!app.present) return;
+	app.present = false;
+	app.dirty = true;
+	SDL_SetWindowFullscreen(app.win, app.fullscreen);
+	if (!d) return;
+	if (unpresented.spread) { d->spread = unpresented.spread; view_layout(d, false); }
+	bool stayed = app.present_page == unpresented.page;
+	view_restore(d, unpresented.fit, unpresented.scale, unpresented.x, stayed ? unpresented.at : (Pos){app.present_page, 0});
+}
+
 static void c_present(int n, char c)
 {
 	DOC;
-	if (!app.present) {
-		int page = chosen_page(d);
-		set_mode(MODE_NORMAL);
-		unpresented.fit = d->fit; unpresented.spread = d->spread;
-		if (d->spread) { d->spread = 0; view_layout(d, false); }
-		d->has_sel = false; app.hover_uri[0] = 0; app.bar_until = 0;
-		app.present = true; app.present_page = page;
-		SDL_SetWindowFullscreen(app.win, true);
-		view_present(d, page);
-	} else {
-		app.present = false;
-		SDL_SetWindowFullscreen(app.win, app.fullscreen);
-		if (unpresented.spread) { d->spread = unpresented.spread; view_layout(d, false); }
-		view_fit(d, unpresented.fit);
-		view_goto(d, (Pos){app.present_page, 0}, false);
-	}
+	if (app.present) { app_end_present(); return; }
+	int page = chosen_page(d);
+	set_mode(MODE_NORMAL);
+	unpresented.fit = d->fit; unpresented.spread = d->spread; unpresented.page = page;
+	unpresented.scale = d->ts; unpresented.x = d->tx; unpresented.at = view_pos(d);
+	if (d->spread) { d->spread = 0; view_layout(d, false); }
+	d->has_sel = false; app.hover_uri[0] = 0; app.bar_until = 0;
+	app.present = true; app.present_page = page;
+	SDL_SetWindowFullscreen(app.win, true);
+	view_present(d, page);
 }
 
 static void present_step(Doc *d, int by) { view_present(d, app.present_page + by); app.dirty = true; }
@@ -1183,7 +1196,18 @@ static void source_at(Doc *d, float x, float y)
 	if (synctex_inverse(main_ctx, d->path, page, px, py, file, sizeof file, &line)) open_source(d, file, line);
 	else app_toast("No SyncTeX information for this spot");
 }
-static void c_edit_source(int n, char c) { DOC; source_at(d, vw / 2.f, vh / 3.f); }
+static void c_edit_source(int n, char c)
+{
+	DOC;
+	float x = vw / 2.f, y = vh / 3.f;
+	TextPos lo, hi;
+	if (d->has_sel) sel_range(d, &lo, &hi);
+	if (d->has_sel && d->pages[lo.page].text && lo.ch < d->pages[lo.page].text->n) { /* where the selection starts */
+		Rect r = view_to_px(d, lo.page, char_rect(d->pages[lo.page].text, lo.ch));
+		x = (r.x0 + r.x1) / 2; y = (r.y0 + r.y1) / 2;
+	}
+	source_at(d, x, y);
+}
 
 /* A request to show a line, waiting for its document to open. */
 static struct { char pdf[PATH_CAP], file[PATH_CAP]; int line; } wanted;
@@ -1247,7 +1271,7 @@ static void show_wanted(void)
 		set_mode(MODE_NORMAL);
 		view_push_jump(d);
 		if (app.present) view_present(d, page); else view_reveal(d, page, r);
-		app.flash_page = page; app.flash = r; app.flash_until = app.now + 2;
+		app.flash_doc = d; app.flash_page = page; app.flash = r; app.flash_until = app.now + 2;
 		app_toast("Line %d of %s", wanted.line, path_base(wanted.file));
 	} else app_toast("No SyncTeX information for that line");
 	wanted.line = 0;

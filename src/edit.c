@@ -219,13 +219,36 @@ bool edit_page_turn(fz_context *ctx, pdf_document *pdf, int page, int degrees)
 	return ok;
 }
 
+/* Takes everything that can hold what was on a page out of an object. */
+static void scrub(fz_context *ctx, pdf_obj *obj)
+{
+	pdf_obj *const gone[] = {PDF_NAME(Contents), PDF_NAME(Resources), PDF_NAME(Annots), PDF_NAME(AP), PDF_NAME(V), PDF_NAME(DV), PDF_NAME(RV),
+		PDF_NAME(Thumb), PDF_NAME(PieceInfo), PDF_NAME(Metadata), PDF_NAME(P)};
+	for (int i = 0; i < COUNT(gone); i++) pdf_dict_del(ctx, obj, gone[i]);
+}
+
 bool edit_page_delete(fz_context *ctx, pdf_document *pdf, int page)
 {
 	bool ok = false;
 	fz_var(ok);
 	fz_try(ctx) {
 		int n = pdf_count_pages(ctx, pdf);
-		if (n > 1 && page >= 0 && page < n) { pdf_delete_page(ctx, pdf, page); ok = true; }
+		if (n > 1 && page >= 0 && page < n) {
+			/* Bookmarks, links and form fields may still refer to the page,
+			 * which would keep it and its words in the file: empty it. */
+			pdf_obj *obj = pdf_lookup_page_obj(ctx, pdf, page);
+			pdf_obj *annots = pdf_dict_get(ctx, obj, PDF_NAME(Annots));
+			for (int i = 0; i < pdf_array_len(ctx, annots); i++) {
+				pdf_obj *a = pdf_array_get(ctx, annots, i);
+				scrub(ctx, a);
+				pdf_obj *parent = pdf_dict_get(ctx, a, PDF_NAME(Parent));
+				/* a field with this one widget keeps its value one level up */
+				if (pdf_array_len(ctx, pdf_dict_get(ctx, parent, PDF_NAME(Kids))) == 1) scrub(ctx, parent);
+			}
+			pdf_delete_page(ctx, pdf, page);
+			scrub(ctx, obj);
+			ok = true;
+		}
 	}
 	fz_catch(ctx) fz_ignore_error(ctx);
 	return ok;

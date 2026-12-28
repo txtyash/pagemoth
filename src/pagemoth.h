@@ -286,7 +286,7 @@ void doc_close(Doc *d);
 void doc_evict_page(Page *p);
 void doc_take_page(Msg *m); /* moves the result into the document */
 void doc_take_text(Msg *m);
-void doc_need_text(Doc *d, int page); /* reads it now, on the main thread */
+void doc_need_text(Doc *d, int page); /* reads it now, on the main thread; a scanned page is left unread */
 bool doc_recognise(bool on); /* read pictures of text from now on; false when this build cannot */
 bool doc_recognising(void);
 void search_start(Doc *d, const char *query, int from_page, int dir, int gen);
@@ -364,6 +364,7 @@ double view_anchor_y(const Doc *d, int page, float below); /* camera y that show
 double view_row_top(const Doc *d, int row);
 void page_size(const Doc *d, int page, float *w, float *h); /* rotated */
 void view_present(Doc *d, int page); /* that page alone, filling the window */
+void view_restore(Doc *d, int fit, double scale, double x, Pos at);
 void view_quit(void);
 
 /* ---- text selection (select.c) ---- */
@@ -413,7 +414,7 @@ typedef struct {
 	bool drag_scrollbar;
 	bool present; int present_page; /* one page at a time, and nothing else */
 	/* where a line of TeX source ended up, shown for a moment */
-	double flash_until; int flash_page; Rect flash;
+	double flash_until; Doc *flash_doc; int flash_page; Rect flash; /* flash_doc is only compared */
 } App;
 extern App app;
 static inline Doc *cur_doc(void) { return app.ndocs ? app.docs[app.cur] : NULL; }
@@ -452,6 +453,7 @@ bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
+void app_end_present(void); /* before anything that would leave it behind */
 /* Show where a line of a TeX source ended up, once that PDF is open. */
 void app_forward(const char *pdf, const char *file, int line);
 bool app_forward_send(const char *pdf, const char *file, int line); /* to a window that has it; false: none does */

@@ -307,7 +307,7 @@ static PageText *extract_list(fz_context *ctx, fz_display_list *list, const Page
 }
 
 /* For searching: straight from the page, without building a display list. */
-static PageText *extract_page(fz_context *ctx, Doc *d, int page)
+static PageText *extract_page(fz_context *ctx, Doc *d, int page, bool may_read)
 {
 	Page *p = &d->pages[page];
 	PageText *t = NULL;
@@ -323,7 +323,7 @@ static PageText *extract_page(fz_context *ctx, Doc *d, int page)
 		fz_run_page(ctx, pg, dev, fz_identity, NULL);
 		fz_close_device(ctx, dev);
 		t = text_from_stext(ctx, st, p->w, p->h, p->ox, p->oy);
-		if (t && !t->n && SDL_GetAtomicInt(&recognising)) list = fz_new_display_list_from_page(ctx, pg);
+		if (t && !t->n && may_read && SDL_GetAtomicInt(&recognising)) list = fz_new_display_list_from_page(ctx, pg);
 	}
 	fz_always(ctx) { fz_drop_device(ctx, dev); fz_drop_stext_page(ctx, st); fz_drop_page(ctx, pg); }
 	fz_catch(ctx) { fz_ignore_error(ctx); t = xcalloc(1, sizeof *t); t->unit = 1; }
@@ -584,6 +584,12 @@ static bool page_running(const Doc *d)
 	return false;
 }
 
+static bool text_running(void)
+{
+	for (int i = 0; i < MAX_WORKERS; i++) if (q.jobs[i].active && q.jobs[i].w.kind == WANT_TEXT) return true;
+	return false;
+}
+
 static int SDLCALL worker(void *arg)
 {
 	Job *job = &q.jobs[(intptr_t)arg];
@@ -593,6 +599,8 @@ static int SDLCALL worker(void *arg)
 	while (!q.quit) {
 		int i = 0;
 		while (i < q.nwants && ((q.wants[i].kind == WANT_PAGE && page_running(q.wants[i].doc)) ||
+			/* reading a picture takes seconds: the other workers keep drawing */
+			(q.wants[i].kind == WANT_TEXT && SDL_GetAtomicInt(&recognising) && text_running()) ||
 			(q.wants[i].kind != WANT_PAGE && !q.wants[i].doc->pages[q.wants[i].page].list))) i++;
 		if (i == q.nwants) { SDL_WaitCondition(q.cv, q.m); continue; }
 		Want w = q.wants[i];
@@ -818,8 +826,9 @@ void doc_need_text(Doc *d, int page)
 {
 	Msg m = {.doc = d, .page = page};
 	if (d->pages[page].text) return;
-	m.text = extract_page(main_ctx, d, page);
-	doc_take_text(&m);
+	m.text = extract_page(main_ctx, d, page, false);
+	/* a picture is read by the workers, when the page is on screen */
+	if (m.text->n || !SDL_GetAtomicInt(&recognising)) doc_take_text(&m);
 	free(m.text);
 }
 
@@ -875,7 +884,7 @@ static int SDLCALL search_thread(void *arg)
 			SDL_LockMutex(q.m);
 			PageText *t = d->pages[page].text; /* once set it lives as long as the document */
 			SDL_UnlockMutex(q.m);
-			PageText *mine = t ? NULL : extract_page(ctx, d, page);
+			PageText *mine = t ? NULL : extract_page(ctx, d, page, true);
 			Range *hits;
 			int n = text_find(t ? t : mine, query, nq, exact, &hits);
 			if (mine) { Msg *m = msg_new(MSG_TEXT, d, page); m->text = mine; post(m); }

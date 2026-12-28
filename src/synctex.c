@@ -66,8 +66,12 @@ static void walk(const char *text, SpotFn fn, void *user)
 			double x = 0, y = 0, w = 0, h = 0, d = 0;
 			/* tag,line[,column]:x,y[:w[,h,d]] */
 			int got = 0, used = 0;
-			if (sscanf(p + 1, "%d,%d%n", &s.tag, &s.line, &used) == 2) {
-				const char *q = p + 1 + used;
+			char rec[256];
+			size_t len = MIN((size_t)(end - p - 1), sizeof rec - 1);
+			memcpy(rec, p + 1, len);
+			rec[len] = 0;
+			if (sscanf(rec, "%d,%d%n", &s.tag, &s.line, &used) == 2) {
+				const char *q = rec + used;
 				int col, more = 0;
 				if (sscanf(q, ",%d%n", &col, &more) == 1) q += more;
 				got = sscanf(q, ":%lf,%lf:%lf,%lf,%lf", &x, &y, &w, &h, &d);
