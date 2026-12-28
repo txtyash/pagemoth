@@ -178,7 +178,9 @@ def tiny(pages):
 def greedy():
     """One page asking for more links and more text than any real one has."""
     # 110 short lines of 10000 tiny letters, all on the page
-    paint = zlib.compress(b"BT /F 0.05 Tf 1 TL 10 700 Td " + (b"(" + b"a" * 10000 + b") ' ") * 110 + b"ET")
+    # (a text object to each line: MuPDF grows one object a piece at a time,
+    # which takes minutes under the sanitizers and is not what is tested here)
+    paint = zlib.compress(b"".join(b"BT /F 0.05 Tf 10 %d Td (" % (700 - i) + b"a" * 10000 + b") Tj ET\n" for i in range(110)))
     link = b"<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A << /S /URI /URI (https://example.org/) >> >>"
     return assemble([
         b"<< /Type /Catalog /Pages 2 0 R >>",
