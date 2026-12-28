@@ -138,6 +138,8 @@ typedef struct {
 	bool ocr;     /* read the text in scanned pages */
 	bool dictionary; /* show the meaning of a selected word */
 	bool celebrations; /* when a book has been read to its end */
+	int style;    /* STYLE_GLASS and so on, or as last chosen */
+	bool sound;   /* of pages turning */
 	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
@@ -164,6 +166,13 @@ typedef struct { const char *title, *text, *commands; bool counted; } TourStep; 
 extern const TourStep tour[];
 extern const int ntour;
 bool tour_done_by(int step, const char *command, int count);
+
+static inline Color mix_color(Color a, Color b, float t)
+{
+	Color r = 0;
+	for (int s = 0; s < 32; s += 8) r |= (Color)(lerpf((float)(a >> s & 255), (float)(b >> s & 255), t) + .5f) << s;
+	return r;
+}
 
 /* ---- dict.c: the dictionary ---- */
 typedef struct { const char *part; char of[64], def[320], example[160], syn[120]; } Sense;
@@ -202,6 +211,8 @@ extern int hist_win_w, hist_win_h;
 /* What was chosen in the menu, remembered between runs: -1 and "" when nothing. */
 extern int hist_ui_bar;
 extern char hist_ui_theme[24];
+extern char hist_ui_style[24];
+extern int hist_ui_sound; /* -1 when never chosen */
 extern char hist_ui_toolbar[320];
 void hist_load(void);
 void hist_save(void); /* merges with what other windows saved */
@@ -305,6 +316,7 @@ typedef struct Doc {
 
 	/* search */
 	int hits_total; bool searching;
+	bool dressed; int plain_fit, plain_spread; double plain_ts; /* laid out as a book, and how before */
 	Reading reading;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
@@ -406,6 +418,7 @@ void view_place(Doc *d); /* first placement after opening */
 void view_resize(Doc *d);
 bool view_step(Doc *d, double dt); /* true while moving */
 void view_draw(Doc *d, double now, bool *busy);
+extern int view_only_row; /* draw just this row of pages; -1 for all that show */
 void view_wants(Doc *d);
 void view_forget(Doc *d); /* drop cached tiles */
 void view_tile(const Msg *m, double now);
@@ -466,6 +479,7 @@ typedef struct {
 	int bar;              /* BAR_* */
 	Bar buttons;          /* what the bar holds */
 	int tour;             /* 1 + the step of the tour shown; 0 when not on it */
+	int style;            /* STYLE_* */
 	float dark; /* animated 0..1 */
 	/* pending keys */
 	char pending[32]; int count;
@@ -533,10 +547,28 @@ void app_end_present(void); /* before anything that would leave it behind */
 void app_forward(const char *pdf, const char *file, int line);
 bool app_forward_send(const char *pdf, const char *file, int line); /* to a window that has it; false: none does */
 
+void gfx_scene(int kind, int w, int h); /* 0 woodblock, 1 desk */
+void gfx_light(int w, int h);           /* lamp or moon over the desk */
+void gfx_washi(Rect r, float radius, Color paper, float opacity);
+void gfx_snapshot(unsigned *tex, int *tw, int *th);
+void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right);
+
+/* ---- style.c: how the application is dressed ---- */
+enum { STYLE_GLASS, STYLE_UKIYOE, STYLE_BOOK, STYLES };
+extern const char *const style_names[STYLES];
+int style_find(const char *name);
+bool book_turns(const Doc *d);       /* pages are turned, not scrolled */
+void book_turn(Doc *d, int by);      /* a leaf, or a spread */
+void book_dress(Doc *d, bool on);    /* two pages across, or back to as it was */
+void book_draw(Doc *d, double now, bool *busy);
+bool book_turning(void);
+void book_quit(void);
+void sound_turn(void);
+
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
 enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
-	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_COUNT };
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_SOUND, ICON_MUTE, ICON_COUNT };
 enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
 void w_begin(void);                 /* forget last frame's buttons */
 void w_layer(void);                 /* what follows covers everything before it */

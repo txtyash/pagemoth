@@ -1,0 +1,61 @@
+# The other looks: a woodblock print, and a book on a desk whose leaves turn.
+#window 1100 750
+#open docs/book.pdf
+wait
+press menu
+wait
+press style-ukiyo-e
+wait
+shot ukiyo-e.bmp
+press menu
+wait
+cmd theme-dark
+sleep 600
+wait
+shot ukiyo-e-night.bmp
+cmd style-book
+wait
+move 0.5 0.99
+wait
+expect button mute
+shot book-night.bmp
+cmd theme-light
+sleep 600
+wait
+shot book.bmp
+# the cover stands alone; a turn brings the next two
+expect page 1
+key j
+sleep 250
+shot turning.bmp
+wait
+expect page 2
+key Space
+wait
+expect page 4
+key k
+sleep 300
+shot turning-back.bmp
+wait
+expect page 2
+press mute
+wait
+move 0.5 0.99
+wait
+press mute
+wait
+# a swipe turns it too
+drag 0.7 0.5 0.3 0.5
+wait
+# a file reloaded in the book still remembers how it was laid out before
+cmd reload
+wait
+expect fit page
+# and leaving the book brings back the way it was
+cmd style-glass
+wait
+expect fit width
+expect no-button mute
+key j
+wait
+quit

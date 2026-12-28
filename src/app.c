@@ -229,8 +229,8 @@ static void remember(Doc *d)
 	Pos at = view_pos(d);
 	HistEntry *e = hist_touch(d->path);
 	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
-	e->x = (float)d->tx; e->zoom = (float)(d->ts / view_zoom100());
-	e->fit = d->fit; e->rot = d->rot; e->spread = d->spread;
+	e->x = (float)d->tx; e->zoom = (float)((d->dressed ? d->plain_ts : d->ts) / view_zoom100());
+	e->fit = d->dressed ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = d->dressed ? d->plain_spread : d->spread;
 	e->read = d->reading.read;
 	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
@@ -330,11 +330,11 @@ static void swap_reloaded(Doc *n)
 	Doc *old = n->replaces;
 	for (int i = 0; i < app.ndocs; i++) {
 		if (app.docs[i] != old) continue;
-		n->fit = old->fit; n->rot = old->rot; n->spread = old->spread;
+		n->fit = old->dressed ? old->plain_fit : old->fit; n->rot = old->rot; n->spread = old->dressed ? old->plain_spread : old->spread;
 		n->reading = old->reading;
 		if (old->placed) {
 			n->start = view_pos(old); n->has_start = true;
-			n->start_x = (float)old->tx; n->start_zoom = (float)(old->ts / view_zoom100());
+			n->start_x = (float)old->tx; n->start_zoom = (float)((old->dressed ? old->plain_ts : old->ts) / view_zoom100());
 		} else { /* it never opened: keep the place it was going to */
 			n->start = old->start; n->has_start = old->has_start;
 			n->start_x = old->start_x; n->start_zoom = old->start_zoom;
@@ -446,16 +446,16 @@ void app_message(Msg *m)
 #define APP (void)n; (void)c
 static float line_px(void) { return 70 * dpi / cfg.ui_scale * cfg.scroll_speed; }
 
-static void c_down(int n, char c) { DOC; view_scroll(d, 0, (double)line_px() * N, false); show_pill(); }
-static void c_up(int n, char c) { DOC; view_scroll(d, 0, -(double)line_px() * N, false); show_pill(); }
-static void c_left(int n, char c) { DOC; view_scroll(d, -(double)line_px() * N, 0, false); }
-static void c_right(int n, char c) { DOC; view_scroll(d, (double)line_px() * N, 0, false); }
-static void c_half_down(int n, char c) { DOC; view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
-static void c_half_up(int n, char c) { DOC; view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
-static void c_full_down(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }
-static void c_full_up(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, -N); else view_scroll(d, 0, -vh * .92 * N, false); show_pill(); }
-static void c_next_page(int n, char c) { DOC; view_step_page(d, N); show_pill(); }
-static void c_prev_page(int n, char c) { DOC; view_step_page(d, -N); show_pill(); }
+static void c_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_scroll(d, 0, (double)line_px() * N, false); show_pill(); }
+static void c_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_scroll(d, 0, -(double)line_px() * N, false); show_pill(); }
+static void c_left(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); return; } view_scroll(d, -(double)line_px() * N, 0, false); }
+static void c_right(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); return; } view_scroll(d, (double)line_px() * N, 0, false); }
+static void c_half_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
+static void c_half_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
+static void c_full_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }
+static void c_full_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } if (d->fit == FIT_PAGE) view_step_page(d, -N); else view_scroll(d, 0, -vh * .92 * N, false); show_pill(); }
+static void c_next_page(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_step_page(d, N); show_pill(); }
+static void c_prev_page(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_step_page(d, -N); show_pill(); }
 static void c_left_edge(int n, char c) { DOC; view_scroll(d, -1e7, 0, false); }
 static void c_right_edge(int n, char c) { DOC; view_scroll(d, 1e7, 0, false); }
 
@@ -665,6 +665,28 @@ static void visual(bool line)
 static void c_visual(int n, char c) { APP; visual(false); }
 static void c_visual_line(int n, char c) { APP; visual(true); }
 static void c_celebrate(int n, char c) { APP; cheer_start(); }
+static void set_style(int style)
+{
+	app.style = style;
+	SDL_strlcpy(hist_ui_style, style_names[style], sizeof hist_ui_style);
+	for (int i = 0; i < app.ndocs; i++) {
+		book_dress(app.docs[i], style == STYLE_BOOK);
+		view_resize(app.docs[i]);
+		if (app.docs[i]->placed && app.docs[i]->fit != FIT_NONE) view_fit(app.docs[i], app.docs[i]->fit);
+	}
+	app.dirty = true;
+	app_toast("Style: %s", style_names[style]);
+}
+static void c_style_glass(int n, char c) { APP; set_style(STYLE_GLASS); }
+static void c_style_ukiyoe(int n, char c) { APP; set_style(STYLE_UKIYOE); }
+static void c_style_book(int n, char c) { APP; set_style(STYLE_BOOK); }
+static void c_mute(int n, char c)
+{
+	APP;
+	cfg.sound = !cfg.sound;
+	hist_ui_sound = cfg.sound;
+	app_toast(cfg.sound ? "Pages can be heard turning" : "Muted");
+}
 static void c_dictionary(int n, char c)
 {
 	APP;
@@ -1466,6 +1488,10 @@ const Command commands[] = {
 	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
 	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
 	{"edit-toolbar", "Choose the buttons on the bar", c_edit_toolbar, G_VIEW, true},
+	{"style-glass", "Style: liquid glass", c_style_glass, G_VIEW, true},
+	{"style-ukiyo-e", "Style: ukiyo-e, a woodblock print", c_style_ukiyoe, G_VIEW, true},
+	{"style-book", "Style: a book on a desk", c_style_book, G_VIEW, true},
+	{"mute", "Sound of turning pages, on or off", c_mute, G_VIEW, true},
 	{"celebrate", "Celebrate, as finishing a book does", c_celebrate, G_VIEW, true},
 	{"dictionary", "Show or hide the meanings of selected words", c_dictionary, G_VIEW, true},
 	{"wiktionary", "Look the selected word up on Wiktionary", c_wiktionary, G_FIND, true},
@@ -1771,9 +1797,9 @@ static void normal_key(const SDL_KeyboardEvent *k)
 /* ---- mouse ---- */
 
 static struct {
-	bool sel, pan, moved, fling;
+	bool sel, pan, moved, fling, pan_was;
 	bool touch, held, sheet; /* the pointer is a finger; a button is down on the finder or help */
-	float x, y, last_y; double vel, last, flick_until, since; int clicks; Range word;
+	float x, y, last_y, from_x; double vel, last, flick_until, since; int clicks; Range word;
 } ptr;
 static struct { bool on; float dist; } pinch;
 
@@ -1831,7 +1857,7 @@ static void drag_page(Doc *d, float x, float y)
 	double dt = CLAMP(app.now - ptr.last, .004, .1), v = (ptr.y - y) / dt;
 	ptr.vel = app.now - ptr.last > .1 ? v * .5 : ptr.vel * .6 + v * .4;
 	ptr.last = app.now;
-	view_scroll(d, ptr.x - x, ptr.y - y, true);
+	if (!book_turns(d)) view_scroll(d, ptr.x - x, ptr.y - y, true); /* a book's leaves are turned, below */
 	ptr.x = x; ptr.y = y;
 	show_pill();
 }
@@ -1927,6 +1953,7 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 	cheer_stop();
 	ptr.fling = false; ptr.vel = 0;
 	ptr.touch = app.touch_input = b->which == SDL_TOUCH_MOUSEID;
+	ptr.from_x = x;
 	ptr.x = x; ptr.y = ptr.last_y = y; ptr.moved = false; ptr.clicks = clicks;
 	ptr.since = ptr.last = app.now;
 	app.mouse_x = x; app.mouse_y = y; app.mouse_in = true;
@@ -2006,6 +2033,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	bool still = !ptr.moved && hypotf(x - ptr.x, y - ptr.y) < (ptr.touch ? 8 : 3) * dpi;
 	bool click = (ptr.sel || ptr.pan) && still && ptr.clicks == 1 && b->button == SDL_BUTTON_LEFT;
 	bool selected = ptr.sel && d && d->has_sel;
+	ptr.pan_was = (ptr.pan || ptr.sel) && b->button == SDL_BUTTON_LEFT && (ptr.pan || !ptr.moved);
 	bool sheet = ptr.held && ptr.sheet, fling = ptr.pan && ptr.touch && ptr.moved && app.now - ptr.last < .1;
 	if (!fling) ptr.vel = 0;
 	ptr.held = ptr.sheet = false;
@@ -2022,6 +2050,13 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		return;
 	}
 	if (!d) return;
+	if (ptr.pan_was && book_turns(d)) { /* a swipe turns the leaf; a touch near an edge does too */
+		float by = x - ptr.from_x;
+		int page; float px, py;
+		if (fabsf(by) > 50 * dpi) { book_turn(d, by < 0 ? 1 : -1); return; }
+		if (still && click && !link_at(d, x, y) && !view_hit(d, x, y, &page, &px, &py)) book_turn(d, x > vw / 2.f ? 1 : -1);
+		else if (still && click && !link_at(d, x, y) && (x > vw * .84f || x < vw * .16f)) book_turn(d, x > vw / 2.f ? 1 : -1);
+	}
 	if (selected) { char *s = sel_copy(d); SDL_SetPrimarySelectionText(s); free(s); }
 	if (click) {
 		int page; float px, py;
@@ -2065,6 +2100,16 @@ static void wheel(const SDL_MouseWheelEvent *w)
 	SDL_Keymod mod = SDL_GetModState();
 	if (mod & MOD_PRIMARY) { zoom_by(pow(1.15, dy), app.mouse_x, app.mouse_y); return; }
 	if (mod & SDL_KMOD_SHIFT && dx == 0) { dx = -dy; dy = 0; }
+	if (book_turns(d)) { /* a notch, or a swipe's worth, turns one leaf */
+		static float turned; static double rested;
+		if (app.now < rested) return;
+		turned += fabsf(dx) > fabsf(dy) ? dx : -dy;
+		if (fabsf(turned) < 1) return;
+		book_turn(d, turned > 0 ? 1 : -1);
+		turned = 0;
+		if (dy != floorf(dy) || dx != floorf(dx)) rested = app.now + .45; /* a touchpad's momentum is one turn */
+		return;
+	}
 	/* Fractions mean a touchpad; keep treating it as one through whole numbers. */
 	if (dy != floorf(dy) || dx != floorf(dx)) ptr.flick_until = app.now + .5;
 	if (app.now < ptr.flick_until) {

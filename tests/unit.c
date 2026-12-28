@@ -235,6 +235,16 @@ static void test_choices(void)
 	hist_save();
 	hist_load();
 	CHECK(hist_ui_bar == BAR_RIGHT && !strcmp(hist_ui_theme, "rose"));
+	/* the style and the mute button are choices too */
+	CHECK(!*hist_ui_style && hist_ui_sound == -1);
+	SDL_strlcpy(hist_ui_style, "book", sizeof hist_ui_style);
+	hist_ui_sound = 0;
+	hist_touch("/tmp/one.pdf");
+	hist_save();
+	*hist_ui_style = 0; hist_ui_sound = -1;
+	hist_load();
+	CHECK(!strcmp(hist_ui_style, "book") && hist_ui_sound == 0);
+	CHECK(style_find("ukiyo-e") == STYLE_UKIYOE && style_find("marble") < 0);
 	remove(file);
 	SDL_strlcat(file, ".lock", sizeof file);
 	remove(file);

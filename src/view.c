@@ -607,6 +607,8 @@ static void draw_marks(Doc *d, int page)
 	}
 }
 
+int view_only_row = -1;
+
 void view_draw(Doc *d, double now, bool *busy)
 {
 	frame++;
@@ -617,6 +619,7 @@ void view_draw(Doc *d, double now, bool *busy)
 		if ((d->pages[d->rows[row]].ly - d->y - GAP * 4) * d->s > vh && row > first) break;
 		for (int i = d->rows[row]; i < d->rows[row + 1]; i++) {
 			if (app.present && i != app.present_page) continue;
+			if (view_only_row >= 0 && row != view_only_row) continue;
 			Page *p = &d->pages[i];
 			Rect r = view_page_rect(d, i);
 			if (r.y0 >= vh || r.y1 <= 0 || r.x0 >= vw || r.x1 <= 0) continue;

@@ -32,7 +32,7 @@ static struct {
 } gl;
 
 typedef struct { float x, y, u, v; uint8_t c[4]; float p[4], mode; } Vert;
-enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP, M_IMAGE };
+enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP, M_IMAGE, M_SCENE, M_LIGHT, M_WASHI, M_SNAP };
 #define LEVELS 3 /* the backdrop is blurred at 1/2, 1/4 and 1/8 size */
 #define BATCH 6144
 
@@ -82,6 +82,69 @@ static const char *const fs_src =
 	"  c -= (1.0 - u_dark) * rim * (1.0 - lit) * 0.16;\n"
 	"  float a = clamp(0.5 - d, 0.0, 1.0) * opacity;\n"
 	"  return vec4(clamp(c, 0.0, 1.0), a); }\n"
+	/* ---- the looks other than glass ---- */
+	"float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n"
+	"float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n"
+	"  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }\n"
+	/* where the light falls on the desk: a lamp up and to the left, or the
+	 * moon through a window of four panes */
+	"float lamp(vec2 t) { return exp(-2.2 * dot((t - vec2(0.2, 0.05)) * vec2(1.0, 0.8), (t - vec2(0.2, 0.05)) * vec2(1.0, 0.8))); }\n"
+	"float moon(vec2 t) { vec2 q = vec2(t.x - 0.42 * t.y - 0.12, t.y - 0.08) / vec2(0.5, 0.8);\n"
+	"  float in_ = smoothstep(0.0, 0.03, q.x) * smoothstep(0.0, 0.03, 1.0 - q.x) * smoothstep(0.0, 0.03, q.y) * smoothstep(0.0, 0.03, 1.0 - q.y);\n"
+	"  float bars = smoothstep(0.012, 0.04, abs(q.x - 0.5)) * smoothstep(0.008, 0.028, abs(q.y - 0.46));\n"
+	"  return in_ * bars; }\n"
+	/* wood: long planks, their grain drawn out along them */
+	"vec3 wood(vec2 p, float k) {\n"
+	"  float plank = floor(p.y / (170.0 * k)); vec2 g = vec2(p.x / (240.0 * k) + hash(vec2(plank, 3.0)) * 7.0, p.y / (170.0 * k));\n"
+	"  float warp = noise(g * vec2(2.0, 3.0)) * 2.5;\n"
+	"  float ring = 0.5 + 0.5 * sin((g.y * 30.0 + warp * 3.5 + noise(g * vec2(1.0, 7.0)) * 3.0));\n"
+	"  float fine = noise(p / (k * vec2(36.0, 1.6)));\n"
+	"  vec3 c = mix(vec3(0.33, 0.21, 0.13), vec3(0.50, 0.34, 0.21), ring * 0.45 + fine * 0.55);\n"
+	"  c *= 0.9 + 0.2 * hash(vec2(plank, 1.0));\n"
+	"  c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 2.0 * k, abs(fract(p.y / (170.0 * k)) * 170.0 * k - 1.0)));\n"
+	"  return c; }\n"
+	/* seigaiha: scales of concentric rings, each row overlapping the one behind */
+	"float waves(vec2 p, float r) {\n"
+	"  float row = floor(p.y / (r * 0.5));\n"
+	"  for (float j = 2.0; j >= -1.0; j -= 1.0) {\n"
+	"    float y = (row + j) * r * 0.5, shift = mod(row + j, 2.0) * r;\n"
+	"    float x = (floor((p.x - shift) / (2.0 * r) + 0.5)) * 2.0 * r + shift;\n"
+	"    float d = length(p - vec2(x, y));\n"
+	"    if (d < r) return step(0.55, fract(d / r * 3.6)); }\n"
+	"  return 0.0; }\n"
+	"vec3 scene(vec2 p, vec2 size, float k, int kind) {\n"
+	"  vec2 t = p / size; float grain = noise(p / (1.5 * k)) - 0.5;\n"
+	"  if (kind == 1) {\n"
+	"    vec3 w = wood(p, k);\n"
+	"    vec3 day = w * (0.55 + 0.75 * lamp(t)) * mix(vec3(1.0), vec3(1.12, 1.0, 0.82), lamp(t));\n"
+	"    vec3 night = w * vec3(0.24, 0.30, 0.48) + moon(t) * (w * 0.30 + vec3(0.04, 0.07, 0.15));\n"
+	"    return mix(day, night, u_dark) + grain * 0.02; }\n"
+	/* woodblock: washi, a sky that fades down from the top, waves, a sun or moon */
+	"  vec3 paper = mix(vec3(0.91, 0.86, 0.74), vec3(0.075, 0.10, 0.18), u_dark);\n"
+	"  vec3 ink = mix(vec3(0.13, 0.25, 0.43), vec3(0.45, 0.58, 0.76), u_dark);\n"
+	"  vec3 c = mix(paper, ink, 0.55 * pow(clamp(1.0 - t.y * 3.0, 0.0, 1.0), 1.5));\n"
+	"  float sea = smoothstep(0.5, 0.85, t.y);\n"
+	"  c = mix(c, ink, waves(p, 34.0 * k) * sea * 0.5);\n"
+	"  float disc = length(p - size * vec2(0.86, 0.17)) - min(size.x, size.y) * 0.085;\n"
+	"  vec3 sun = mix(vec3(0.78, 0.26, 0.17), vec3(0.93, 0.90, 0.78), u_dark);\n"
+	"  c = mix(c, sun, clamp(0.5 - disc, 0.0, 1.0) * 0.92);\n"
+	"  return c + grain * 0.05 + (noise(p / (k * vec2(40.0, 2.0))) - 0.5) * 0.03; }\n"
+	/* over the desk and what lies on it: the light has a colour and a shape */
+	"vec4 light(vec2 p, vec2 size) {\n"
+	"  vec2 t = p / size;\n"
+	"  float l = lamp(t), m = moon(t);\n"
+	"  vec4 day = vec4(mix(vec3(0.10, 0.05, 0.0), vec3(1.0, 0.72, 0.38), l), mix(0.22 * (1.0 - l), 0.09, l));\n"
+	"  vec4 night = vec4(mix(vec3(0.0, 0.01, 0.05), vec3(0.45, 0.60, 1.0), m), mix(0.14, 0.055, m));\n"
+	"  return mix(day, night, u_dark); }\n"
+	/* a panel of hand-made paper with a woodblock's two ink rules */
+	"vec4 washi(vec2 p, vec2 b, float r, vec4 col, float a) {\n"
+	"  float d = box(p, b, r);\n"
+	"  vec3 c = col.rgb + (noise(p * 0.7) - 0.5) * 0.06 + (noise(p * vec2(0.07, 0.5)) - 0.5) * 0.04;\n"
+	"  vec3 ink = dot(col.rgb, vec3(0.333)) > 0.5 ? vec3(0.16, 0.12, 0.10) : vec3(0.82, 0.70, 0.46);\n"
+	"  float wob = (noise(p * 0.11) - 0.5) * 0.9;\n"
+	"  float line = clamp(1.6 - abs(d + 1.4 + wob), 0.0, 1.0) + 0.55 * clamp(1.0 - abs(d + 5.0 + wob), 0.0, 1.0);\n"
+	"  c = mix(c, ink, clamp(line, 0.0, 1.0) * 0.85);\n"
+	"  return vec4(c, clamp(0.5 - d, 0.0, 1.0) * a); }\n"
 	/* dual Kawase blur, one step down or up the chain */
 	"vec4 down(vec2 t) { return (texture(u_tex, v_uv) * 4.0 + texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t)\n"
 	"  + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y))) / 8.0; }\n"
@@ -98,6 +161,10 @@ static const char *const fs_src =
 	"  else if (m == 7) c = vec4(down(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 8) c = vec4(up(v_p.xy).rgb, 1.0);\n"
 	"  else if (m == 9) { vec4 t = texture(u_tex, v_uv); c = vec4(t.rgb / max(t.a, 0.001), t.a * v_col.a); }\n"
+	"  else if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z, int(v_p.w + 0.5)), 1.0);\n"
+	"  else if (m == 11) c = light(v_uv, v_p.xy);\n"
+	"  else if (m == 12) c = washi(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
+	"  else if (m == 13) c = vec4(texture(u_tex, v_uv).rgb * v_col.rgb, v_col.a);\n"
 	"  else { float d = box(v_uv, v_p.xy, v_p.z) / v_p.w; float s = clamp(0.5 - 0.5 * d, 0.0, 1.0); c.a *= s * s * (3.0 - 2.0 * s); }\n"
 	"  o = vec4(c.rgb * c.a, c.a); }\n";
 
@@ -342,6 +409,54 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
 		float u = (i & 1 ? 1 : -1) * (hl + 1), v = (i & 2 ? 1 : -1) * (hw + 1);
 		q[i].u = u; q[i].v = v;
 		q[i].x = cx + ux * u - uy * v; q[i].y = cy + uy * u + ux * v;
+	}
+	static const int order[6] = {0, 1, 2, 2, 1, 3};
+	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
+}
+
+void gfx_scene(int kind, int w, int h)
+{
+	quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
+}
+
+void gfx_light(int w, int h)
+{
+	quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, 0, 0}, M_LIGHT);
+}
+
+void gfx_washi(Rect r, float radius, Color paper, float opacity)
+{
+	float hw = (r.x1 - r.x0) / 2, hh = (r.y1 - r.y0) / 2;
+	if (hw <= 0 || hh <= 0 || opacity <= 0) return;
+	float p[4] = {hw, hh, MIN(radius, MIN(hw, hh)), MIN(opacity, 1.f)};
+	quad(rect_grow(r, 1), -hw - 1, -hh - 1, hw + 1, hh + 1, paper, p, M_WASHI);
+}
+
+/* What has been drawn so far this frame, kept as a picture. */
+void gfx_snapshot(unsigned *tex, int *tw, int *th)
+{
+	flush();
+	if (!*tex || *tw != view_w || *th != view_h) {
+		if (*tex) gfx_tex_free(*tex);
+		*tex = gfx_tex_new(view_w, view_h);
+		*tw = view_w; *th = view_h;
+	}
+	bind(*tex);
+	gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, view_w, view_h);
+}
+
+/* A piece of a snapshot: `from` is where it was on screen, xy the four corners
+ * it now has (top left, top right, bottom left, bottom right), shade how lit. */
+void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right)
+{
+	bind(tex);
+	if (nbatch + 6 > BATCH) flush();
+	Vert q[4];
+	for (int i = 0; i < 4; i++) {
+		float s = CLAMP(i & 1 ? shade_right : shade_left, 0.f, 1.f);
+		uint8_t k = (uint8_t)(s * 255);
+		q[i] = (Vert){.x = xy[2 * i], .y = xy[2 * i + 1], .u = (i & 1 ? from.x1 : from.x0) / (float)view_w,
+			.v = 1 - (i & 2 ? from.y1 : from.y0) / (float)view_h, .c = {k, k, k, 255}, .mode = M_SNAP};
 	}
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
 	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];

@@ -76,6 +76,12 @@ void w_glass(Rect r, float radius, float a, int kind)
 	float u = dpi;
 	bool dark = app.dark > .5f;
 	if (a <= 0) return;
+	if (app.style == STYLE_UKIYOE) { /* a slip of paper, squarer, with its ink rules */
+		radius = MIN(radius, 7 * u);
+		gfx_shadow((Rect){r.x0 + 3 * u, r.y0 + 4 * u, r.x1 + 3 * u, r.y1 + 4 * u}, radius, 6 * u, with_alpha(0x000000ff, (dark ? .5f : .25f) * a));
+		gfx_washi(r, radius, kind == GLASS_ACCENT ? theme.accent : theme.panel, a);
+		return;
+	}
 	gfx_shadow((Rect){r.x0, r.y0 + 5 * u, r.x1, r.y1 + 5 * u}, radius, (kind == GLASS_SHEET ? 30 : 16) * u,
 		with_alpha(0x000000ff, (dark ? .42f : .18f) * a));
 	Color tint = kind == GLASS_ACCENT ? with_alpha(theme.accent, .82f)
@@ -108,6 +114,8 @@ static const float icons[ICON_COUNT][40] = {
 	[ICON_PAGES] = {4, 4, 10, 4, 10, 11, 4, 11, 4, 4, -1, 14, 4, 20, 4, 20, 11, 14, 11, 14, 4, -1, 4, 14, 10, 14, 10, 20, 4, 20, 4, 14, -2},
 	[ICON_PRESENT] = {3, 5, 21, 5, 21, 16, 3, 16, 3, 5, -1, 12, 16, 12, 20, -1, 8, 20, 16, 20, -2},
 	[ICON_PRINT] = {7, 8, 7, 3, 17, 3, 17, 8, -1, 7, 17, 4, 17, 4, 9, 20, 9, 20, 17, 17, 17, -1, 7, 14, 17, 14, 17, 21, 7, 21, 7, 14, -2},
+	[ICON_SOUND] = {4, 9, 8, 9, 13, 5, 13, 19, 8, 15, 4, 15, 4, 9, -1, 16, 9, 17.5f, 12, 16, 15, -1, 18.5f, 6.5f, 21, 12, 18.5f, 17.5f, -2},
+	[ICON_MUTE] = {4, 9, 8, 9, 13, 5, 13, 19, 8, 15, 4, 15, 4, 9, -1, 16, 9, 21, 15, -1, 21, 9, 16, 15, -2},
 	[ICON_ROTATE] = {19, 8, 16, 5, 12, 4, 8, 5, 5, 8, 4, 12, 5, 16, 8, 19, 12, 20, 16, 19, 19, 16, -1, 19, 3, 19, 8, 14, 8, -2},
 };
 

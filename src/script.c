@@ -222,6 +222,12 @@ static void expect(char *args)
 	else if (!strcmp(what, "menu")) got = ui_menu_open();
 	else if (!strcmp(what, "theme")) { if (strcmp(value, theme_name(app.theme))) fail("theme is", theme_name(app.theme)); return; }
 	else if (!strcmp(what, "bar")) got = app.bar;
+	else if (!strcmp(what, "fit")) {
+		static const char *const fits[] = {[FIT_NONE] = "none", [FIT_WIDTH] = "width", [FIT_PAGE] = "page", [FIT_CONTENT] = "text"};
+		const char *is = d ? fits[d->fit] : "";
+		if (strcmp(value, is)) fail("fit is", is);
+		return;
+	}
 	else if (!strcmp(what, "tour")) got = app.tour;
 	else if (!strcmp(what, "celebrating")) got = cheer_on();
 	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
@@ -379,7 +385,7 @@ void script_step(bool busy)
 	}
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
-	settled = (!busy || cheer_on()) && app_idle() && !work_busy() ? settled + 1 : 0; /* a celebration is looked at as it goes */
+	settled = (!busy || cheer_on() || book_turning()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations and turning leaves are looked at as they go */
 	if (settled < 4) return;
 	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */

@@ -6,7 +6,7 @@ sudo=''
 [ "$(id -u)" = 0 ] || sudo=sudo
 $sudo apt-get update -q
 $sudo apt-get install -y -q build-essential git curl cmake ninja-build pkg-config python3 \
-	libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+	libasound2-dev libpulse-dev libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
 	libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev libdbus-1-dev libudev-dev libibus-1.0-dev \
 	libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
 	xvfb xauth libgl1-mesa-dri

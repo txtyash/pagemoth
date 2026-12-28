@@ -19,7 +19,7 @@ DICT_SHA256=12ce54dd051b9420353f6c4ea74b34c736e23c8233d6d0bbd75407526f1fc732
 root=$PWD/deps
 prefix=$root/prefix
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION-ocr-dict"
+stamp="$prefix/.built-$MUPDF_VERSION-$SDL_VERSION-ocr-dict-audio"
 [ -e "$stamp" ] && { echo "deps: up to date"; exit 0; }
 mkdir -p "$root/src" "$prefix"
 
@@ -41,7 +41,7 @@ tar -xzf "$tarball" -C "$root/src"
 
 cmake -S "$root/src/SDL3-$SDL_VERSION" -B "$root/build-sdl" -DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
-	-DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF
+	-DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_AUDIO=ON -DSDL_CAMERA=OFF
 cmake --build "$root/build-sdl" --config Release --parallel "$jobs"
 cmake --install "$root/build-sdl" --config Release
 

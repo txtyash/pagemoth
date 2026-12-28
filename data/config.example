@@ -19,6 +19,12 @@ toolbar = auto
 # on it opens your browser, and only when pressed.
 dictionary = yes
 
+# How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an
+# open book on a desk). The menu's choice is remembered and wins.
+style = glass
+# The rustle of a page turning in the book style.
+sound = yes
+
 # Reading a book slowly to its last page is celebrated, briefly.
 celebrations = yes
 

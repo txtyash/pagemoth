@@ -31,6 +31,7 @@ add any without being asked.
     src/tutor.c     the steps of the tour
     src/dict.c      the built-in dictionary
     src/cheer.c     the celebration at the end of a book
+    src/style.c     the looks beside glass: the print, the book and its turning leaves
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, fuzz/
@@ -46,6 +47,7 @@ add any without being asked.
   (`.claude/agents/reviewer.md`) read the diff; give it no explanation of yours.
 - Keyboard first, but every action also works by mouse and touch.
 - All chrome is drawn with `w_glass` / `w_button`: no other panel or button styles.
+  `w_glass` is what a style changes, so a panel drawn with it follows the style.
 - Keep the reader's eyes at the top: what is looked at for a while (search, finder,
   commands, help, about, messages) opens at the top. Buttons sit in the bar, at the
   bottom unless moved, and inside its menu.

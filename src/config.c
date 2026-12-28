@@ -5,7 +5,7 @@
 
 Config cfg = {
 	.theme = THEME_AUTO, .default_fit = FIT_WIDTH, .bar = BAR_BOTTOM,
-	.keep_images = true, .dictionary = true, .celebrations = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
+	.keep_images = true, .dictionary = true, .celebrations = true, .sound = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
 	.scroll_speed = 1, .ui_scale = 1,
 	.paper = 0xffffffff, .dark_bg = 0x1a1b1eff, .dark_fg = 0xdcdad5ff, .accent = 0xe2583eff,
 };
@@ -122,6 +122,12 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "ocr")) return to_bool(v, &cfg.ocr);
 	if (!strcmp(k, "dictionary")) return to_bool(v, &cfg.dictionary);
 	if (!strcmp(k, "celebrations")) return to_bool(v, &cfg.celebrations);
+	if (!strcmp(k, "sound")) return to_bool(v, &cfg.sound);
+	if (!strcmp(k, "style")) {
+		if (style_find(v) < 0) return false;
+		cfg.style = style_find(v);
+		return true;
+	}
 	if (!strcmp(k, "buttons")) {
 		Bar b;
 		if (!bar_parse(&b, v)) return false;
@@ -149,7 +155,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "celebrations", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "celebrations", "sound", "style", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

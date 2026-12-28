@@ -11,13 +11,6 @@
 Theme theme;
 static float u; /* one interface unit in pixels */
 
-static Color mix_color(Color a, Color b, float t)
-{
-	Color r = 0;
-	for (int s = 0; s < 32; s += 8) r |= (Color)(lerpf((float)(a >> s & 255), (float)(b >> s & 255), t) + .5f) << s;
-	return r;
-}
-
 /* The interface colours of a theme; NULL for plain light or dark. */
 static Theme palette(const Look *l, bool dark)
 {
@@ -42,6 +35,14 @@ void ui_theme(float t)
 	const Color *a = (const Color *)&from, *b = (const Color *)&to;
 	Color *o = (Color *)&theme;
 	for (size_t i = 0; i < sizeof theme / sizeof(Color); i++) o[i] = mix_color(a[i], b[i], t);
+	if (app.style == STYLE_UKIYOE) { /* washi, sumi and vermilion; indigo at night */
+		theme.panel = mix_color(0xf4ecd8ff, 0x1b2740ff, t);
+		theme.text = mix_color(0x2b2320ff, 0xeadfc4ff, t);
+		theme.dim = mix_color(0x6d5f52ff, 0xaaa48fff, t);
+		theme.faint = mix_color(0x9d8f7eff, 0x6f7287ff, t);
+		theme.accent = mix_color(0xc2402aff, 0xd8603fff, t);
+		theme.border = mix_color(0x2b232055, 0xeadfc455, t);
+	}
 }
 
 /* ---- eased values ---- */
@@ -886,9 +887,16 @@ static void draw_help(void)
 
 static bool vertical(void) { return app.bar == BAR_LEFT || app.bar == BAR_RIGHT; }
 static float reserved(void) { return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi; }
-float ui_inset_top(void) { return !app.present && app.bar == BAR_TOP ? reserved() : 0; }
-float ui_inset_bottom(void) { return !app.present && app.bar == BAR_BOTTOM ? reserved() : 0; }
-float ui_inset_side(void) { return !app.present && vertical() ? reserved() : 0; }
+/* A book leaves desk around it, and a print its scenery beside the page. */
+static float surround(bool sideways)
+{
+	if (app.present || app.style == STYLE_GLASS) return 0;
+	if (app.style == STYLE_BOOK) return floorf(30 * dpi);
+	return sideways ? floorf(vw * .11f) : 0;
+}
+float ui_inset_top(void) { return (!app.present && app.bar == BAR_TOP ? reserved() : 0) + surround(false); }
+float ui_inset_bottom(void) { return (!app.present && app.bar == BAR_BOTTOM ? reserved() : 0) + surround(false); }
+float ui_inset_side(void) { return (!app.present && vertical() ? reserved() : 0) + surround(true); }
 
 /* Where the bar's strip starts across the window: y for a row, x for a column.
  * On the right it leaves room for the scrollbar. It slides in from its edge. */
@@ -1285,6 +1293,13 @@ static void draw_bar(const Doc *d, float a)
 		}
 		end = (up ? p.y0 : p.x0) - gap;
 	}
+	/* a book can be heard: its mute button sits by the page number */
+	if (app.style == STYLE_BOOK && !editing) {
+		Rect s = up ? (Rect){o, end - BAR_H, o + BAR_H, end} : (Rect){end - BAR_H, o, end, o + BAR_H};
+		capsule(s, a);
+		command_button("mute", rect_grow(s, -pad), cfg.sound ? ICON_SOUND : ICON_MUTE, NULL, false, a, "mute");
+		end = (up ? s.y0 : s.x0) - gap;
+	}
 	/* as many of the others as fit, leaving the tabs some room */
 	float room = end - start - (app.ndocs ? 120 * u : 0) - pad * 2, used = 0, size[BAR_MAX];
 	int ids[BAR_MAX], n = 0;
@@ -1347,7 +1362,7 @@ static void draw_menu(const Doc *d)
 	bool editing = app.mode == MODE_TOOLBAR;
 	int tool_rows = (ntools + COLS - 1) / COLS;
 	float h = editing ? 10 * u + 40 * u + 22 * u + tool_rows * 42 * u + 22 * u + BTN + 10 * u
-		: 10 * u + 40 * u + 2 * 42 * u + 22 * u + swatch_rows * 38 * u + 36 * u + 22 * u + 42 * u + 2 * BTN + 10 * u;
+		: 10 * u + 40 * u + 2 * 42 * u + 22 * u + swatch_rows * 38 * u + 36 * u + 22 * u + 42 * u + 22 * u + 36 * u + 2 * BTN + 10 * u;
 	/* on a short window everything closes up rather than running off it */
 	float squeeze = MIN(1.f, (vh - 2 * EDGE - BAR_H - 6 * u) / h), row = 42 * u * squeeze, srow = 38 * u * squeeze;
 	h *= squeeze;
@@ -1465,6 +1480,16 @@ static void draw_menu(const Doc *d)
 		gfx_rect(k, u, with_alpha(theme.text, a));
 	}
 	y += row;
+
+	menu_label(x, y, "Style", a);
+	y += 22 * u * squeeze;
+	static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e", "Book"};
+	static const char *const style_commands[STYLES] = {"style-glass", "style-ukiyo-e", "style-book"};
+	for (int i = 0; i < STYLES; i++) {
+		Rect r = {floorf(x + i * inner / 3 + 2 * u), y + 2 * u, floorf(x + (i + 1) * inner / 3 - 2 * u), y + 34 * u * squeeze};
+		command_button(style_commands[i], r, -1, style_labels[i], app.style == i, live_a, style_commands[i]);
+	}
+	y += 36 * u * squeeze;
 
 	command_button("help", (Rect){x, y, x + inner / 2, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
 	command_button("tutorial", (Rect){x + inner / 2, y, x + inner, y + BTN * squeeze}, -1, "Tour", app.tour, live_a, "tutorial");
