@@ -79,30 +79,40 @@ static void write_string(fz_context *ctx, fz_buffer *b, const char *s)
 	fz_append_byte(ctx, b, '"');
 }
 
-/* The depth is that of what we build, or of a request's id, which is checked. */
-static void write_value(fz_context *ctx, fz_buffer *b, const fz_json *j)
+/* The depth is that of what we build, or of a request's id, which is checked.
+ * MuPDF's pool does not align what it holds as C requires, so each node is
+ * copied out before it is read. */
+static void write_value(fz_context *ctx, fz_buffer *b, const void *at)
 {
-	switch (j->type) {
-	case FZ_JSON_STRING: write_string(ctx, b, j->u.string); break;
+	fz_json j;
+	memcpy(&j, at, sizeof j);
+	switch (j.type) {
+	case FZ_JSON_STRING: write_string(ctx, b, j.u.string); break;
 	case FZ_JSON_ARRAY:
 		fz_append_byte(ctx, b, '[');
-		for (const fz_json_array *a = j->u.array; a; a = a->next) {
-			write_value(ctx, b, a->value);
-			if (a->next) fz_append_byte(ctx, b, ',');
+		for (const void *next = j.u.array; next;) {
+			fz_json_array a;
+			memcpy(&a, next, sizeof a);
+			write_value(ctx, b, a.value);
+			if (a.next) fz_append_byte(ctx, b, ',');
+			next = a.next;
 		}
 		fz_append_byte(ctx, b, ']');
 		break;
 	case FZ_JSON_OBJECT:
 		fz_append_byte(ctx, b, '{');
-		for (const fz_json_object *o = j->u.object; o; o = o->next) {
-			write_string(ctx, b, o->key);
+		for (const void *next = j.u.object; next;) {
+			fz_json_object o;
+			memcpy(&o, next, sizeof o);
+			write_string(ctx, b, o.key);
 			fz_append_byte(ctx, b, ':');
-			write_value(ctx, b, o->value);
-			if (o->next) fz_append_byte(ctx, b, ',');
+			write_value(ctx, b, o.value);
+			if (o.next) fz_append_byte(ctx, b, ',');
+			next = o.next;
 		}
 		fz_append_byte(ctx, b, '}');
 		break;
-	default: fz_append_json(ctx, b, (fz_json *)j); /* numbers and the three words */
+	default: fz_append_json(ctx, b, &j); /* numbers and the three words */
 	}
 }
 
