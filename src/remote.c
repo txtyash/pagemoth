@@ -59,14 +59,62 @@ static void put_number(fz_context *ctx, fz_pool *pool, fz_json *to, const char *
 	fz_json_object_set(ctx, pool, to, key, fz_json_new_number(ctx, pool, n));
 }
 
-static char *written(fz_context *ctx, fz_json *j)
+/* MuPDF's writer lets control characters through and garbles what lies beyond
+ * U+FFFF, so strings are escaped here: UTF-8 passes as it is. */
+static void write_string(fz_context *ctx, fz_buffer *b, const char *s)
+{
+	fz_append_byte(ctx, b, '"');
+	while (*s) {
+		unsigned char c = (unsigned char)*s;
+		if (c == '"' || c == '\\') { fz_append_byte(ctx, b, '\\'); fz_append_byte(ctx, b, c); s++; }
+		else if (c < 0x20) { fz_append_printf(ctx, b, "\\u00%c%c", "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15]); s++; }
+		else if (c < 0x80) { fz_append_byte(ctx, b, c); s++; }
+		else {
+			int rune, n = fz_chartorune(&rune, s);
+			if (rune == 0xfffd || (rune >= 0xd800 && rune < 0xe000)) fz_append_string(ctx, b, "\xef\xbf\xbd"); /* not UTF-8 */
+			else fz_append_data(ctx, b, s, (size_t)n);
+			s += n;
+		}
+	}
+	fz_append_byte(ctx, b, '"');
+}
+
+/* The depth is that of what we build, or of a request's id, which is checked. */
+static void write_value(fz_context *ctx, fz_buffer *b, const fz_json *j)
+{
+	switch (j->type) {
+	case FZ_JSON_STRING: write_string(ctx, b, j->u.string); break;
+	case FZ_JSON_ARRAY:
+		fz_append_byte(ctx, b, '[');
+		for (const fz_json_array *a = j->u.array; a; a = a->next) {
+			write_value(ctx, b, a->value);
+			if (a->next) fz_append_byte(ctx, b, ',');
+		}
+		fz_append_byte(ctx, b, ']');
+		break;
+	case FZ_JSON_OBJECT:
+		fz_append_byte(ctx, b, '{');
+		for (const fz_json_object *o = j->u.object; o; o = o->next) {
+			write_string(ctx, b, o->key);
+			fz_append_byte(ctx, b, ':');
+			write_value(ctx, b, o->value);
+			if (o->next) fz_append_byte(ctx, b, ',');
+		}
+		fz_append_byte(ctx, b, '}');
+		break;
+	default: fz_append_json(ctx, b, (fz_json *)j); /* numbers and the three words */
+	}
+}
+
+static char *written(fz_context *ctx, const fz_json *j)
 {
 	fz_buffer *b = NULL;
 	char *s = NULL;
 	fz_var(b);
+	fz_var(s);
 	fz_try(ctx) {
 		b = fz_new_buffer(ctx, 512);
-		fz_append_json(ctx, b, j);
+		write_value(ctx, b, j);
 		s = xstrdup(fz_string_from_buffer(ctx, b));
 	}
 	fz_always(ctx) fz_drop_buffer(ctx, b);
@@ -78,6 +126,16 @@ static Doc *shown(void)
 {
 	Doc *d = cur_doc();
 	return d && d->state == DOC_READY && d->placed ? d : NULL;
+}
+
+/* The page goto asked for, while the view stays where that put it: several may
+ * be on the screen, side by side or zoomed out. */
+static struct { const Doc *doc; int page; double y; } asked;
+
+static int current_page(const Doc *d)
+{
+	if (asked.doc == d && asked.page < d->npages && fabs(d->ty - asked.y) < .5) return asked.page;
+	return view_page(d);
 }
 
 /* Where the reader is. */
@@ -94,7 +152,7 @@ static void describe(fz_context *ctx, fz_pool *pool, fz_json *to)
 	if (!d) return;
 	put(ctx, pool, to, "file", d->path);
 	if (!shown()) return;
-	put_number(ctx, pool, to, "page", view_page(d) + 1);
+	put_number(ctx, pool, to, "page", current_page(d) + 1);
 	put_number(ctx, pool, to, "pages", d->npages);
 	put_number(ctx, pool, to, "zoom", (int)(d->ts / view_zoom100() * 100 + .5));
 	if (d->has_sel) {
@@ -116,11 +174,16 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 
 	if (!strcmp(name, "state")) return NULL;
 	if (!strcmp(name, "open") && *arg) {
-		if (!plat_is_absolute(arg)) return "give the file's whole path";
-		if (!plat_is_file(arg)) return "no such file";
+		char path[PATH_CAP];
+		SDL_strlcpy(path, arg, sizeof path);
+		plat_slashes(path);
+		/* looking at another computer's file says who we are to it */
+		if (!strncmp(path, "//", 2)) return "network paths are for the person at the window";
+		if (!plat_is_absolute(path)) return "give the file's whole path";
+		if (!plat_is_file(path)) return "no such file";
 		if (app.mode == MODE_FINDER) ui_find_close();
 		app_cancel_mode();
-		app_open(arg, true);
+		app_open(path, true);
 		return NULL;
 	}
 	if (!strcmp(name, "goto")) {
@@ -132,21 +195,26 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 		if (app.mode == MODE_FINDER) ui_find_close();
 		app_cancel_mode();
 		app_goto_page_number((int)page);
+		asked.doc = d; asked.page = (int)page - 1; asked.y = d->ty;
 		return NULL;
 	}
 	if (!strcmp(name, "text") || (!strcmp(name, "select") && *arg)) {
 		if (!d) return "no document is ready";
-		int page = view_page(d);
-		const PageText *t = d->pages[page].text;
-		if (!t) return "the page's text is not ready yet";
+		/* all that stands in the row: two pages across are read as one */
+		int row = d->pages[current_page(d)].row, from = d->rows[row], to = d->rows[row + 1];
+		for (int page = from; page < to; page++)
+			if (!d->pages[page].text) return "the page's text is not ready yet";
 		if (!strcmp(name, "text")) {
 			fz_buffer *b = NULL;
 			fz_var(b);
 			fz_try(ctx) {
 				b = fz_new_buffer(ctx, 4096);
-				for (int i = 0; i < t->n; i++) {
-					fz_append_rune(ctx, b, (int)t->ch[i].cp);
-					if (t->ch[i].eol) fz_append_byte(ctx, b, '\n');
+				for (int page = from; page < to; page++) {
+					const PageText *t = d->pages[page].text;
+					for (int i = 0; i < t->n; i++) {
+						fz_append_rune(ctx, b, (int)t->ch[i].cp);
+						if (t->ch[i].eol) fz_append_byte(ctx, b, '\n');
+					}
 				}
 				put(ctx, pool, reply, "text", fz_string_from_buffer(ctx, b));
 			}
@@ -154,15 +222,16 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 			fz_catch(ctx) { fz_ignore_error(ctx); }
 			return NULL;
 		}
-		int first, last;
-		if (!remote_find(t, arg, &first, &last)) return "not found on this page";
+		int page = from, first = 0, last = 0;
+		while (page < to && !remote_find(d->pages[page].text, arg, &first, &last)) page++;
+		if (page == to) return "not found on this page";
 		if (app.mode == MODE_FINDER) ui_find_close();
 		app_cancel_mode();
 		d->sel_a = (TextPos){page, first};
 		d->sel_b = (TextPos){page, last};
 		d->has_sel = true;
 		d->sel_lines = false;
-		view_reveal(d, page, char_rect(t, first));
+		view_reveal(d, page, char_rect(d->pages[page].text, first));
 		return NULL;
 	}
 
@@ -268,7 +337,7 @@ static bool request_for(fz_context *ctx, const char *tool, fz_json *args, char *
 static char *ask_patiently(char *(*ask)(const char *), const char *request)
 {
 	char *reply = ask(request);
-	for (int i = 0; i < 50 && reply && strstr(reply, "not ready yet"); i++) {
+	for (int i = 0; i < 50 && reply && strstr(reply, "\"error\":\"the page's text is not ready yet\""); i++) {
 		SDL_Delay(100);
 		free(reply);
 		reply = ask(request);
