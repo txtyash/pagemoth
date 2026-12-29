@@ -778,20 +778,24 @@ static void test_remote(void)
 
 static void test_tour(void)
 {
-	CHECK(tour_done_by(0, "scroll-down", 0) && !tour_done_by(0, "scroll", 0) && !tour_done_by(0, "down", 0));
-	CHECK(!tour_done_by(ntour - 1, "help", 0) && !tour_done_by(-1, "help", 0) && !tour_done_by(ntour, "help", 0));
+	CHECK(tour_done_by(0, "scroll-down", 0, true) && !tour_done_by(0, "scroll", 0, true) && !tour_done_by(0, "down", 0, true));
+	CHECK(!tour_done_by(ntour - 1, "help", 0, true) && !tour_done_by(-1, "help", 0, true) && !tour_done_by(ntour, "help", 0, true));
 	for (int i = 0; i < ntour; i++) {
 		CHECK(tour[i].counted == !strncmp(tour[i].title, "Numbers", 7));
-		if (tour[i].counted) CHECK(!tour_done_by(i, "next-page", 0) && tour_done_by(i, "next-page", 3));
-		/* every command a step waits for exists */
-		for (const char *p = tour[i].commands; *p;) {
-			char name[32] = {0};
-			size_t n = strcspn(p, " ");
-			memcpy(name, p, MIN(n, sizeof name - 1));
-			CHECK(cmd_find(name) != NULL);
-			p += n;
-			p += strspn(p, " ");
-		}
+		if (tour[i].counted) CHECK(!tour_done_by(i, "next-page", 0, true) && tour_done_by(i, "next-page", 3, true));
+		/* a step that points at a button says what to do without it */
+		CHECK(!tour[i].needs == !tour[i].without && !tour[i].needs == !tour[i].instead);
+		/* every command a step waits for exists; names with @ are the pointer's */
+		const char *lists[2] = {tour[i].commands, tour[i].instead ? tour[i].instead : ""};
+		for (int k = 0; k < 2; k++)
+			for (const char *p = lists[k]; *p;) {
+				char name[32] = {0};
+				size_t n = strcspn(p, " ");
+				memcpy(name, p, MIN(n, sizeof name - 1));
+				CHECK(*name == '@' || cmd_find(name) != NULL);
+				p += n;
+				p += strspn(p, " ");
+			}
 	}
 	Bar b;
 	char list[320];

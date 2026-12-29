@@ -4,6 +4,11 @@
 wait
 press menu
 wait
+# the styles are one button that drops a list
+expect no-button style-ukiyo-e
+press style
+wait
+shot styles.bmp
 press style-ukiyo-e
 wait
 shot ukiyo-e.bmp

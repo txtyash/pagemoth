@@ -75,6 +75,64 @@ key Escape
 wait
 expect tour 10
 shot tour-late.bmp
+# what the pointer does: the menu, the page number, the zoom button, a selection
+move .5 .98
+sleep 500
+hover menu
+sleep 500
+expect tour 11
+move .5 .4
+sleep 700
+move .5 .98
+sleep 500
+hover page
+sleep 1200
+expect tour 12
+move .2 .4
+sleep 1200
+expect mode normal
+move .5 .98
+sleep 500
+hover zoom
+sleep 500
+expect tour 13
+move .5 .4
+sleep 500
+drag 0.3 0.6 0.55 0.6
+wait
+expect tour 14
+key Escape
+wait
+key g
+key b
+sleep 300
+expect tour 15
+# the page number comes off the bar, and the card about it says so
+press remove-page
+press remove-zoom
+sleep 200
+key g
+key b
+wait
+press tour-back
+press tour-back
+press tour-back
+wait
+expect tour 12
+shot tour-no-zoom.bmp
+press tour-back
+wait
+expect tour 11
+shot tour-no-page.bmp
+# the key stands in for the number that is not there
+key S-T
+wait
+key Escape
+wait
+expect tour 12
+key =
+wait
+expect tour 13
 key g
 key h
 wait

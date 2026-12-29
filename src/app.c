@@ -573,6 +573,18 @@ void app_tour_step(int to)
 	app.tour = to >= 1 && to <= ntour ? to : 0;
 	app.dirty = true;
 }
+bool app_tour_there(int step)
+{
+	const char *needs = step >= 0 && step < ntour ? tour[step].needs : NULL;
+	/* a bar that is off, under a title bar, never comes to the pointer */
+	if (!needs) return true;
+	if (cfg.toolbar == TOOLBAR_NEVER && cfg.titlebar) return false;
+	return !strcmp(needs, "menu") || bar_index(&app.buttons, tool_find(needs)) >= 0;
+}
+void app_tour_saw(const char *what)
+{
+	if (app.tour && tour_done_by(app.tour - 1, what, 0, app_tour_there(app.tour - 1))) app_tour_step(app.tour + 1);
+}
 static void c_tour(int n, char c) { APP; app_tour_step(app.tour ? 0 : 1); ui_menu_close(); }
 static void c_tour_next(int n, char c) { APP; if (app.tour) app_tour_step(app.tour + 1); }
 static void c_tour_back(int n, char c) { APP; if (app.tour > 1) app_tour_step(app.tour - 1); }
@@ -1260,7 +1272,7 @@ void app_peek_pages(bool on)
 	if (app.mode != MODE_NORMAL || app.present || !ready()) return;
 	pages_open(true);
 	set_mode(MODE_PAGES);
-	if (app.tour && tour_done_by(app.tour - 1, "thumbnails", 0)) app_tour_step(app.tour + 1); /* resting counts */
+	app_tour_saw("@page");
 }
 
 static struct { int fit, spread, page; double scale, x; Pos at; } unpresented;
@@ -1645,10 +1657,11 @@ const Command *cmd_find(const char *name)
 void cmd_run(const Command *c, int count, char arg)
 {
 	int step = app.tour;
+	bool there = app_tour_there(step - 1); /* before the command changes the bar */
 	c->fn(count, arg);
 	app.dirty = true;
 	/* doing what the card says moves the tour on */
-	if (step && app.tour == step && tour_done_by(step - 1, c->name, count)) app_tour_step(step + 1);
+	if (step && app.tour == step && tour_done_by(step - 1, c->name, count, there)) app_tour_step(step + 1);
 }
 
 /* ---- bindings ---- */
@@ -2136,6 +2149,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 	bool still = !ptr.moved && hypotf(x - ptr.x, y - ptr.y) < (ptr.touch ? 8 : 3) * dpi;
 	bool click = (ptr.sel || ptr.pan) && still && ptr.clicks == 1 && b->button == SDL_BUTTON_LEFT;
 	bool selected = ptr.sel && d && d->has_sel;
+	if (selected && b->button == SDL_BUTTON_LEFT) app_tour_saw("@select");
 	ptr.pan_was = (ptr.pan || ptr.sel) && b->button == SDL_BUTTON_LEFT && (ptr.pan || !ptr.moved);
 	bool sheet = ptr.held && ptr.sheet, fling = ptr.pan && ptr.touch && ptr.moved && app.now - ptr.last < .1;
 	if (!fling) ptr.vel = 0;

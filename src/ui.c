@@ -51,7 +51,7 @@ static float a_pages, a_pill, a_toast, a_find, a_help, a_search, a_link, a_bar, 
 static bool about_sheet;
 /* The menu opens under the pointer and closes shortly after it leaves; a click
  * or tap holds it open. */
-static struct { bool pinned, hover, held_off; double until; Rect button, panel; } menu;
+static struct { bool pinned, hover, held_off, styles; double until; Rect button, panel; } menu;
 /* A list under a resting pointer must not take the selection from the keys or
  * the wheel: the pointer has to travel before it counts again. */
 static struct { bool resting; float x, y; } rest;
@@ -953,7 +953,7 @@ bool ui_menu_open(void) { return menu.pinned || menu.hover; }
 static double wiggle_until;
 void ui_wiggle(void) { wiggle_until = app.now + 8; }
 bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations && app.now < wiggle_until; }
-void ui_menu_close(void) { menu.pinned = menu.hover = false; menu.until = 0; app.dirty = true; }
+void ui_menu_close(void) { menu.pinned = menu.hover = menu.styles = false; menu.until = 0; app.dirty = true; }
 bool ui_menu_has(float x, float y) { return rect_has(menu.button, x, y) || (ui_menu_open() && rect_has(menu.panel, x, y)); }
 
 /* ---- tabs ---- */
@@ -1525,6 +1525,16 @@ static void act_theme(int family)
 }
 static void act_side(int mode) { cmd_run(cmd_find(mode == THEME_AUTO ? "theme-auto" : mode == THEME_LIGHT ? "theme-light" : "theme-dark"), 0, 0); }
 static void act_bar(int bar) { app_set_bar(bar); ui_menu_close(); }
+static void act_styles(int unused) { (void)unused; menu.styles = !menu.styles; app.dirty = true; }
+
+static void chevron(float x, float y, bool up, float a)
+{
+	float s = 4 * u, d = up ? -1.f : 1.f;
+	for (int i = -3; i <= 3; i++) {
+		float dx = (float)i / 3 * s;
+		gfx_rect((Rect){x + dx - u, y + d * (s / 2 - fabsf(dx)) - u, x + dx + u, y + d * (s / 2 - fabsf(dx)) + u}, u, with_alpha(theme.dim, a));
+	}
+}
 
 #define CELL (48 * u)
 #define MENU_W (5 * CELL + 20 * u)
@@ -1542,7 +1552,7 @@ static Rect cell(float x, float y, int i, int per_row, float w, float h)
 
 static void draw_menu(const Doc *d)
 {
-	if (a_menu < .01f) { menu.panel = (Rect){0}; return; }
+	if (a_menu < .01f) { menu.panel = (Rect){0}; menu.styles = false; return; }
 	bool window = !cfg.titlebar && !app.fullscreen;
 	float a = a_menu, live_a = ui_menu_open() ? a : 0;
 	int per = 6, swatch_rows = (nfamilies + per - 1) / per;
@@ -1630,16 +1640,27 @@ static void draw_menu(const Doc *d)
 	y += 22 * u * squeeze;
 	static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e", "Book"};
 	static const char *const style_commands[STYLES] = {"style-glass", "style-ukiyo-e", "style-book"};
-	for (int i = 0; i < STYLES; i++) {
-		Rect r = {floorf(x + i * inner / 3 + 2 * u), y + 2 * u, floorf(x + (i + 1) * inner / 3 - 2 * u), y + 34 * u * squeeze};
-		command_button(style_commands[i], r, -1, style_labels[i], app.style == i, live_a, style_commands[i]);
-	}
+	Rect pick = {x + 2 * u, y + 2 * u, x + inner - 2 * u, y + 34 * u * squeeze};
+	gfx_rect(pick, (pick.y1 - pick.y0) / 2, with_alpha(theme.text, .06f * a));
+	w_button("style", pick, -1, style_labels[app.style], menu.styles, live_a, act_styles, 0);
+	chevron(pick.x1 - 18 * u, (pick.y0 + pick.y1) / 2, menu.styles, a);
 	y += 36 * u * squeeze;
+	Rect list = {x, y, x + inner, y + STYLES * 34 * u * squeeze + 8 * u};
 
 	command_button("help", (Rect){x, y, x + inner / 2, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
 	command_button("tutorial", (Rect){x + inner / 2, y, x + inner, y + BTN * squeeze}, -1, "Tour", app.tour, live_a, "tutorial");
 	y += BTN * squeeze;
 	command_button("about", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "About pagemoth", false, live_a, "about");
+
+	if (!menu.styles) return; /* the list drops over what is below it */
+	gfx_backdrop(20 * u, 3);
+	w_glass(list, 16 * u, a, GLASS_SHEET);
+	w_block(list);
+	for (int i = 0; i < STYLES; i++) {
+		float top = list.y0 + 4 * u + (float)i * 34 * u * squeeze;
+		Rect r = {list.x0 + 4 * u, top, list.x1 - 4 * u, top + 34 * u * squeeze};
+		command_button(style_commands[i], r, -1, style_labels[i], app.style == i, live_a, style_commands[i]);
+	}
 }
 
 /* ---- the buttons sheet ---- */
@@ -2129,6 +2150,8 @@ bool ui_step(double dt)
 	if (app.mode != MODE_TOOLBAR) drag.on = false;
 	bool zooming = (zoom.over && app.mouse_in) || now < app.zoom_until;
 	m |= ease(&zoom.open, zooming && app.mode == MODE_NORMAL && a_tool > .5f ? 1 : 0, dt, 24, .02f);
+	if (zoom.open > .9f) app_tour_saw("@zoom");
+	if (ui_menu_open()) app_tour_saw("@menu");
 	if (peek.arm && now >= peek.arm) {
 		peek.arm = peek.leave = 0;
 		if (app.mouse_in && rect_has(peek.chip, app.mouse_x, app.mouse_y)) app_peek_pages(true);
@@ -2176,7 +2199,8 @@ static float draw_tour(float top, const Doc *d)
 	int at = app.tour - 1;
 	bool waiting = !d || !d->placed;
 	const char *title = waiting ? "Open a document" : tour[at].title;
-	const char *text = waiting ? "The tour needs something to read: press o and choose a file." : tour[at].text;
+	const char *text = waiting ? "The tour needs something to read: press o and choose a file."
+		: app_tour_there(at) ? tour[at].text : tour[at].without;
 	float size = 13 * u, w = MIN(440 * u, vw - 2 * EDGE), x = floorf((vw - w) / 2), inner = w - 32 * u;
 	/* as many letters to a line as fit, broken between words */
 	size_t fit = (size_t)MAX(16.f, inner / (gfx_text_width(FONT_REGULAR, size, "abcdefghijklmnopqrstuvwxyz ") / 27));

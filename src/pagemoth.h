@@ -182,10 +182,14 @@ bool bar_parse(Bar *b, const char *list);   /* false when a name was not known *
 void bar_format(const Bar *b, char *out, size_t cap);
 
 /* ---- tutor.c: the tour ---- */
-typedef struct { const char *title, *text, *commands; bool counted; } TourStep; /* counted: needs a number first */
+typedef struct {
+	const char *title, *text, *commands;
+	bool counted; /* needs a number first */
+	const char *needs, *without, *instead; /* a button it points at; the card and the commands when that is missing */
+} TourStep;
 extern const TourStep tour[];
 extern const int ntour;
-bool tour_done_by(int step, const char *command, int count);
+bool tour_done_by(int step, const char *command, int count, bool there);
 
 static inline Color mix_color(Color a, Color b, float t)
 {
@@ -595,6 +599,8 @@ bool app_theme_dark(void);
 void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
+bool app_tour_there(int step);   /* what the step points at is on screen to be pointed at */
+void app_tour_saw(const char *what); /* "@menu" and the like: the pointer did it */
 void app_tour_step(int to); /* 1-based; past either end leaves */
 void app_peek_pages(bool on); /* the sheet, for as long as the page number is hovered */
 void app_end_present(void); /* before anything that would leave it behind */
