@@ -132,8 +132,8 @@ int main(int argc, char **argv)
 		else if (OPT("-f", "--foreground")) foreground = true;
 		else if (OPT("-w", "--windows")) windows = true;
 		else if (!strcmp(a, "--remote")) remote = true;
-		else if (!strcmp(a, "--command")) return remote_command(VALUE());
-		else if (!strcmp(a, "--mcp")) return mcp_run();
+		else if (!strcmp(a, "--command")) { const char *v = VALUE(); free(files); free(opts); return remote_command(v); }
+		else if (!strcmp(a, "--mcp")) { free(files); free(opts); return mcp_run(); }
 		else if (OPT("-c", "--config")) config = VALUE();
 		else if (!strcmp(a, "--forward")) { forward = VALUE(); if (atoi(forward) < 1 || !strchr(forward, ':')) { fprintf(stderr, "pagemoth: --forward takes LINE:FILE\n"); return 2; } }
 		else if (!strcmp(a, "--script")) {
