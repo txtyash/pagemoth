@@ -26,6 +26,12 @@ dictionary = yes
 # socket on this computer. The same as starting with --remote.
 remote-control = no
 
+# "yes" writes down what you do (keys, mouse, what you open) so that a crash can
+# be played again with scripts/replay.sh. It stays on this machine, in the state
+# folder beside the history; the last five runs are kept. Passwords and keys are
+# not written; searches and other text you type are.
+record-input = no
+
 # How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an
 # open book on a desk). The menu's choice is remembered and wins.
 style = glass

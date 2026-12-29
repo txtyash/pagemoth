@@ -314,6 +314,11 @@ bool ui_find_has(const char *text)
 
 static bool ask_secretly; /* the question now asked is for a key */
 
+bool ui_secret_field(void)
+{
+	return app.mode == MODE_FINDER && (fd.kind == FIND_PASSWORD || (fd.kind == FIND_INPUT && ask_secretly));
+}
+
 void ui_find(int kind)
 {
 	app_end_present();

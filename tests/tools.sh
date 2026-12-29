@@ -1,0 +1,72 @@
+#!/bin/sh
+# What helps to test with a real person's documents and hands: record-input with
+# scripts/replay.sh, and scripts/corpus.sh.
+#   tests/tools.sh build/pagemoth
+set -eu
+cd "$(dirname "$0")/.."
+app=$PWD/$1
+root=$PWD
+export LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp:print_suppressions=0"
+out=$PWD/build/ui/tools
+python=$(command -v python3 || command -v python)
+rm -rf "$out"
+mkdir -p "$out/home/config/pagemoth" "$out/home/state"
+"$python" -I tests/ui/make_pdf.py "$out/docs"
+fail() {
+	echo "FAIL tools: $1"
+	sed 's/^/     /' "$out/log" 2>/dev/null || true
+	exit 1
+}
+
+# --- what is done is written down, without what is typed into a key's field
+echo "record-input = yes" >"$out/home/config/pagemoth/config"
+cat >"$out/do.script" <<'END'
+wait
+key /
+wait
+text scheduler
+key Return
+wait
+key S-;
+wait
+text webster-key
+wait
+key Return
+wait
+text hush-hush-1234
+key H
+key Escape
+wait
+key S-g
+wait
+quit
+END
+wrap=""
+if [ "$(uname -s)" = Linux ]; then
+	export LIBGL_ALWAYS_SOFTWARE=1
+	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || wrap="xvfb-run -a -s '-screen 0 1280x900x24'"
+fi
+(
+	export HOME="$out/home" XDG_STATE_HOME="$out/home/state" XDG_CONFIG_HOME="$out/home/config"
+	cd "$out"
+	eval "$wrap \"\$app\" --script do.script docs/book.pdf"
+) >"$out/log" 2>&1 || fail "the session to record failed"
+record=$(ls "$out"/home/state/pagemoth/replay-*.script) || fail "nothing was recorded"
+grep -q ' open .*book.pdf' "$record" || fail "the document is not in the recording"
+grep -q ' text scheduler' "$record" || fail "typing is not in the recording"
+grep -q ' text xxxxxxxxxxxxxx$' "$record" || fail "the key's field is not in the recording"
+grep -q 'hush' "$record" && fail "what was typed as a key was written down"
+[ "$(grep -c ' kd 11 ' "$record")" -eq 0 ] || fail "a letter typed as a key was written down"
+
+# --- and playing it brings the same about, on a copy of the document
+cp "$record" "$out/again.script"
+printf 'wait\nexpect tabs 1\nexpect page 12\nexpect mode normal\nquit\n' >>"$out/again.script"
+"$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "the replay failed"
+
+# --- a folder of documents: the unreadable one is named, the rest pass
+mkdir "$out/folder"
+cp "$out/docs/book.pdf" "$out/docs/greedy.pdf" "$out/docs/broken.pdf" "$out/folder/"
+CORPUS_TIMEOUT=60 "$root/scripts/corpus.sh" "$out/folder" "$app" >"$out/log" 2>&1 || fail "corpus.sh reported a crash or stall"
+grep -q '^failed: .*broken.pdf' "$out/log" || fail "the broken document was not named"
+grep -q '3 documents, 0 crashed or stalled, 1 did not open' "$out/log" || fail "the count is wrong"
+echo "ok   tools"

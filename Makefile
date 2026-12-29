@@ -103,6 +103,7 @@ check: $(BUILD)/unit$(EXE)
 check-ui: $(BUILD)/pagemoth$(EXE)
 	tests/ui/run.sh $(BUILD)/pagemoth$(EXE)
 	tests/remote.sh $(BUILD)/pagemoth$(EXE)
+	tests/tools.sh $(BUILD)/pagemoth$(EXE)
 
 # libFuzzer over everything that parses text we did not write. Needs clang.
 FUZZ_SECONDS ?= 60

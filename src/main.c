@@ -209,6 +209,7 @@ int main(int argc, char **argv)
 	app_refresh_theme();
 	app.dark = app_theme_dark() ? 1 : 0;
 	app_focus(0);
+	if (cfg.record) rec_start();
 	if (!nfiles) ui_find(FIND_FILES);
 	else if (!nhist) { app_toast("New here? gh takes a tour, F1 shows all keys"); app.toast_until += 3; }
 	if (cfg.nerrors) { app_toast("%s", cfg.errors[0]); app.toast_until += 4; }
@@ -266,6 +267,7 @@ int main(int argc, char **argv)
 	}
 
 	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
+	rec_stop();
 	app_end_present(); /* so that the reader's own view is what is remembered */
 	app_save_positions();
 	plat_serve_stop();

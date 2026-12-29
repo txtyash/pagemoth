@@ -151,7 +151,8 @@ typedef struct {
 	char **search_dirs; int nsearch, csearch;
 	bool ocr;     /* read the text in scanned pages */
 	bool dictionary;
-	bool remote; /* answer requests from --command and --mcp */ /* show the meaning of a selected word */
+	bool remote; /* answer requests from --command and --mcp */
+	bool record; /* write down what the reader does */ /* show the meaning of a selected word */
 	bool celebrations; /* when a book has been read to its end */
 	int style;    /* STYLE_GLASS and so on, or as last chosen */
 	bool sound;   /* of pages turning */
@@ -238,6 +239,13 @@ void mw_step(void);
 bool mw_pending(void);
 void mw_retry(void);
 void mw_quit(void);
+
+/* ---- record.c: what the reader does, to play again ---- */
+void rec_start(void);
+void rec_stop(void);
+void rec_event(const SDL_Event *e);
+void rec_open(const char *path);
+bool ui_secret_field(void); /* what is typed now is a password or a key */
 
 /* ---- remote.c: driven from outside ---- */
 #define REMOTE_LINE (PATH_CAP + 64)

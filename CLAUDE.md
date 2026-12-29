@@ -13,6 +13,8 @@ add any without being asked.
     make BUNDLED=1 check check-ui    # unit tests, UI scripts on Xvfb
     scripts/verify.sh                # everything CI checks on Linux
     scripts/bench.sh                 # budgets for speed, memory and idle time
+    scripts/corpus.sh FOLDER         # open every document there, list crashes and stalls
+    scripts/replay.sh FILE.script    # play a record-input recording again
     scripts/check-vulns.sh           # known vulnerabilities in the pinned libraries
     scripts/demo.sh                  # build/demo.webp, the README's video (ffmpeg)
 
@@ -33,6 +35,7 @@ add any without being asked.
     src/cheer.c     the celebration at the end of a book
     src/style.c     the looks beside glass: the print, the book and its turning leaves
     src/remote.c    --command and --mcp: a window driven from outside
+    src/record.c    record-input: what is done, written down to be played again
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
     tests/          unit.c, ui/*.script, remote.sh, fuzz/

@@ -193,6 +193,7 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 		if (!plat_is_file(path)) return "no such file";
 		if (app.mode == MODE_FINDER) ui_find_close();
 		app_cancel_mode();
+		rec_open(path);
 		app_open(path, true);
 		return NULL;
 	}

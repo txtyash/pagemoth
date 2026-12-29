@@ -2313,6 +2313,7 @@ void app_event(const SDL_Event *e)
 		free(r);
 		return;
 	}
+	rec_event(e);
 	float k = (float)app.density;
 	switch (e->type) {
 	case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: app.quit = true; break;

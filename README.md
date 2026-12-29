@@ -234,6 +234,19 @@ would on any web page. With several windows, the first to ask has the socket;
 `PAGEMOTH_SOCKET` names another. Selecting a word with a Merriam-Webster key set
 asks Merriam-Webster about it, as it does by hand.
 
+### Reporting a crash, and testing with your own documents
+
+Set `record-input = yes` and what you do (keys, mouse, what you open) is written
+down as it happens, on your machine, in `~/.local/state/pagemoth/replay-*.script`;
+the last five runs are kept. After a crash, `scripts/replay.sh FILE.script` plays it
+again on copies of the documents, with nothing printed, opened elsewhere or sent.
+Passwords and keys are not written, but searches and other typed text are, so read a
+recording before you send it to anyone. Pinching with two fingers is not recorded.
+
+`scripts/corpus.sh FOLDER` opens every document in a folder in a real window and lists
+those that crash it, stall it or will not open. Both scripts need a source checkout
+and a shell (Linux, macOS).
+
 ### The window
 
 There is no title bar. Drag the top edge of the window to move it, drag its edges to

@@ -44,6 +44,7 @@ static char shot_path[PATH_CAP];
 static struct { SDL_Event e[8]; int n, next; } queue;
 #define RECORD_FPS 20 /* a third of the frames drawn: evenly spaced, small files */
 static FILE *film;
+static char pending[PATH_CAP + 64]; /* a recorded line whose time has not come */
 static double leave_at; /* quit then, whatever is still going on */
 static double film_next; /* script time of the next frame to keep */
 static struct { float x0, y0, x1, y1; double t0, secs; bool on; } glide;
@@ -264,6 +265,95 @@ static void expect(char *args)
 	}
 }
 
+/* One line of a recording (record.c), done at its time whatever is going on. */
+static void replay(char *what)
+{
+	char *args = what + strcspn(what, " ");
+	if (*args) *args++ = 0;
+	SDL_Event e = {0};
+	Uint32 window = SDL_GetWindowID(app.win);
+	float k = 1 / (float)app.density;
+	double x = 0, y = 0;
+	int a = 0, b = 0, c = 0, d = 0;
+	unsigned key_code = 0;
+	static HistEntry place; /* for the document opened next */
+	static bool placed;
+	if (!strcmp(what, "kd") || !strcmp(what, "ku")) {
+		if (sscanf(args, "%d %u %d %d", &a, &key_code, &b, &c) < 2) { fail("bad key", args); return; }
+		e.type = what[1] == 'd' ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+		e.key.windowID = window;
+		e.key.scancode = (SDL_Scancode)a;
+		e.key.key = key_code;
+		e.key.mod = (SDL_Keymod)b;
+		e.key.repeat = c != 0;
+		e.key.down = what[1] == 'd';
+		SDL_SetModState(e.key.mod);
+		later(e);
+	} else if (!strcmp(what, "text")) {
+		static char buf[8][256]; /* must outlive the event */
+		static int at;
+		SDL_strlcpy(buf[at], args, sizeof buf[0]);
+		e.type = SDL_EVENT_TEXT_INPUT;
+		e.text.windowID = window;
+		e.text.text = buf[at];
+		at = (at + 1) % 8;
+		later(e);
+	} else if (!strcmp(what, "move")) {
+		if (sscanf(args, "%lf %lf %d %d", &x, &y, &a, &b) < 2) { fail("bad move", args); return; }
+		SDL_SetModState((SDL_Keymod)b);
+		mouse(SDL_EVENT_MOUSE_MOTION, (float)(x * vw), (float)(y * vh), a != 0);
+	} else if (!strcmp(what, "down") || !strcmp(what, "up")) {
+		if (sscanf(args, "%lf %lf %d %d %d %d", &x, &y, &a, &b, &c, &d) < 3) { fail("bad button", args); return; }
+		SDL_SetModState((SDL_Keymod)c);
+		e.type = *what == 'd' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+		e.button.windowID = window;
+		e.button.which = b ? SDL_TOUCH_MOUSEID : 1;
+		e.button.button = (Uint8)a;
+		e.button.clicks = (Uint8)d;
+		e.button.down = *what == 'd';
+		e.button.timestamp = (Uint64)(vclock * 1e9);
+		e.button.x = (float)(x * vw) * k;
+		e.button.y = (float)(y * vh) * k;
+		later(e);
+	} else if (!strcmp(what, "wheel")) {
+		if (sscanf(args, "%lf %lf %d", &x, &y, &a) < 2) { fail("bad wheel", args); return; }
+		SDL_SetModState((SDL_Keymod)a);
+		e.type = SDL_EVENT_MOUSE_WHEEL;
+		e.wheel.windowID = window;
+		e.wheel.x = (float)x;
+		e.wheel.y = (float)y;
+		later(e);
+	} else if (!strcmp(what, "leave")) {
+		e.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+		e.window.windowID = window;
+		later(e);
+	} else if (!strcmp(what, "place")) {
+		placed = sscanf(args, "%d %f %f %f %d %d %d", &place.page, &place.yfrac, &place.x, &place.zoom, &place.fit, &place.rot, &place.spread) == 7;
+	} else if (!strcmp(what, "open")) {
+		char path[PATH_CAP];
+		if (placed && plat_realpath(args, path)) {
+			HistEntry *h = hist_touch(path);
+			h->page = place.page; h->yfrac = place.yfrac; h->x = place.x; h->zoom = place.zoom;
+			h->fit = place.fit; h->rot = place.rot; h->spread = place.spread;
+		}
+		placed = false;
+		if (app.mode == MODE_FINDER) app_cancel_mode();
+		app_open(args, true);
+	} else if (!strcmp(what, "resize")) {
+		if (sscanf(args, "%d %d", &a, &b) == 2) SDL_SetWindowSize(app.win, a, b);
+	} else if (!strcmp(what, "setup")) {
+		char *value = args + strcspn(args, " ");
+		if (*value) *value++ = 0;
+		if (!strcmp(args, "theme") && theme_find(value) >= 0) { app.theme = theme_find(value); app_refresh_theme(); }
+		else if (!strcmp(args, "style") && style_find(value) >= 0) app.style = style_find(value);
+		else if (!strcmp(args, "bar")) app.bar = CLAMP(atoi(value), 0, 3);
+		else if (!strcmp(args, "sound")) cfg.sound = atoi(value) != 0;
+		else if (!strcmp(args, "buttons")) bar_parse(&app.buttons, value);
+		else if (!strcmp(args, "menu")) menu_parse(&app.menu_buttons, value);
+		app.dirty = true;
+	} else fail("unknown recorded event", what);
+}
+
 static void run(char *s)
 {
 	char *args = s + strcspn(s, " ");
@@ -387,6 +477,19 @@ static void run(char *s)
  * are busy, and runs faster through a sleep. */
 double script_clock(void) { return vclock; }
 
+/* Runs the next line, or holds it until its time: then it returns true. */
+static bool take_line(void)
+{
+	char line[PATH_CAP + 64];
+	if (!fgets(line, sizeof line, script)) { fclose(script); script = NULL; app.quit = true; return false; }
+	line_no++;
+	line[strcspn(line, "\r\n")] = 0;
+	char *s = line + strspn(line, " \t");
+	if (!strncmp(s, "at ", 3)) { SDL_strlcpy(pending, s + 3, sizeof pending); return true; }
+	if (*s && *s != '#') run(s);
+	return false;
+}
+
 /* Once per frame, after drawing. busy: something on screen is still changing. */
 void script_step(bool busy)
 {
@@ -405,19 +508,31 @@ void script_step(bool busy)
 		settled = 0;
 		return;
 	}
+	if (*pending) { /* a recording keeps its own time */
+		char *what;
+		double due = SDL_strtod(pending, &what);
+		if (vclock < due) {
+			/* long pauses are not sat through */
+			if (due - vclock > 3 && !busy && !work_busy()) vclock = due - 3;
+			return;
+		}
+		replay(what + strspn(what, " "));
+		*pending = 0;
+		started = SDL_GetTicks(); /* giving up is for one that is stuck */
+		if (queue.next < queue.n) SDL_PushEvent(&queue.e[queue.next++]);
+		else app.dirty = true;
+		return;
+	}
 	if (leave_at && vclock >= leave_at) { fclose(script); script = NULL; app.quit = true; return; }
 	if (app.now < resume) return;
+	static bool replaying;
+	if (replaying) { take_line(); return; }
 	/* a few quiet frames: events handled, workers idle, fades finished */
 	settled = (!busy || cheer_on() || book_turning()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations and turning leaves are looked at as they go */
 	if (settled < 4) return;
 	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */
-	char line[PATH_CAP + 64];
-	if (!fgets(line, sizeof line, script)) { fclose(script); script = NULL; app.quit = true; return; }
-	line_no++;
-	line[strcspn(line, "\r\n")] = 0;
-	char *s = line + strspn(line, " \t");
-	if (*s && *s != '#') run(s);
+	replaying = take_line();
 }
 
 /* The frame in the back buffer, top row first and opaque. */
