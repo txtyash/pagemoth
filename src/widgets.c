@@ -85,7 +85,7 @@ void w_glass(Rect r, float radius, float a, int kind)
 	gfx_shadow((Rect){r.x0, r.y0 + 5 * u, r.x1, r.y1 + 5 * u}, radius, (kind == GLASS_SHEET ? 30 : 16) * u,
 		with_alpha(0x000000ff, (dark ? .42f : .18f) * a));
 	Color tint = kind == GLASS_ACCENT ? with_alpha(theme.accent, .82f)
-		: with_alpha(theme.panel, kind == GLASS_SHEET ? (dark ? .74f : .72f) : (dark ? .52f : .40f));
+		: with_alpha(theme.panel, kind == GLASS_SHEET ? (dark ? .72f : .68f) : (dark ? .44f : .32f));
 	if (!cfg.transparency) tint = kind == GLASS_ACCENT ? theme.accent : theme.panel;
 	gfx_glass(r, radius, tint, a);
 }
@@ -145,6 +145,9 @@ void w_button(const char *name, Rect r, int icon, const char *label, bool on, fl
 	bool down = is_pressed && pressed.fn == fn && pressed.arg == arg && over;
 	float fill = down ? .20f : on ? .14f : over ? .09f : 0;
 	if (fill > 0) gfx_rect(r, radius, with_alpha(theme.text, fill * a));
+	/* pressed glass lights up from under the finger, and what is on has a rim */
+	if (app.style == STYLE_GLASS && down) gfx_shadow(rect_grow(r, -radius * .45f), radius * .55f, radius * .9f, with_alpha(0xffffffff, (app.dark > .5f ? .16f : .75f) * a));
+	if (app.style == STYLE_GLASS && on) gfx_border(r, radius, u, with_alpha(0xffffffff, (app.dark > .5f ? .16f : .8f) * a));
 	if (icon >= 0 && !label) {
 		w_icon(icon, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, 20 * u, with_alpha(theme.text, a));
 	} else if (label) {

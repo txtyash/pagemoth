@@ -67,24 +67,31 @@ static const char *const fs_src =
 	"  vec3 inv = clamp(c + 1.0 - 2.0 * dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);\n"
 	"  vec3 dark = mix(c * 0.88, u_bg + inv * (u_fg - u_bg), mask);\n"
 	"  return mix(mix(c, c * u_paper, mask), dark, u_dark); }\n"
-	/* Liquid glass: the blurred page behind, bent towards the middle near the
-	 * rim as a thick lens would, lifted in saturation, tinted, and edged with
-	 * the light it catches from above. */
+	/* Liquid glass: the page behind, seen through a slab with a rounded bevel.
+	 * The bevel bends it as a lens does, most at the very edge, splitting the
+	 * colours a little; the tint thickens where what is behind would swallow the
+	 * text; and the light catches a hairline on two opposite shoulders. */
 	"vec4 glass(vec2 p, vec2 b, float r, vec4 tint, float opacity) {\n"
 	"  float d = box(p, b, r);\n"
 	"  vec2 q = abs(p) - b + r;\n"
 	"  vec2 n = sign(p) * (max(q.x, q.y) > 0.0 ? normalize(max(q, 0.0)) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0)));\n"
-	"  float lens = min(u_lens, min(b.x, b.y));\n"
-	"  float bend = clamp(1.0 + d / max(lens, 1.0), 0.0, 1.0); bend *= bend * bend;\n"
-	"  vec2 uv = gl_FragCoord.xy / u_screen, off = vec2(-n.x, n.y) * bend * lens * 1.6 / u_screen;\n"
-	"  vec3 c = vec3(texture(u_back, uv + off * 1.12).r, texture(u_back, uv + off).g, texture(u_back, uv + off * 0.88).b);\n"
-	"  c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.7);\n"
-	"  c = mix(clamp(c, 0.0, 1.0), tint.rgb, tint.a);\n"
-	"  float rim = clamp(1.0 + d / max(u_lens * 0.14, 1.0), 0.0, 1.0);\n"
-	"  float lit = abs(dot(n, normalize(vec2(-0.45, -0.9))));\n"
-	"  c += rim * (0.10 + 0.55 * lit * lit * lit) * (1.0 - 0.55 * u_dark) + bend * 0.05;\n"
+	"  float bevel = max(min(u_lens * 1.3, min(b.x, b.y)), 1.0);\n"
+	"  float t = 1.0 - clamp(-d / bevel, 0.0, 1.0);\n" /* 0 on the flat, 1 at the edge */
+	"  float bend = 1.0 - sqrt(max(1.0 - t * t, 0.0));\n" /* the slope of a round bevel */
+	"  vec2 uv = gl_FragCoord.xy / u_screen, off = vec2(-n.x, n.y) * bend * bevel * 1.5 / u_screen;\n"
+	"  vec3 c = vec3(texture(u_back, uv + off * 1.08).r, texture(u_back, uv + off).g, texture(u_back, uv + off * 0.92).b);\n"
+	"  float lum = dot(c, vec3(0.299, 0.587, 0.114));\n"
+	"  c = clamp(mix(vec3(lum), c, 1.8), 0.0, 1.0);\n" /* vibrancy */
+	"  float thick = tint.a;\n"
+	"  if (thick < 0.8) thick += 0.42 * mix((1.0 - lum) * (1.0 - lum), lum * lum, u_dark);\n"
+	"  c = mix(c, tint.rgb, thick);\n"
+	"  float lit = abs(dot(n, vec2(-0.55, -0.835)));\n" /* top left, and through to bottom right */
+	"  float edge = clamp(d + 1.8, 0.0, 1.0);\n"
+	"  float strength = mix(1.0, 0.42, u_dark);\n"
+	"  c += edge * (0.10 + 0.90 * lit * lit * lit) * strength;\n"
+	"  c += t * t * t * (0.04 + 0.16 * lit * lit) * strength;\n"
 	/* a hairline keeps the shape readable over a white page */
-	"  c -= (1.0 - u_dark) * rim * (1.0 - lit) * 0.16;\n"
+	"  c -= (1.0 - u_dark) * edge * (1.0 - lit) * 0.14;\n"
 	"  float a = clamp(0.5 - d, 0.0, 1.0) * opacity;\n"
 	"  return vec4(clamp(c, 0.0, 1.0), a); }\n"
 	/* ---- the looks other than glass ----
