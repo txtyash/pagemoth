@@ -2,7 +2,9 @@
 # Drives a real window from outside, with --command and --mcp.
 #   tests/remote.sh build/pagemoth
 set -eu
+cd "$(dirname "$0")/.."
 app=$PWD/$1
+export LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp:print_suppressions=0"
 out=$PWD/build/ui/remote
 python=$(command -v python3 || command -v python)
 rm -rf "$out"
