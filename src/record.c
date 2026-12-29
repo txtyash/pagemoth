@@ -3,7 +3,6 @@
  * did not see it (scripts/replay.sh). It stays on this machine. Each line is
  * written before the program acts on it. Passwords and keys are not written. */
 #include "pagemoth.h"
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,14 +13,9 @@
 static FILE *log_file;
 static double t0;
 
-static void put(const char *fmt, ...)
+static void line(const char *what)
 {
 	if (!log_file) return;
-	char what[PATH_CAP + 64];
-	va_list ap;
-	va_start(ap, fmt);
-	SDL_vsnprintf(what, sizeof what, fmt, ap);
-	va_end(ap);
 	fprintf(log_file, "at %.3f %s\n", app.now - t0, what);
 	fflush(log_file); /* a crash keeps what led to it */
 	if (ftell(log_file) > MOST) {
@@ -29,6 +23,13 @@ static void put(const char *fmt, ...)
 		rec_stop();
 	}
 }
+
+/* A macro, so that the compiler checks each format where it is written. */
+#define put(...) do { \
+	char what_[PATH_CAP + 64]; \
+	SDL_snprintf(what_, sizeof what_, __VA_ARGS__); \
+	line(what_); \
+} while (0)
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
