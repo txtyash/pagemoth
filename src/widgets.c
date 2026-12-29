@@ -5,9 +5,9 @@
 #include <math.h>
 #include <string.h>
 
-#define MAX_HOT 256
+#define MAX_HOT 384
 
-typedef struct { Rect r; Action fn; int arg; char name[24]; } Hot;
+typedef struct { Rect r; Action fn; int arg; char name[32]; } Hot;
 static Hot hot[MAX_HOT], pressed;
 static int nhot, first_hot; /* hot[first_hot..] are reachable: a sheet hides what is under it */
 static bool is_pressed;

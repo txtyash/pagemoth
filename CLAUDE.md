@@ -27,7 +27,7 @@ add any without being asked.
     src/edit.c      marks, notes, form fields, pages, saving the PDF
     src/pages.c     the sheet of page pictures
     src/synctex.c   between a PDF and its TeX source
-    src/toolbar.c   which buttons the bar holds
+    src/toolbar.c   which buttons the bar and the menu hold
     src/tutor.c     the steps of the tour
     src/dict.c      the built-in dictionary
     src/cheer.c     the celebration at the end of a book

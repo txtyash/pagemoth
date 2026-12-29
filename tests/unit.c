@@ -794,16 +794,33 @@ static void test_tour(void)
 		}
 	}
 	Bar b;
-	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 4);
-	bar_add(&b, tool_find("search"), 0);
-	bar_add(&b, tool_find("search"), 2); /* moves, never doubles */
 	char list[320];
+	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 2);
+	bar_add(&b, tool_find("search"), ZONE_START, 0);
+	bar_add(&b, tool_find("search"), ZONE_START, 1); /* moves, never doubles */
+	bar_add(&b, tool_find("open"), ZONE_MIDDLE, -1);
+	bar_add(&b, tool_find("print"), ZONE_END, 0);
 	bar_format(&b, list, sizeof list);
-	CHECK(!strcmp(list, "zoom-out,zoom,search,zoom-in,page"));
+	CHECK(!strcmp(list, "zoom,search|open|print,page"));
+	CHECK(bar_place(&b, tool_find("page")) == 1 && bar_place(&b, tool_find("open")) == 0 && bar_place(&b, tool_find("fit")) < 0);
+	Bar again;
+	char same[320];
+	CHECK(bar_parse(&again, list));
+	bar_format(&again, same, sizeof same);
+	CHECK(!strcmp(list, same));
+	/* a list from before there were pills: three zoom buttons become the one,
+	 * and the page number stays at the far end */
+	CHECK(bar_parse(&b, "zoom-out,zoom,zoom-in,page,open"));
+	bar_format(&b, list, sizeof list);
+	CHECK(!strcmp(list, "zoom,open||page"));
+	/* but not ones put apart, or written with pills */
+	CHECK(bar_parse(&b, "zoom-in,zoom,zoom-out") && b.n == 3);
+	CHECK(bar_parse(&b, "zoom-out,zoom,zoom-in||") && b.n == 3);
 	CHECK(!bar_parse(&b, "open, nonsense,open") && b.n == 1);
 	bar_remove(&b, tool_find("open"));
 	bar_format(&b, list, sizeof list);
 	CHECK(!strcmp(list, "none") && bar_parse(&b, list) && !b.n);
+	CHECK(bar_parse(&b, MENU_DEFAULT) && b.n == 10);
 	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
 	/* names from before still say what they meant */
 	CHECK(theme_find("gruvbox") == theme_find("gruvbox-dark") && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);

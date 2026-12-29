@@ -14,8 +14,10 @@ you are already looking, and all of it fades away again.
 - **Mouse and touch.** Every command has a button or is in the command list. On a
   touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the bar.
   Hover or tap the menu button for every button, and move the bar to any edge from there.
-- **Your own bar.** The pencil in the menu (or `gb`) makes the buttons wiggle: drag
-  them onto the bar, along it, and take them off with the minus.
+- **Your own bar and menu.** The pencil in the menu (or `gb`) opens a sheet of every
+  button: drag them to the left, middle or right of the bar, or into the menu, and
+  take them off with the minus. The zoom button shows its level, and minus and plus
+  when pointed at (or tapped).
 - **A tour.** `gh`, or Tour in the menu, teaches the keys by having you press them.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
   waits for them. Holding `j` glides at constant speed, touchpads follow your
@@ -232,8 +234,9 @@ There is no title bar. Drag the top edge of the window to move it, drag its edge
 resize, and use the buttons in the menu to minimize, maximize or close it. Set
 `titlebar = yes` to have the system's own back.
 
-The theme, the bar's place and its buttons, as chosen in the menu, are remembered, and
-then count over `theme`, `bar` and `buttons` in the config file. Resting the pointer on
+The theme, the bar's place and the buttons of the bar and menu, as chosen in the menu,
+are remembered, and then count over `theme`, `bar`, `buttons` and `menu` in the
+config file. Resting the pointer on
 the page number shows the pictures of the pages.
 
 Settings live in `~/.config/pagemoth/config`. `data/config.example` explains each one.

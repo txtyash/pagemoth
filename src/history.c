@@ -9,7 +9,7 @@ HistEntry *hist;
 int nhist, hist_win_w, hist_win_h;
 int hist_ui_bar = -1;
 char hist_ui_theme[24];
-char hist_ui_toolbar[320];
+char hist_ui_toolbar[320], hist_ui_menu[320];
 char hist_ui_style[24];
 char hist_ui_printer[128];
 static char printer_was[128];
@@ -18,7 +18,7 @@ int hist_ui_webster = -1;
 /* what the file said when last read or written: anything else was chosen here */
 static int bar_was = -1;
 static char theme_was[24];
-static char toolbar_was[320];
+static char toolbar_was[320], menu_was[320];
 static char style_was[24];
 static int sound_was = -1;
 static int webster_was = -1;
@@ -87,7 +87,7 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-typedef struct { int bar; char theme[24], toolbar[320], style[24]; int sound, webster; char printer[128]; } Choices;
+typedef struct { int bar; char theme[24], toolbar[320], menu[320], style[24]; int sound, webster; char printer[128]; } Choices;
 
 static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
@@ -98,6 +98,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 	while (read_line(f, &line, &lcap)) {
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
 		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
+		if (ui && !strncmp(line, "#menu ", 6)) { SDL_strlcpy(ui->menu, line + 6, sizeof ui->menu); continue; }
 		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); continue; }
 		if (ui && !strncmp(line, "#printer ", 9)) { SDL_strlcpy(ui->printer, line + 9, sizeof ui->printer); continue; }
 		if (ui && !strncmp(line, "#style ", 7)) { SDL_strlcpy(ui->style, line + 7, sizeof ui->style); continue; }
@@ -165,6 +166,8 @@ void hist_load(void)
 	SDL_strlcpy(theme_was, ui.theme, sizeof theme_was);
 	SDL_strlcpy(hist_ui_toolbar, ui.toolbar, sizeof hist_ui_toolbar);
 	SDL_strlcpy(toolbar_was, ui.toolbar, sizeof toolbar_was);
+	SDL_strlcpy(hist_ui_menu, ui.menu, sizeof hist_ui_menu);
+	SDL_strlcpy(menu_was, ui.menu, sizeof menu_was);
 	SDL_strlcpy(hist_ui_style, ui.style, sizeof hist_ui_style);
 	SDL_strlcpy(style_was, ui.style, sizeof style_was);
 	SDL_strlcpy(hist_ui_printer, ui.printer, sizeof hist_ui_printer);
@@ -245,6 +248,7 @@ static uint64_t ours(void)
 	h = fnv(h, &hist_ui_bar, sizeof hist_ui_bar);
 	h = fnv(h, hist_ui_theme, strlen(hist_ui_theme) + 1);
 	h = fnv(h, hist_ui_toolbar, strlen(hist_ui_toolbar) + 1);
+	h = fnv(h, hist_ui_menu, strlen(hist_ui_menu) + 1);
 	h = fnv(h, hist_ui_style, strlen(hist_ui_style) + 1);
 	h = fnv(h, &hist_ui_sound, sizeof hist_ui_sound);
 	h = fnv(h, &hist_ui_webster, sizeof hist_ui_webster);
@@ -271,6 +275,7 @@ void hist_save(void)
 	int n = load(&disk, NULL, NULL, &ui), cap = n;
 	/* A choice made here wins; otherwise keep what another window chose. */
 	if (hist_ui_bar != bar_was) ui.bar = bar_was = hist_ui_bar;
+	if (strcmp(hist_ui_menu, menu_was)) { SDL_strlcpy(ui.menu, hist_ui_menu, sizeof ui.menu); SDL_strlcpy(menu_was, hist_ui_menu, sizeof menu_was); }
 	if (strcmp(hist_ui_toolbar, toolbar_was)) { SDL_strlcpy(ui.toolbar, hist_ui_toolbar, sizeof ui.toolbar); SDL_strlcpy(toolbar_was, hist_ui_toolbar, sizeof toolbar_was); }
 	if (strcmp(hist_ui_style, style_was)) { SDL_strlcpy(ui.style, hist_ui_style, sizeof ui.style); SDL_strlcpy(style_was, hist_ui_style, sizeof style_was); }
 	if (hist_ui_sound != sound_was) ui.sound = sound_was = hist_ui_sound;
@@ -299,6 +304,7 @@ void hist_save(void)
 		if (ui.bar >= 0) fprintf(f, "#bar %d\n", ui.bar);
 		if (*ui.theme) fprintf(f, "#theme %s\n", ui.theme);
 		if (*ui.toolbar) fprintf(f, "#toolbar %s\n", ui.toolbar);
+		if (*ui.menu) fprintf(f, "#menu %s\n", ui.menu);
 		if (*ui.style) fprintf(f, "#style %s\n", ui.style);
 		if (*ui.printer) fprintf(f, "#printer %s\n", ui.printer);
 		if (ui.sound >= 0) fprintf(f, "#sound %d\n", ui.sound);

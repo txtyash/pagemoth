@@ -17,9 +17,28 @@ expect page 3
 press previous-page
 wait
 expect page 2
+# one zoom button: its level, and minus and plus once it is pointed at
+expect no-button zoom-in
+hover zoom
+sleep 300
+shot zoom.bmp
+press zoom-in
+wait
+press zoom-out
+wait
 press zoom-in
 wait
 press zoom
+wait
+leave
+sleep 300
+expect no-button zoom-in
+# a finger has no hover: a first tap opens it, without zooming
+tap-button zoom
+sleep 300
+shot tapped.bmp
+expect button zoom-in
+tap-button zoom-out
 wait
 press fit
 wait

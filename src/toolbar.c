@@ -37,49 +37,88 @@ int bar_index(const Bar *b, int tool)
 	return -1;
 }
 
+int bar_place(const Bar *b, int tool)
+{
+	int i = bar_index(b, tool), n = 0;
+	if (i < 0) return -1;
+	for (int j = 0; j < i; j++) n += b->zone[j] == b->zone[i];
+	return n;
+}
+
 void bar_remove(Bar *b, int tool)
 {
 	int i = bar_index(b, tool);
 	if (i < 0) return;
-	memmove(b->item + i, b->item + i + 1, (size_t)(--b->n - i) * sizeof *b->item);
+	size_t after = (size_t)(--b->n - i);
+	memmove(b->item + i, b->item + i + 1, after * sizeof *b->item);
+	memmove(b->zone + i, b->zone + i + 1, after);
 }
 
-void bar_add(Bar *b, int tool, int at)
+void bar_add(Bar *b, int tool, int zone, int at)
 {
-	if (tool < 0 || tool >= ntools) return;
+	if (tool < 0 || tool >= ntools || zone < 0 || zone >= ZONES) return;
 	bar_remove(b, tool);
 	if (b->n >= BAR_MAX) return;
-	at = at < 0 || at > b->n ? b->n : at;
-	memmove(b->item + at + 1, b->item + at, (size_t)(b->n++ - at) * sizeof *b->item);
-	b->item[at] = tool;
+	int i = 0;
+	while (i < b->n && b->zone[i] < zone) i++;
+	/* the page number is listed last in its pill: an added button goes before it */
+	int page = tool_find("page");
+	for (int k = 0; i < b->n && b->zone[i] == zone && (at < 0 ? tool == page || b->item[i] != page : k < at); k++) i++;
+	size_t after = (size_t)(b->n++ - i);
+	memmove(b->item + i + 1, b->item + i, after * sizeof *b->item);
+	memmove(b->zone + i + 1, b->zone + i, after);
+	b->item[i] = tool;
+	b->zone[i] = (unsigned char)zone;
 }
 
-/* "open,zoom-in,page"; "none" is an empty bar. Names that are not known, as
- * from a newer version, are passed over. */
+/* A list from before there were zones: minus, level and plus side by side are
+ * the one zoom button now, and the page number stays at the far end. */
+static void modernise(Bar *b)
+{
+	int out = tool_find("zoom-out"), level = tool_find("zoom"), in = tool_find("zoom-in"), page = tool_find("page");
+	int i = bar_index(b, level);
+	if (i > 0 && i + 1 < b->n && b->item[i - 1] == out && b->item[i + 1] == in) {
+		bar_remove(b, out);
+		bar_remove(b, in);
+	}
+	if (bar_index(b, page) >= 0) bar_add(b, page, ZONE_END, -1);
+}
+
+/* "open|zoom|page": the three zones, names separated by commas. Without a bar
+ * in it the list is one from before; "none" is an empty bar. Names that are not
+ * known, as from a newer version, are passed over. */
 bool bar_parse(Bar *b, const char *list)
 {
-	bool all = true;
+	bool all = true, zoned = strchr(list, '|') != NULL;
+	int zone = ZONE_START;
 	b->n = 0;
 	if (!strcmp(list, "none")) return true;
 	for (const char *p = list; *p;) {
 		p += strspn(p, ", \t");
-		size_t n = strcspn(p, ", \t");
+		if (*p == '|') { if (zone < ZONE_END) zone++; p++; continue; }
+		size_t n = strcspn(p, ",| \t");
 		if (!n) break;
 		char name[24] = {0};
 		memcpy(name, p, MIN(n, sizeof name - 1));
 		int t = n < sizeof name ? tool_find(name) : -1;
 		if (t < 0) all = false;
-		else if (bar_index(b, t) < 0) bar_add(b, t, -1);
+		else if (bar_index(b, t) < 0) bar_add(b, t, zone, -1);
 		p += n;
 	}
+	if (!zoned) modernise(b);
 	return all;
 }
 
 void bar_format(const Bar *b, char *out, size_t cap)
 {
 	SDL_strlcpy(out, b->n ? "" : "none", cap);
-	for (int i = 0; i < b->n; i++) {
-		if (i) SDL_strlcat(out, ",", cap);
-		SDL_strlcat(out, tools[b->item[i]].name, cap);
+	if (!b->n) return;
+	int i = 0;
+	for (int zone = 0; zone < ZONES; zone++) {
+		if (zone) SDL_strlcat(out, "|", cap);
+		for (int first = 1; i < b->n && b->zone[i] == zone; i++, first = 0) {
+			if (!first) SDL_strlcat(out, ",", cap);
+			SDL_strlcat(out, tools[b->item[i]].name, cap);
+		}
 	}
 }

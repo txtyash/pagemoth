@@ -155,6 +155,7 @@ typedef struct {
 	int style;    /* STYLE_GLASS and so on, or as last chosen */
 	bool sound;   /* of pages turning */
 	char *buttons; /* what the bar holds: tool names, comma separated */
+	char *menu;    /* and what the menu does */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
 } Config;
@@ -166,11 +167,16 @@ void config_load(const char *path); /* NULL for the default location */
 typedef struct { const char *name, *label, *command; int icon; } Tool;
 extern const Tool tools[];
 extern const int ntools;
-typedef struct { int n, item[BAR_MAX]; } Bar; /* indices into tools, left to right */
-#define BAR_DEFAULT "zoom-out,zoom,zoom-in,page"
+/* The bar has a pill at each end and one in the middle. */
+enum { ZONE_START, ZONE_MIDDLE, ZONE_END, ZONES };
+/* indices into tools, zone by zone and in order within each */
+typedef struct { int n, item[BAR_MAX]; unsigned char zone[BAR_MAX]; } Bar;
+#define BAR_DEFAULT "zoom||page"
+#define MENU_DEFAULT "open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen"
 int tool_find(const char *name);
 int bar_index(const Bar *b, int tool);      /* -1 when not on the bar */
-void bar_add(Bar *b, int tool, int at);     /* moves it when already there; at < 0 appends */
+int bar_place(const Bar *b, int tool);      /* how many come before it in its zone; -1 */
+void bar_add(Bar *b, int tool, int zone, int at); /* moves it when already there; at < 0: the end */
 void bar_remove(Bar *b, int tool);
 bool bar_parse(Bar *b, const char *list);   /* false when a name was not known */
 void bar_format(const Bar *b, char *out, size_t cap);
@@ -253,7 +259,7 @@ extern char hist_ui_style[24];
 extern int hist_ui_sound; /* -1 when never chosen */
 extern char hist_ui_printer[128]; /* "" until one is chosen */
 extern int hist_ui_webster; /* 0 when turned off in favour of the built-in one */
-extern char hist_ui_toolbar[320];
+extern char hist_ui_toolbar[320], hist_ui_menu[320];
 void hist_load(void);
 void hist_save(void); /* merges with what other windows saved */
 HistEntry *hist_find(const char *path);
@@ -522,6 +528,7 @@ typedef struct {
 	bool system_dark; int theme; /* THEME_* override */
 	int bar;              /* BAR_* */
 	Bar buttons;          /* what the bar holds */
+	Bar menu_buttons;     /* and the menu: all in one zone */
 	int tour;             /* 1 + the step of the tour shown; 0 when not on it */
 	int style;            /* STYLE_* */
 	float dark; /* animated 0..1 */
@@ -535,6 +542,7 @@ typedef struct {
 	char hover_uri[1024]; /* a copy: the page that owns the link may be evicted */
 	/* timers for things that fade */
 	double pill_until, tabs_until, toast_until, bar_until;
+	double zoom_until; /* a finger has the zoom button open */
 	bool touch_input;    /* the pointer last used was a finger */
 	char toast[256];
 	float mouse_x, mouse_y; bool mouse_in;
@@ -580,6 +588,7 @@ void app_refresh_theme(void);
 void app_set_theme(int theme); /* chosen by the reader: remembered */
 void app_set_bar(int bar);
 void app_set_buttons(const Bar *b); /* chosen by the reader: remembered */
+void app_set_menu(const Bar *b);
 void app_reset_buttons(void);       /* back to the config file's */
 bool app_theme_dark(void);
 void app_goto_page_number(int n);

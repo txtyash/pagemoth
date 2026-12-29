@@ -176,13 +176,28 @@ glide edit-toolbar
 down
 up
 sleep 1200
-drag-button add-search item-zoom-out
+drag-button add-search item-zoom
+sleep 900
+drag-button add-thumbnails zone-middle
+sleep 900
+drag-button add-print tray
 sleep 1200
 glide remove-search
 down
 up
 sleep 900
 glide edit-done
+down
+up
+sleep 500
+# one zoom button: minus and plus come out under the pointer
+glide zoom
+sleep 900
+glide zoom-in
+down
+up
+sleep 700
+glide zoom
 down
 up
 sleep 600

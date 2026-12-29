@@ -555,10 +555,17 @@ void app_set_buttons(const Bar *b)
 	bar_format(b, hist_ui_toolbar, sizeof hist_ui_toolbar);
 	app.dirty = true;
 }
+void app_set_menu(const Bar *b)
+{
+	app.menu_buttons = *b;
+	bar_format(b, hist_ui_menu, sizeof hist_ui_menu);
+	app.dirty = true;
+}
 void app_reset_buttons(void)
 {
 	bar_parse(&app.buttons, cfg.buttons ? cfg.buttons : BAR_DEFAULT);
-	hist_ui_toolbar[0] = 0; /* nothing chosen: the config file has the say */
+	bar_parse(&app.menu_buttons, cfg.menu ? cfg.menu : MENU_DEFAULT);
+	hist_ui_toolbar[0] = hist_ui_menu[0] = 0; /* nothing chosen: the config file has the say */
 	app.dirty = true;
 }
 void app_tour_step(int to)
@@ -574,6 +581,7 @@ static void c_edit_toolbar(int n, char c)
 {
 	APP;
 	if (app.mode == MODE_TOOLBAR) { set_mode(MODE_NORMAL); return; }
+	ui_menu_close();
 	set_mode(MODE_TOOLBAR);
 	ui_wiggle();
 }
@@ -1578,7 +1586,7 @@ const Command commands[] = {
 	{"theme-gruvbox", "Theme: Gruvbox", c_gruvbox, G_VIEW, true},
 	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
 	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
-	{"edit-toolbar", "Choose the buttons on the bar", c_edit_toolbar, G_VIEW, true},
+	{"edit-toolbar", "Choose the buttons on the bar and in the menu", c_edit_toolbar, G_VIEW, true},
 	{"style-glass", "Style: liquid glass", c_style_glass, G_VIEW, true},
 	{"style-ukiyo-e", "Style: ukiyo-e, a woodblock print", c_style_ukiyoe, G_VIEW, true},
 	{"style-book", "Style: a book on a desk", c_style_book, G_VIEW, true},
@@ -2407,7 +2415,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.zoom_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);

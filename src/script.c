@@ -11,6 +11,7 @@
  *   press BUTTON            click a button by name (open, search, tab-2, ...)
  *   move X Y | click X Y    fractions of the window
  *   hover NAME              move the mouse onto a button
+ *   tap-button NAME         a finger on the middle of one
  *   leave                   the mouse leaves the window
  *   resize W H              the window changes size
  *   wheel NOTCHES           the mouse wheel; negative is down
@@ -234,9 +235,9 @@ static void expect(char *args)
 	else if (!strcmp(what, "celebrating")) got = cheer_on();
 	else if (!strcmp(what, "webster")) got = ui_webster();
 	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
-	else if (!strcmp(what, "buttons")) {
+	else if (!strcmp(what, "buttons") || !strcmp(what, "menu-buttons")) {
 		char list[320];
-		bar_format(&app.buttons, list, sizeof list);
+		bar_format(*what == 'b' ? &app.buttons : &app.menu_buttons, list, sizeof list);
 		if (strcmp(value, list)) fail("buttons are", list);
 		return;
 	}
@@ -285,6 +286,14 @@ static void run(char *s)
 	} else if (!strcmp(s, "press")) {
 		Rect r;
 		if (w_find(args, &r)) click((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2); else fail("no button", args);
+	} else if (!strcmp(s, "tap-button")) {
+		Rect r;
+		if (w_find(args, &r)) {
+			float x = (r.x0 + r.x1) / 2, y = (r.y0 + r.y1) / 2;
+			mouse(SDL_EVENT_MOUSE_MOTION, x, y, true);
+			mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, true);
+			mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y, true);
+		} else fail("no button", args);
 	} else if (!strcmp(s, "hover")) {
 		Rect r;
 		if (w_find(args, &r)) mouse(SDL_EVENT_MOUSE_MOTION, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, false); else fail("no button", args);

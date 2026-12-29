@@ -135,6 +135,12 @@ static bool set(const char *k, char *v)
 		free(cfg.buttons); cfg.buttons = xstrdup(v);
 		return true;
 	}
+	if (!strcmp(k, "menu")) {
+		Bar b;
+		if (!bar_parse(&b, v)) return false;
+		free(cfg.menu); cfg.menu = xstrdup(v);
+		return true;
+	}
 	if (!strcmp(k, "editor")) { free(cfg.editor); cfg.editor = *v ? xstrdup(v) : NULL; return true; }
 	if (!strcmp(k, "scroll_speed")) return to_float(v, .1f, 10, &cfg.scroll_speed);
 	if (!strcmp(k, "ui_scale")) return to_float(v, .5f, 4, &cfg.ui_scale);
@@ -156,7 +162,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "remote-control", "celebrations", "sound", "style", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "remote-control", "celebrations", "sound", "style", "editor", "buttons", "menu", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

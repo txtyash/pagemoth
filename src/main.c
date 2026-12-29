@@ -194,6 +194,7 @@ int main(int argc, char **argv)
 	if (hist_ui_sound >= 0) cfg.sound = hist_ui_sound;
 	app.bar = hist_ui_bar >= 0 ? hist_ui_bar : cfg.bar;
 	bar_parse(&app.buttons, *hist_ui_toolbar ? hist_ui_toolbar : cfg.buttons ? cfg.buttons : BAR_DEFAULT);
+	bar_parse(&app.menu_buttons, *hist_ui_menu ? hist_ui_menu : cfg.menu ? cfg.menu : MENU_DEFAULT);
 	if (!work_init()) fail("cannot start MuPDF (library version mismatch?)");
 	if (cfg.ocr) doc_recognise(true);
 	for (int i = 0; i < nfiles; i++) app_open(files[i], false); /* loading overlaps window creation */

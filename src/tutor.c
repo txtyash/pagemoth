@@ -19,7 +19,7 @@ const TourStep tour[] = {
 	{"See the pages", "T shows every page as a picture. Resting the pointer on the page number does too.",
 		"thumbnails", false},
 	{"Every command by name", "Press : and start typing. Anything the app can do is listed there.", "commands", false},
-	{"Your own bar", "Press gb, or the pencil in the menu, to choose which buttons the bar holds.", "edit-toolbar", false},
+	{"Your own bar", "Press gb, or the pencil in the menu, to choose the buttons of the bar and the menu.", "edit-toolbar", false},
 	{"That is the tour", "F1 or g? shows every key. gh brings this tour back.", "", false},
 };
 const int ntour = COUNT(tour);

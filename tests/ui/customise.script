@@ -1,72 +1,132 @@
-# The pencil in the menu: buttons dance, are dragged onto the bar, and taken off
-# with their minus. The keys do the same.
+# The pencil in the menu: a sheet of every button, dragged to any of the bar's
+# three pills or into the menu, and taken off with their minus. The keys do the same.
 #window 900 700
 #open docs/book.pdf
 wait
-expect buttons zoom-out,zoom,zoom-in,page
+expect buttons zoom||page
 press menu
 wait
 press edit-toolbar
 sleep 500
 expect mode toolbar
 shot editing.bmp
-# drag from the menu, to before the first button
-drag-button add-search item-zoom-out
+# from the sheet to each pill: before what it lands on, or into an empty one
+drag-button add-search item-zoom
 sleep 200
-expect buttons search,zoom-out,zoom,zoom-in,page
-# a tap adds at the end, another takes it off
+expect buttons search,zoom||page
+drag-button add-contents zone-middle
+sleep 200
+expect buttons search,zoom|contents|page
+drag-button add-print zone-end
+sleep 200
+expect buttons search,zoom|contents|print,page
+# between pills
+drag-button item-search zone-end
+sleep 200
+expect buttons zoom|contents|search,print,page
+# page pictures, carried with the bar drawn under them at every step
+hover add-thumbnails
+down
+move .3 .5
+sleep 100
+move .15 .96
+sleep 100
+move .5 .96
+sleep 100
+move .85 .96
+sleep 100
+hover zone-middle
+sleep 100
+up
+sleep 200
+expect buttons zoom|contents,thumbnails|search,print,page
+# a tap adds to the first pill, another takes it off
 press add-open
 sleep 200
-expect buttons search,zoom-out,zoom,zoom-in,page,open
+expect buttons zoom,open|contents,thumbnails|search,print,page
 press add-open
 sleep 200
-# the minus sign
-press remove-zoom
+# the minus sign, and dropping a button back on the sheet
+press remove-print
 sleep 200
-expect buttons search,zoom-out,zoom-in,page
-# rearranged by dragging along the bar
-drag-button item-zoom-in item-search
+expect buttons zoom|contents,thumbnails|search,page
+drag-button item-search add-open
 sleep 200
-expect buttons zoom-in,search,zoom-out,page
+expect buttons zoom|contents,thumbnails|page
+shot three.bmp
+# the menu: in from the sheet, out by its minus, and reordered
+press menu-remove-fullscreen
+sleep 200
+expect menu-buttons open,contents,search,back,more,previous-page,next-page,fit,theme||
+drag-button add-rotate menu-item-open
+sleep 200
+expect menu-buttons rotate,open,contents,search,back,more,previous-page,next-page,fit,theme||
+drag-button menu-item-theme menu-item-open
+sleep 200
+expect menu-buttons rotate,theme,open,contents,search,back,more,previous-page,next-page,fit||
+# from the bar into the menu, and back out of it onto the bar
+drag-button item-thumbnails tray
+sleep 200
+expect buttons zoom|contents|page
+drag-button menu-item-rotate zone-end
+sleep 200
+expect buttons zoom|contents|rotate,page
 press edit-done
 wait
 expect mode normal
-expect button search
-expect no-button zoom
-shot custom.bmp
-press search
+move .5 .97
+sleep 400
+expect button contents
+expect button rotate
+press menu
 wait
-expect mode search
+expect button thumbnails
+expect no-button fullscreen
+shot menu.bmp
 key Escape
 wait
-# by keys: gb, the second tool (contents), Enter, then Escape
+# by keys: gb, the second tool (contents), m puts it out of the menu
 key g
 key b
 sleep 200
 expect mode toolbar
+press edit-reset
+sleep 200
+expect buttons zoom||page
+expect menu-buttons open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen||
+press add-open
+sleep 100
+press add-open
+sleep 100
 key l
 key Return
 sleep 200
-expect buttons zoom-in,search,zoom-out,page,contents
-# one press, one place, stepping over the page number
+expect buttons zoom,contents||page
+key m
+sleep 200
+expect menu-buttons open,search,back,more,previous-page,next-page,fit,theme,fullscreen||
+# one press, one place, on into the next pill
 key S-H
 sleep 200
-expect buttons zoom-in,search,contents,zoom-out,page
-key S-H
+expect buttons contents,zoom||page
+key S-L
 sleep 200
-expect buttons zoom-in,contents,search,zoom-out,page
-# only a plain r resets, and there is a button for it too
+key S-L
+sleep 200
+expect buttons zoom|contents|page
+key 3
+sleep 200
+expect buttons zoom||contents,page
+key 1
+sleep 200
+expect buttons zoom,contents||page
+# only a plain r resets
 key S-R
 sleep 200
-expect buttons zoom-in,contents,search,zoom-out,page
+expect buttons zoom,contents||page
 key r
 sleep 200
-expect buttons zoom-out,zoom,zoom-in,page
-press add-open
-sleep 200
-press edit-reset
-sleep 200
-expect buttons zoom-out,zoom,zoom-in,page
+expect buttons zoom||page
 # a modifier alone does not leave
 key Left Ctrl
 wait
