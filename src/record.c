@@ -16,12 +16,12 @@ static double t0;
 static void put(const char *fmt, ...)
 {
 	if (!log_file) return;
+	char what[PATH_CAP + 64];
 	va_list ap;
 	va_start(ap, fmt);
-	fprintf(log_file, "at %.3f ", app.now - t0);
-	vfprintf(log_file, fmt, ap);
+	SDL_vsnprintf(what, sizeof what, fmt, ap);
 	va_end(ap);
-	fputc('\n', log_file);
+	fprintf(log_file, "at %.3f %s\n", app.now - t0, what);
 	fflush(log_file); /* a crash keeps what led to it */
 	if (ftell(log_file) > MOST) {
 		fputs("# too long: no more is recorded\n", log_file);
