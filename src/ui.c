@@ -842,7 +842,7 @@ static void centered(const char *s, int font, float size, float y, Color c)
 static void act_project(int unused)
 {
 	(void)unused;
-	if (!SDL_OpenURL(PROJECT_URL)) app_toast("Could not open %s", PROJECT_URL);
+	if (!script_open_url(PROJECT_URL)) app_toast("Could not open %s", PROJECT_URL);
 	else app_toast("Opened %s", PROJECT_URL);
 }
 

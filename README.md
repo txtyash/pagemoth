@@ -241,7 +241,8 @@ down as it happens, on your machine, in `~/.local/state/pagemoth/replay-*.script
 the last five runs are kept. After a crash, `scripts/replay.sh FILE.script` plays it
 again on copies of the documents, with nothing printed, opened elsewhere or sent.
 Passwords and keys are not written, but searches and other typed text are, so read a
-recording before you send it to anyone. Pinching with two fingers is not recorded.
+recording before you send it to anyone. Pinching with two fingers is not recorded, and a
+locked PDF's password is not either, so a replay stops at its prompt.
 
 `scripts/corpus.sh FOLDER` opens every document in a folder in a real window and lists
 those that crash it, stall it or will not open. Both scripts need a source checkout

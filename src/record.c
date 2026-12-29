@@ -78,6 +78,7 @@ void rec_start(void)
 	bar_format(&app.menu_buttons, list, sizeof list);
 	put("setup menu %s", list);
 	for (int i = 0; i < app.ndocs; i++) rec_open(app.docs[i]->path);
+	if (app.ndocs > 1) put("setup tab %d", app.cur); /* the one shown */
 }
 
 void rec_stop(void)
@@ -136,6 +137,5 @@ void rec_event(const SDL_Event *e)
 	case SDL_EVENT_MOUSE_WHEEL: put("wheel %.3f %.3f %d", e->wheel.x, e->wheel.y, mod); break;
 	case SDL_EVENT_WINDOW_MOUSE_LEAVE: put("leave"); break;
 	case SDL_EVENT_WINDOW_RESIZED: put("resize %d %d", (int)e->window.data1, (int)e->window.data2); break;
-	case SDL_EVENT_DROP_FILE: if (e->drop.data) rec_open(e->drop.data); break;
 	}
 }

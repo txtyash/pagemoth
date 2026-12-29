@@ -24,16 +24,23 @@ done
 # each document is copied, and the recording told to open the copy
 n=0
 : >"$work/replay.script"
+: >"$work/copies"
 while IFS= read -r line || [ -n "$line" ]; do
 	case $line in
 	"at "*" open "*)
 		at=${line%% open *}
 		path=${line#* open }
 		if [ -f "$path" ]; then
-			n=$((n + 1))
-			mkdir -p "$work/docs/$n"
-			cp "$path" "$work/docs/$n/"
-			line="$at open $work/docs/$n/$(basename "$path")"
+			# one copy to a document: opened again, it is the same one
+			copy=$(awk -F '\t' -v p="$path" '$1 == p { print $2; exit }' "$work/copies")
+			if [ -z "$copy" ]; then
+				n=$((n + 1))
+				mkdir -p "$work/docs/$n"
+				cp "$path" "$work/docs/$n/"
+				copy="$work/docs/$n/$(basename "$path")"
+				printf '%s\t%s\n' "$path" "$copy" >>"$work/copies"
+			fi
+			line="$at open $copy"
 		else
 			echo "replay: $path is not here; put it there to play this faithfully" >&2
 			line="# missing: $path"
@@ -47,7 +54,7 @@ done <"$1"
 config=${XDG_CONFIG_HOME:-$HOME/.config}/pagemoth/config
 if [ -f "$config" ]; then
 	mkdir -p "$work/home/config/pagemoth"
-	grep -v -E '^[[:space:]]*(record-input|remote-control|editor)[[:space:]]*=' "$config" >"$work/home/config/pagemoth/config" || true
+	grep -v -E '^[[:space:]]*(record-input|remote-control|editor|search_dir)[[:space:]]*=' "$config" >"$work/home/config/pagemoth/config" || true
 fi
 
 export HOME="$work/home" XDG_STATE_HOME="$work/home/state" XDG_CONFIG_HOME="$work/home/config"

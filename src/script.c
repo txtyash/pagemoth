@@ -45,6 +45,9 @@ static struct { SDL_Event e[8]; int n, next; } queue;
 #define RECORD_FPS 20 /* a third of the frames drawn: evenly spaced, small files */
 static FILE *film;
 static char pending[PATH_CAP + 64]; /* a recorded line whose time has not come */
+/* Playing a recording: only its own lines open documents, so that nothing typed
+ * or clicked again can reach the reader's own files, and nothing leaves. */
+static bool recorded, opening_recorded, lingered;
 static double leave_at; /* quit then, whatever is still going on */
 static double film_next; /* script time of the next frame to keep */
 static struct { float x0, y0, x1, y1; double t0, secs; bool on; } glide;
@@ -56,6 +59,8 @@ bool script_open(const char *path)
 }
 
 bool script_active(void) { return script != NULL; }
+bool script_may_open(void) { return !recorded || opening_recorded; }
+bool script_open_url(const char *url) { return recorded || SDL_OpenURL(url); }
 int script_failures(void) { return failures; }
 
 static void fail(const char *what, const char *detail)
@@ -338,7 +343,9 @@ static void replay(char *what)
 		}
 		placed = false;
 		if (app.mode == MODE_FINDER) app_cancel_mode();
+		opening_recorded = true;
 		app_open(args, true);
+		opening_recorded = false;
 	} else if (!strcmp(what, "resize")) {
 		if (sscanf(args, "%d %d", &a, &b) == 2) SDL_SetWindowSize(app.win, a, b);
 	} else if (!strcmp(what, "setup")) {
@@ -346,6 +353,7 @@ static void replay(char *what)
 		if (*value) *value++ = 0;
 		if (!strcmp(args, "theme") && theme_find(value) >= 0) { app.theme = theme_find(value); app_refresh_theme(); }
 		else if (!strcmp(args, "style") && style_find(value) >= 0) app.style = style_find(value);
+		else if (!strcmp(args, "tab")) app_focus(CLAMP(atoi(value), 0, MAX(app.ndocs - 1, 0)));
 		else if (!strcmp(args, "bar")) app.bar = CLAMP(atoi(value), 0, 3);
 		else if (!strcmp(args, "sound")) cfg.sound = atoi(value) != 0;
 		else if (!strcmp(args, "buttons")) bar_parse(&app.buttons, value);
@@ -481,11 +489,16 @@ double script_clock(void) { return vclock; }
 static bool take_line(void)
 {
 	char line[PATH_CAP + 64];
-	if (!fgets(line, sizeof line, script)) { fclose(script); script = NULL; app.quit = true; return false; }
+	if (!fgets(line, sizeof line, script)) {
+		/* what the last thing recorded sets off may be what crashes: let it */
+		if (recorded && !lingered) { lingered = true; resume = app.now + 3; return false; }
+		fclose(script); script = NULL; app.quit = true;
+		return false;
+	}
 	line_no++;
 	line[strcspn(line, "\r\n")] = 0;
 	char *s = line + strspn(line, " \t");
-	if (!strncmp(s, "at ", 3)) { SDL_strlcpy(pending, s + 3, sizeof pending); return true; }
+	if (!strncmp(s, "at ", 3)) { SDL_strlcpy(pending, s + 3, sizeof pending); recorded = true; return true; }
 	if (*s && *s != '#') run(s);
 	return false;
 }
@@ -526,7 +539,7 @@ void script_step(bool busy)
 	if (leave_at && vclock >= leave_at) { fclose(script); script = NULL; app.quit = true; return; }
 	if (app.now < resume) return;
 	static bool replaying;
-	if (replaying) { take_line(); return; }
+	if (replaying) { replaying = take_line(); return; }
 	/* a few quiet frames: events handled, workers idle, fades finished */
 	settled = (!busy || cheer_on() || book_turning()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations and turning leaves are looked at as they go */
 	if (settled < 4) return;

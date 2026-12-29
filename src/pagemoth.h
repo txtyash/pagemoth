@@ -530,6 +530,8 @@ bool sel_motion(Doc *d, TextPos *p, char motion, int count);
 /* ---- script.c: driving the program for tests and screenshots ---- */
 bool script_open(const char *path);
 bool script_active(void);
+bool script_may_open(void); /* false while a recording's input is played */
+bool script_open_url(const char *url);
 double script_clock(void); /* replaces the wall clock while a script runs */
 void script_step(bool busy);
 void script_frame(void);

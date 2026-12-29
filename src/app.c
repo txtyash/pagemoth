@@ -269,6 +269,8 @@ void app_open(const char *arg, bool focus)
 	bool dir = false;
 	if (!plat_realpath(expanded, path) || !plat_stat(path, NULL, NULL, &dir)) { app_toast("No such file: %s", expanded); return; }
 	if (dir) { app_toast("%s is a folder", path_base(path)); return; }
+	if (!script_may_open()) return;
+	rec_open(path);
 	for (int i = 0; i < app.ndocs; i++)
 		if (!strcmp(app.docs[i]->path, path)) { if (focus) app_focus(i); return; }
 	Doc *d = doc_open(path, NULL, NULL);
@@ -754,7 +756,7 @@ static void c_wiktionary(int n, char c)
 	}
 	url[at] = 0;
 	if (script_active()) app_toast("%s", url); /* a test opens no browser */
-	else if (!SDL_OpenURL(url)) app_toast("Could not open the browser");
+	else if (!script_open_url(url)) app_toast("Could not open the browser");
 }
 static void c_copy(int n, char c)
 {
@@ -1867,7 +1869,7 @@ static void follow(Doc *d, const Link *l, int on)
 	if (!l->uri) return;
 	/* A PDF must not be able to launch anything but a browser or mail program. */
 	if (!SDL_strncasecmp(l->uri, "https://", 8) || !SDL_strncasecmp(l->uri, "http://", 7) || !SDL_strncasecmp(l->uri, "mailto:", 7)) {
-		if (!SDL_OpenURL(l->uri)) app_toast("Could not open the link");
+		if (!script_open_url(l->uri)) app_toast("Could not open the link");
 	} else {
 		app_toast("Blocked link: %s", l->uri);
 	}

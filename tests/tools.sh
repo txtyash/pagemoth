@@ -63,6 +63,21 @@ cp "$record" "$out/again.script"
 printf 'wait\nexpect tabs 1\nexpect page 12\nexpect mode normal\nquit\n' >>"$out/again.script"
 "$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "the replay failed"
 
+# --- started with nothing, the finder's choice is recorded too, and a replay
+# opens nothing the recording does not say: not what is typed there again
+rm "$record"
+printf 'wait\ntext %s\nwait\nkey Return\nwait\nexpect tabs 1\nquit\n' "$out/docs/notes.pdf" >"$out/pick.script"
+(
+	export HOME="$out/home" XDG_STATE_HOME="$out/home/state" XDG_CONFIG_HOME="$out/home/config"
+	cd "$out"
+	eval "$wrap \"\$app\" --script pick.script"
+) >"$out/log" 2>&1 || fail "picking in the finder failed"
+record=$(ls "$out"/home/state/pagemoth/replay-*.script)
+grep -q ' open .*notes.pdf' "$record" || fail "what the finder opened is not in the recording"
+grep -v ' open ' "$record" >"$out/again.script"
+printf 'wait\nexpect tabs 0\nquit\n' >>"$out/again.script"
+"$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "a replay opened a file of the reader's own"
+
 # --- a folder of documents: the unreadable one is named, the rest pass
 mkdir "$out/folder"
 cp "$out/docs/book.pdf" "$out/docs/greedy.pdf" "$out/docs/broken.pdf" "$out/folder/"
