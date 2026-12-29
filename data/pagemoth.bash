@@ -6,7 +6,7 @@ _pagemoth() {
 		-p|--page|--forward) return ;;
 	esac
 	if [[ $cur == -* ]]; then
-		mapfile -t COMPREPLY < <(compgen -W "--page --windows --forward --foreground --config --theme --help --version" -- "$cur")
+		mapfile -t COMPREPLY < <(compgen -W "--page --windows --forward --foreground --remote --command --mcp --config --theme --help --version" -- "$cur")
 		return
 	fi
 	compopt -o filenames

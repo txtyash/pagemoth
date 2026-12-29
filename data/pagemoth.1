@@ -25,6 +25,20 @@ Open one window per file instead of tabs.
 \fB\-f\fR, \fB\-\-foreground\fR
 Stay attached to the terminal.
 .TP
+\fB\-\-remote\fR
+Let \fB\-\-command\fR and \fB\-\-mcp\fR drive this window, over a socket on this
+computer that only you can use (also \fIremote\-control\fR in the config file).
+.TP
+\fB\-\-command\fR \fIC\fR
+Send \fIC\fR to that window, print its answer as JSON, and exit. \fIC\fR is
+\fBstate\fR, \fBtext\fR, \fBopen\fR \fIFILE\fR, \fBgoto\fR \fIN\fR, \fBselect\fR \fIWORDS\fR, or a
+command of the \fB:\fR box, except those that change files, print or send words
+away.
+.TP
+\fB\-\-mcp\fR
+Serve the window as tools of the Model Context Protocol on standard input and
+output, for an assistant such as Claude.
+.TP
 \fB\-c\fR, \fB\-\-config\fR \fIFILE\fR
 Use another configuration file.
 .TP

@@ -3,6 +3,9 @@ _arguments \
 	'(-p --page)'{-p,--page}'[start at this page]:page:' \
 	'(-w --windows)'{-w,--windows}'[one window per file]' \
 	'(-f --foreground)'{-f,--foreground}'[stay attached to the terminal]' \
+	'--remote[let --command and --mcp drive this window]' \
+	'*--command[send a command to a listening window]:command:' \
+	'--mcp[serve a listening window as MCP tools]' \
 	'(-c --config)'{-c,--config}'[use another config file]:config:_files' \
 	'--forward[show where a TeX source line is]:line\:file:' \
 	'--theme[colour theme]:theme:(auto light dark solarized solarized-light solarized-dark gruvbox gruvbox-light gruvbox-dark kanagawa kanagawa-light kanagawa-dark rose-pine rose-pine-light rose-pine-dark)' \

@@ -1,0 +1,80 @@
+#!/bin/sh
+# Drives a real window from outside, with --command and --mcp.
+#   tests/remote.sh build/pagemoth
+set -eu
+app=$PWD/$1
+out=$PWD/build/ui/remote
+python=$(command -v python3 || command -v python)
+rm -rf "$out"
+mkdir -p "$out/home"
+"$python" -I tests/ui/make_pdf.py "$out/docs"
+wrap=""
+case $(uname -s) in
+Linux)
+	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || wrap="xvfb-run -a -s '-screen 0 1280x800x24'"
+	export LIBGL_ALWAYS_SOFTWARE=1
+	;;
+esac
+export HOME="$out/home" XDG_STATE_HOME="$out/home/state" XDG_CONFIG_HOME="$out/home/config"
+# a socket's path must be short
+sockets=$(mktemp -d)
+export PAGEMOTH_SOCKET="$sockets/s"
+case $(uname -s) in
+MINGW* | MSYS*)
+	export HOME="$(cygpath -m "$HOME")" XDG_STATE_HOME="$(cygpath -m "$XDG_STATE_HOME")" XDG_CONFIG_HOME="$(cygpath -m "$XDG_CONFIG_HOME")"
+	export USERPROFILE="$HOME" APPDATA="$XDG_CONFIG_HOME" LOCALAPPDATA="$XDG_STATE_HOME"
+	export PAGEMOTH_SOCKET="$(cygpath -m "$PAGEMOTH_SOCKET")"
+	;;
+esac
+cd "$out"
+
+fail() {
+	echo "FAIL remote: $1"
+	sed 's/^/     /' log 2>/dev/null || true
+	"$app" --command quit >/dev/null 2>&1 || true
+	exit 1
+}
+# send REQUEST PATTERN: the answer must hold the pattern; asked again while the window reads
+send() {
+	for _ in $(seq 1 100); do
+		reply=$("$app" --command "$1" 2>&1) || true
+		case $reply in *"not ready"* | *'"state":"opening"'*) sleep 0.1 ;; *) break ;; esac
+	done
+	case $reply in *$2*) ;; *) fail "$1 answered: $reply" ;; esac
+}
+
+"$app" --command state >/dev/null 2>&1 && fail "answered with no window"
+eval "$wrap \"\$app\" --foreground --remote docs/book.pdf" >log 2>&1 &
+window=$!
+for _ in $(seq 1 100); do
+	"$app" --command state >/dev/null 2>&1 && break
+	sleep 0.2
+done
+
+send state '"ok":true'
+send state '"page":1,'
+send "goto 3" '"page":3,'
+send "goto 999999" 'no such page'
+send next-page '"page":4,'
+send "goto 1" '"page":1,'
+send text 'Chapter 1'
+send "select scheduler" '"selection":"scheduler"'
+send "select scheduleq" 'not found'
+send clear '"ok":true'
+send delete-page 'person at the window'
+send print 'person at the window'
+send frobnicate 'no such command'
+send "open $out/docs/missing.pdf" 'no such file'
+
+reply=$(printf '%s\n' \
+	'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+	'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+	'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"go_to_page","arguments":{"page":2}}}' \
+	'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_page","arguments":{}}}' | "$app" --mcp)
+case $reply in *'"id":2'*'page'*':2,'*'"id":3'*'Chapter 2'*) ;; *) fail "--mcp answered: $reply" ;; esac
+
+send quit '"ok":true'
+wait "$window" || fail "the window ended badly"
+[ ! -e "$PAGEMOTH_SOCKET" ] || fail "the socket was left behind"
+rm -rf "$sockets"
+echo "ok   remote"

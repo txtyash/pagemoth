@@ -21,6 +21,11 @@ toolbar = auto
 # selected are then sent to dictionaryapi.com. The key is not kept in this file.
 dictionary = yes
 
+# Let "pagemoth --command" and "pagemoth --mcp" drive the window: open files, go
+# to pages, select words and read them. Only programs running as you can, over a
+# socket on this computer. The same as starting with --remote.
+remote-control = no
+
 # How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an
 # open book on a desk). The menu's choice is remembered and wins.
 style = glass

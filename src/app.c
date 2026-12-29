@@ -2164,8 +2164,38 @@ static void wheel(const SDL_MouseWheelEvent *w)
 
 /* ---- events ---- */
 
+/* A request from outside is waiting on a connection: it is answered here, by
+ * the thread that owns what it asks about. */
+typedef struct { intptr_t conn; char line[]; } Request;
+static Uint32 request_event;
+
+static void got_request(intptr_t conn, const char *line)
+{
+	size_t n = strlen(line) + 1;
+	Request *r = xrealloc(NULL, sizeof *r + n);
+	r->conn = conn;
+	memcpy(r->line, line, n);
+	SDL_Event e = {.user = {.type = request_event, .data1 = r}};
+	if (!SDL_PushEvent(&e)) { plat_reply(conn, NULL); free(r); }
+}
+
+void app_listen(void)
+{
+	/* the first id there is to be had is SDL_EVENT_USER, which wakes us for other things */
+	request_event = SDL_RegisterEvents(2) + 1;
+	if (!plat_serve(got_request)) app_toast("Remote control: another window has it, or it cannot start");
+}
+
 void app_event(const SDL_Event *e)
 {
+	if (request_event && e->type == request_event) {
+		Request *r = e->user.data1;
+		char *reply = remote_answer(main_ctx, r->line);
+		plat_reply(r->conn, reply);
+		free(reply);
+		free(r);
+		return;
+	}
 	float k = (float)app.density;
 	switch (e->type) {
 	case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: app.quit = true; break;

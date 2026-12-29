@@ -75,7 +75,7 @@ ifeq ($(OS),Windows_NT)
 RES = $(BUILD)/pagemoth.res.o
 # A self-contained GUI executable: no console window, no MinGW DLLs.
 APP_LDFLAGS = -mwindows -static
-ALL_LIBS += -lstdc++ -lcomdlg32 -lgdi32
+ALL_LIBS += -lstdc++ -lcomdlg32 -lgdi32 -lws2_32
 $(RES): data/windows/pagemoth.rc data/windows/pagemoth.manifest data/windows/pagemoth.ico VERSION
 	@mkdir -p $(BUILD)
 	windres -I data/windows -DVER_MAJOR=$(word 1,$(subst ., ,$(VERSION))) \
@@ -102,6 +102,7 @@ check: $(BUILD)/unit$(EXE)
 # Drives the real program on a virtual display; see tests/ui/run.sh.
 check-ui: $(BUILD)/pagemoth$(EXE)
 	tests/ui/run.sh $(BUILD)/pagemoth$(EXE)
+	tests/remote.sh $(BUILD)/pagemoth$(EXE)
 
 # libFuzzer over everything that parses text we did not write. Needs clang.
 FUZZ_SECONDS ?= 60
