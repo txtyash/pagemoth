@@ -996,7 +996,7 @@ static int send_job(void *unused)
 	job.gone = false;
 	if (!job.ok && *job.printer) { /* asked here: listing printers can be slow too */
 		char names[PRINTERS][128], fallback[128];
-		int found = plat_printers(names, fallback, sizeof fallback);
+		int found = plat_printers(names, fallback, sizeof fallback, 10);
 		job.gone = found >= 0;
 		for (int i = 0; i < found; i++) if (!strcmp(names[i], job.printer)) job.gone = false;
 	}
@@ -1075,8 +1075,8 @@ static void c_printer(int n, char c)
 	APP;
 	if (plat_has_print_dialog()) { app_toast("The printer is chosen in the print dialog"); return; }
 	char names[PRINTERS][128], fallback[128];
-	int found = plat_printers(names, fallback, sizeof fallback);
-	if (found <= 0) { app_toast(found ? "The print server did not answer" : "No printers are set up (lpstat -e lists none)"); return; }
+	int found = plat_printers(names, fallback, sizeof fallback, 4); /* the window waits for this */
+	if (found <= 0) { app_toast(found == -2 ? "CUPS is not installed (no lpstat)" : found ? "The print server did not answer" : "No printers are set up (lpstat -e lists none)"); return; }
 	asked_for.doc = cur_doc();
 	choose_printer(names, found, false);
 }
@@ -1099,7 +1099,7 @@ static void c_print(int n, char c)
 	if (d->password) { app_toast("A password-protected PDF cannot be printed here"); return; } /* lp cannot open it */
 	/* the one chosen before, else the system's default, else the only one */
 	char names[PRINTERS][128], fallback[128];
-	int found = plat_printers(names, fallback, sizeof fallback);
+	int found = plat_printers(names, fallback, sizeof fallback, 4); /* the window waits for this */
 	*printer = 0;
 	for (int i = 0; i < found; i++) if (!strcmp(names[i], hist_ui_printer)) SDL_strlcpy(printer, hist_ui_printer, sizeof printer);
 	if (!*printer && found < 0) SDL_strlcpy(printer, hist_ui_printer, sizeof printer); /* no list to check it against */

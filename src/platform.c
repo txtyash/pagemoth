@@ -194,7 +194,7 @@ bool plat_replaces_open_files(void) { return false; }
 bool plat_has_print_dialog(void) { return true; }
 
 void plat_print_stop(void) {}
-int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap) { (void)names; (void)cap; *fallback = 0; return 0; }
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap, int seconds) { (void)names; (void)cap; (void)seconds; *fallback = 0; return 0; }
 
 bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap)
 {
@@ -464,6 +464,8 @@ static int cups(const char *const *args, char *out, size_t cap, int seconds)
 			n += keep;
 		}
 		if (ended) break;
+		/* leaving: a question is dropped, but a document on its way is left to arrive */
+		if (SDL_GetAtomicInt(&cups_stop) && !strcmp(args[0], "lp")) { status = -1; break; }
 		if (SDL_GetTicks() > until || SDL_GetAtomicInt(&cups_stop)) { SDL_KillProcess(p, true); SDL_WaitProcess(p, true, NULL); status = -1; break; }
 		SDL_Delay(5);
 	}
@@ -472,7 +474,7 @@ static int cups(const char *const *args, char *out, size_t cap, int seconds)
 	return status;
 }
 
-int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap, int seconds)
 {
 	*fallback = 0;
 	char out[8192];
@@ -483,7 +485,8 @@ int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
 	}
 	const char *const all[] = {"lpstat", "-e", NULL};
 	int n = 0;
-	if (cups(all, out, sizeof out, 10)) return -1; /* not known, which is not "none" */
+	int status = cups(all, out, sizeof out, seconds);
+	if (status) return status == -2 ? -2 : -1; /* no CUPS, or not known: neither is "none" */
 	for (const char *at = out; *at && n < PRINTERS;) {
 		size_t len = strcspn(at, " \t\r\n");
 		if (len && len < 128) SDL_snprintf(names[n++], 128, "%.*s", (int)len, at);

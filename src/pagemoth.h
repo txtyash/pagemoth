@@ -97,7 +97,7 @@ int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage 
 /* Where lp can print to, and which of those is the default ("" when none is). */
 #define PRINTERS 32
 void plat_print_stop(void);      /* give up on an lp that is still going */
-int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap);
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap, int seconds); /* -1: no answer, -2: no CUPS */
 /* printer and media "": whatever CUPS would take; pages "" is all of them */
 bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap);
 const char *plat_home(void);

@@ -29,6 +29,7 @@
  *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, many-tiles 0, links N, chars N, selection FIRST-LAST, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
+ *   quit-after MS                  leave then, without waiting for work to end
  *   quit */
 #include "pagemoth.h"
 #include <stdio.h>
@@ -43,6 +44,7 @@ static char shot_path[PATH_CAP];
 static struct { SDL_Event e[8]; int n, next; } queue;
 #define RECORD_FPS 20 /* a third of the frames drawn: evenly spaced, small files */
 static FILE *film;
+static double leave_at; /* quit then, whatever is still going on */
 static double film_next; /* script time of the next frame to keep */
 static struct { float x0, y0, x1, y1; double t0, secs; bool on; } glide;
 
@@ -371,6 +373,7 @@ static void run(char *s)
 	}
 	else if (!strcmp(s, "shot")) SDL_strlcpy(shot_path, args, sizeof shot_path);
 	else if (!strcmp(s, "expect")) expect(args);
+	else if (!strcmp(s, "quit-after")) leave_at = vclock + atof(args) / 1000; /* even with work under way */
 	else if (!strcmp(s, "quit")) {
 		if (film) fclose(film);
 		film = NULL;
@@ -402,6 +405,7 @@ void script_step(bool busy)
 		settled = 0;
 		return;
 	}
+	if (leave_at && vclock >= leave_at) { fclose(script); script = NULL; app.quit = true; return; }
 	if (app.now < resume) return;
 	/* a few quiet frames: events handled, workers idle, fades finished */
 	settled = (!busy || cheer_on() || book_turning()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations and turning leaves are looked at as they go */

@@ -1,0 +1,10 @@
+# Leaving while a document is still on its way: lp is left to finish.
+#system Linux Darwin
+#printers slow_one
+#later arrived
+#open docs/book.pdf
+wait
+key p
+wait
+quit-after 2000
+key Return

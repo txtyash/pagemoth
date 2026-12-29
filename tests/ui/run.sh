@@ -4,6 +4,7 @@
 #
 #   tests/ui/run.sh build/pagemoth [script...]
 #
+# "#later FILE" must turn up after the program has left.
 # "#open FILE..." gives the files to open, "#config LINE" a line of the config,
 # "#window W H" a window size, for scripts that count on where things are.
 # Screenshots land in build/ui/<script>/ for people to look at.
@@ -34,6 +35,18 @@ isolate() {
 	esac
 }
 
+# What something the program started is still to write.
+later() {
+	want=$(sed -n 's/^#later //p' "$1" | tr -d '\r')
+	[ -n "$want" ] || return 0
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		[ -e "$2/$want" ] && return 0
+		sleep 1
+	done
+	echo "never written: $want" >>"$2/log"
+	return 1
+}
+
 failed=0
 for script; do
 	name=$(basename "$script" .script)
@@ -57,6 +70,7 @@ for script; do
 	cat >"$dir/bin/lp" <<EOF
 #!/bin/sh
 echo "\$@" >>"$dir/printed"
+case "\$*" in *slow*) sleep 3; echo arrived >"$dir/arrived" ;; esac
 case "\$*" in *broken*) echo "lp: The printer or class does not exist." >&2; exit 1 ;; esac
 EOF
 	cat >"$dir/bin/lpstat" <<EOF
@@ -73,7 +87,8 @@ EOF
 	chmod +x "$dir/bin/curl"
 	# shellcheck disable=SC2086
 	if (cd "$dir" && isolate "$dir/home" && export PATH="$dir/bin:$PATH" &&
-		eval "$limit $wrap \"\$app\" --theme light --script test.script $files") >"$dir/log" 2>&1; then
+		eval "$limit $wrap \"\$app\" --theme light --script test.script $files") >"$dir/log" 2>&1 &&
+		later "$script" "$dir"; then
 		echo "ok   $name"
 	else
 		echo "FAIL $name (status $?)"
