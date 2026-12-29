@@ -779,7 +779,7 @@ static void draw_hints(const Doc *d)
 		char up[4] = {0};
 		for (int j = 0; hints[i].label[j]; j++) up[j] = (char)(hints[i].label[j] - 32);
 		float w = gfx_text_width(FONT_BOLD, size, up) + 8 * u, h = 17 * u;
-		Rect at = view_to_px(d, hints[i].in, hints[i].link.r);
+		Rect at = view_on_screen(d, hints[i].in, hints[i].link.r);
 		float x = CLAMP(at.x0 - 4 * u, 2 * u, vw - w - 2 * u), y = CLAMP(at.y0 - h * .55f, 2 * u, vh - h - 2 * u);
 		Rect r = {x, y, x + w, y + h};
 		w_glass(r, 7 * u, 1, GLASS_ACCENT);
@@ -1967,7 +1967,7 @@ static void draw_copy(Doc *d, double now, bool *busy)
 	float x = (vw - w) / 2, y = EDGE;
 	Rect r = {x, y, x + w, y};
 	if (t && d->sel_b.ch < t->n) {
-		r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+		r = view_on_screen(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
 		x = (r.x0 + r.x1 - w) / 2;
 		y = r.y0 - h - 8 * u;
 		if (y < EDGE) y = r.y1 + 8 * u;
@@ -2097,7 +2097,7 @@ static void draw_caret(Doc *d)
 	if (app.mode != MODE_VISUAL || !d->has_sel) return;
 	const PageText *t = d->pages[d->sel_b.page].text;
 	if (!t || d->sel_b.ch >= t->n) return;
-	Rect r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+	Rect r = view_on_screen(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
 	gfx_border(rect_grow(r, 1.5f * u), 2.5f * u, MAX(1.5f, 1.7f * u), theme.accent);
 }
 
@@ -2243,7 +2243,11 @@ void ui_draw(double now, bool *busy)
 		draw_status(d);
 		draw_copy(d, now, busy);
 		draw_search(d);
-		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
+		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) {
+			book_lean(d, true);
+			gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
+			gfx_tilt(0, 0);
+		}
 	}
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
 	below = tour_end; /* what else is read up there moves down */

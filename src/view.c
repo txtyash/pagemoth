@@ -428,9 +428,19 @@ Rect view_to_px(const Doc *d, int page, Rect r)
 	return (Rect){o.x0 + r.x0 * s, o.y0 + r.y0 * s, o.x0 + r.x1 * s, o.y0 + r.y1 * s};
 }
 
+Rect view_on_screen(const Doc *d, int page, Rect r)
+{
+	r = view_to_px(d, page, r);
+	float x0 = r.x0, y0 = r.y0, x1 = r.x1, y1 = r.y1;
+	book_warp(d, &x0, &y0);
+	book_warp(d, &x1, &y1);
+	return (Rect){x0, y0, x1, y1};
+}
+
 bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y)
 {
 	if (!d->placed) return false;
+	book_unwarp(d, &px, &py);
 	int row = book_turns(d) ? d->at_row : row_at(d, d->y + py / d->s), best = d->rows[row];
 	if (d->rows[row + 1] - best == 2 && (px - vw / 2.) / d->s + d->x > 0) best++;
 	Rect r = view_page_rect(d, best);

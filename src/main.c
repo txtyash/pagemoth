@@ -253,7 +253,7 @@ int main(int argc, char **argv)
 		Doc *doc = cur_doc();
 		if (app.style == STYLE_BOOK && doc && !app.present) { book_dress(doc, true); book_draw(doc, app.now, &busy); }
 		else {
-			if (app.style == STYLE_UKIYOE && !app.present) gfx_scene(0, vw, vh);
+			if (app.style == STYLE_UKIYOE && !app.present) gfx_scene(0, vw, vh, 0, 0);
 			if (doc) view_draw(doc, app.now, &busy);
 		}
 		ui_draw(app.now, &busy);

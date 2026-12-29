@@ -1387,7 +1387,7 @@ static void c_edit_source(int n, char c)
 	TextPos lo, hi;
 	if (d->has_sel) sel_range(d, &lo, &hi);
 	if (d->has_sel && d->pages[lo.page].text && lo.ch < d->pages[lo.page].text->n) { /* where the selection starts */
-		Rect r = view_to_px(d, lo.page, char_rect(d->pages[lo.page].text, lo.ch));
+		Rect r = view_on_screen(d, lo.page, char_rect(d->pages[lo.page].text, lo.ch));
 		x = (r.x0 + r.x1) / 2; y = (r.y0 + r.y1) / 2;
 	}
 	source_at(d, x, y);

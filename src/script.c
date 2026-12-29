@@ -26,7 +26,7 @@
  *                           with the pointer drawn in (scripts/demo.sh)
  *   glide X Y | glide NAME  move the pointer there the way a hand would
  *   down, up                the mouse button, where the pointer is
- *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, many-tiles 0, links N, chars N, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
+ *   expect toast TEXT, file NAME, printed TEXT, row TEXT, npages N, many-tiles 0, links N, chars N, selection FIRST-LAST, zoom PERCENT, window WxH, page|past-page|tabs|hits|saved-marks|saved-fields N, expect mode|button|no-button NAME,
  *   expect dark 0|1, near NAME (a button by the pointer),
  *   clear NAME (nothing is drawn over the button), menu 0|1, theme NAME, bar N, selected N, expanded N
  *   quit */
@@ -218,6 +218,12 @@ static void expect(char *args)
 	else if (!strcmp(what, "many-tiles")) got = view_ntiles() > 32; /* far more than the first view made */
 	else if (!strcmp(what, "links")) got = d ? d->pages[0].nlinks : 0; /* of the first page */
 	else if (!strcmp(what, "chars")) got = d && d->pages[0].text ? d->pages[0].text->n : 0;
+	else if (!strcmp(what, "selection")) { /* characters FIRST-LAST of the page, as selected */
+		char range[32] = "none";
+		if (d && d->has_sel) SDL_snprintf(range, sizeof range, "%d-%d", MIN(d->sel_a.ch, d->sel_b.ch), MAX(d->sel_a.ch, d->sel_b.ch));
+		if (strcmp(value, range)) fail("selected", range);
+		return;
+	}
 	else if (!strcmp(what, "hits")) got = d ? d->hits_total : 0;
 	else if (!strcmp(what, "saved-marks") || !strcmp(what, "saved-fields")) got = count_saved(d, what[6] == 'm');
 	else if (!strcmp(what, "dark")) got = app.dark > .5f;

@@ -488,6 +488,7 @@ void view_stop(Doc *d);
 double view_zoom100(void);           /* pixels per point at 100% */
 Rect view_page_rect(const Doc *d, int page); /* pixels, now */
 Rect view_to_px(const Doc *d, int page, Rect r); /* page space to pixels */
+Rect view_on_screen(const Doc *d, int page, Rect r); /* and where a leaning book shows it */
 bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y); /* nearest page */
 double view_min_y(const Doc *d);
 double view_max_y(const Doc *d);
@@ -601,7 +602,12 @@ void app_end_present(void); /* before anything that would leave it behind */
 void app_forward(const char *pdf, const char *file, int line);
 bool app_forward_send(const char *pdf, const char *file, int line); /* to a window that has it; false: none does */
 
-void gfx_scene(int kind, int w, int h); /* 0 woodblock, 1 desk */
+void gfx_tilt(float by, float at);
+void gfx_warp(float by, float at, float *x, float *y);
+void gfx_unwarp(float by, float at, float *x, float *y);
+void gfx_leaves(Rect r, int side, Color paper); /* page edges: side 1 right, -1 left, 0 below */
+void gfx_aged(Rect r, int spine, int page);     /* wear, multiplied over a page */
+void gfx_scene(int kind, int w, int h, float by, float at); /* 0 woodblock, 1 desk */
 void gfx_light(int w, int h);           /* lamp or moon over the desk */
 void gfx_washi(Rect r, float radius, Color paper, float opacity);
 void gfx_snapshot(unsigned *tex, int *tw, int *th);
@@ -619,6 +625,10 @@ bool book_spread_untouched(const Doc *d); /* one page or two likewise */
 void book_refit(Doc *d);             /* one page or two, as the window now is */
 void book_draw(Doc *d, double now, bool *busy);
 bool book_turning(void);
+/* The open book leans away: from the flat layout to what is seen, and back. */
+void book_warp(const Doc *d, float *x, float *y);
+void book_unwarp(const Doc *d, float *x, float *y);
+void book_lean(const Doc *d, bool on); /* draw what follows on the pages */
 void book_quit(void);
 void sound_turn(void);
 void sound_step(void);

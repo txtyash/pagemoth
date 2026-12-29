@@ -112,57 +112,91 @@ static int spread_boxes(const Doc *d, Rect box[2])
 	return n;
 }
 
-/* What shows that this is a book: the boards, the leaves stacked beneath, more
- * on the side with more still to read, and the gutter. */
-static void binding(const Doc *d, const Rect *box, int n)
+/* The book is seen as from a chair, not from above: its far edge is a little
+ * further off. The line most of the way down stays where the page was laid. */
+#define LEAN .15f
+static float pivot(void) { return (float)vh * .8f; }
+static float lean(const Doc *d) { return book_turns(d) ? LEAN : 0; }
+
+void book_warp(const Doc *d, float *x, float *y) { if (lean(d) > 0) gfx_warp(LEAN, pivot(), x, y); }
+void book_unwarp(const Doc *d, float *x, float *y) { if (lean(d) > 0) gfx_unwarp(LEAN, pivot(), x, y); }
+void book_lean(const Doc *d, bool on) { gfx_tilt(on ? lean(d) : 0, pivot()); }
+
+/* How many of the leaves lie to each side: more where more is still to read. */
+static void stacks(const Doc *d, float *left, float *right)
 {
-	float u = dpi;
-	Rect all = box[0];
-	for (int i = 1; i < n; i++) all = (Rect){MIN(all.x0, box[i].x0), MIN(all.y0, box[i].y0), MAX(all.x1, box[i].x1), MAX(all.y1, box[i].y1)};
 	float done = d->npages > 1 ? (float)view_page(d) / (float)(d->npages - 1) : 0;
-	int left = (int)(2 + 6 * done), right = (int)(2 + 6 * (1 - done));
-	bool two = n == 2;
-	Rect board = {all.x0 - (left * 2 + 6) * u, all.y0 - 6 * u, all.x1 + (right * 2 + 6) * u, all.y1 + 14 * u};
-	gfx_shadow((Rect){board.x0, board.y0 + 16 * u, board.x1 + 8 * u, board.y1 + 16 * u}, 8 * u, 46 * u, with_alpha(0x000000ff, .55f));
-	gfx_rect(board, 7 * u, mix_color(0x5a2320ff, 0x24110fff, app.dark));
-	Color paper = mix_color(0xede2c6ff, 0x3b3a40ff, app.dark), edge = mix_color(0xb9a983ff, 0x1c1b20ff, app.dark);
-	for (int side = two ? 0 : 1; side < 2; side++)
-		for (int k = side ? right : left; k > 0; k--) {
-			float dx = (float)k * 2 * u * (side ? 1 : -1), dy = (float)k * 1.1f * u;
-			Rect r = {all.x0 + dx, all.y0 + dy, all.x1 + dx, all.y1 + dy};
-			if (two) { float mid = (box[0].x1 + box[1].x0) / 2; if (side) r.x0 = mid; else r.x1 = mid; }
-			gfx_rect(r, 2 * u, edge);
-			gfx_rect((Rect){r.x0 + (side ? 0 : u), r.y0, r.x1 - (side ? u : 0), r.y1 - u}, 2 * u, paper);
-		}
+	*left = floorf((6 + 22 * done) * dpi);
+	*right = floorf((6 + 22 * (1 - done)) * dpi);
 }
 
-static void gutter(const Rect *box, int n)
+static Rect around(const Rect *box, int n)
+{
+	Rect all = box[0];
+	for (int i = 1; i < n; i++) all = (Rect){MIN(all.x0, box[i].x0), MIN(all.y0, box[i].y0), MAX(all.x1, box[i].x1), MAX(all.y1, box[i].y1)};
+	return all;
+}
+
+static Rect boards(const Doc *d, const Rect *box, int n)
+{
+	float u = dpi, left, right;
+	stacks(d, &left, &right);
+	Rect all = around(box, n);
+	return (Rect){all.x0 - (n == 2 ? left : 4 * u) - 9 * u, all.y0 - 7 * u, all.x1 + right + 9 * u, all.y1 + MAX(left, right) * .7f + 9 * u};
+}
+
+/* What shows that this is a book: the boards, and the edges of the leaves
+ * lying under the open ones. */
+static void binding(const Doc *d, const Rect *box, int n)
+{
+	float u = dpi, left, right;
+	stacks(d, &left, &right);
+	Rect all = around(box, n), board = boards(d, box, n);
+	gfx_shadow((Rect){board.x0 - 4 * u, board.y0 + 18 * u, board.x1 + 14 * u, board.y1 + 18 * u}, 10 * u, 52 * u, with_alpha(0x000000ff, .6f));
+	gfx_shadow((Rect){board.x0, board.y0 + 4 * u, board.x1 + 2 * u, board.y1 + 4 * u}, 8 * u, 7 * u, with_alpha(0x000000ff, .5f));
+	gfx_rect(board, 8 * u, mix_color(0x5a2320ff, 0x24110fff, app.dark));
+	gfx_border(rect_grow(board, -2.5f * u), 6 * u, u, mix_color(0xc9a15b55, 0x8a6a3a44, app.dark)); /* tooled in gilt */
+	Color paper = mix_color(0xe6d8b4ff, 0x4a4850ff, app.dark);
+	for (int i = 0; i < n; i++) {
+		bool left_page = n == 2 && i == 0;
+		float thick = left_page ? left : right, under = floorf(thick * .7f);
+		Rect p = box[i];
+		gfx_leaves((Rect){p.x0 + (left_page ? -thick * .55f : 0), p.y1, p.x1 + (left_page ? 0 : thick * .55f), p.y1 + under}, 0, paper);
+		if (left_page) gfx_leaves((Rect){p.x0 - thick, p.y0 + 2 * u, p.x0, p.y1 + under * .75f}, -1, paper);
+		else gfx_leaves((Rect){p.x1, p.y0 + 2 * u, p.x1 + thick, p.y1 + under * .75f}, 1, paper);
+	}
+	if (n == 1) gfx_rect((Rect){all.x0 - 4 * u, all.y0, all.x0, all.y1}, u, mix_color(0x2a0f0eff, 0x120807ff, app.dark));
+}
+
+/* Over the pages themselves: their age, and how they bend at the spine. */
+static void wear(const Doc *d, const Rect *box, int n)
 {
 	float u = dpi;
-	for (int i = 0; i < n; i++) {
-		bool on_left = n == 1 || i == 1; /* which edge of this page is at the spine */
-		for (int k = 0; k < 14; k++) {
-			float w = 2.5f * u, x = on_left ? box[i].x0 + (float)k * w : box[i].x1 - (float)(k + 1) * w;
-			float a = .20f * powf(1 - (float)k / 14, 2);
-			gfx_rect((Rect){x, box[i].y0, x + w, box[i].y1}, 0, with_alpha(0x000000ff, a));
-		}
-	}
+	int row = d->pages[view_page(d)].row;
+	gfx_blend(BLEND_MULTIPLY);
+	for (int i = 0; i < n; i++) gfx_aged(box[i], n == 2 && i == 0 ? 1 : -1, d->rows[row] + i);
+	gfx_blend(BLEND_NORMAL);
+	/* the fold itself, and the thread that shows in it */
+	float spine = n == 2 ? (box[0].x1 + box[1].x0) / 2 : box[0].x0;
+	gfx_rect((Rect){spine - u, box[0].y0, spine + u, box[0].y1}, u, with_alpha(0x2a1a0cff, .45f));
 }
 
 /* The desk, the book and the light on them, as they are at d->y. */
-static int still(Doc *d, double now, bool *busy, Rect box[2])
+static int still(Doc *d, double now, bool *busy, Rect box[2], bool leaning)
 {
-	gfx_scene(1, vw, vh);
+	gfx_scene(1, vw, vh, lean(d), pivot());
 	int n = 0;
 	if (book_turns(d)) {
 		n = spread_boxes(d, box);
+		book_lean(d, leaning);
 		binding(d, box, n);
 		view_only_row = d->pages[view_page(d)].row;
 	}
 	view_draw(d, now, busy);
 	view_only_row = -1;
-	if (n) gutter(box, n);
-	gfx_light(vw, vh);
+	if (n) wear(d, box, n);
+	gfx_tilt(0, 0);
+	if (leaning || !n) gfx_light(vw, vh);
 	return n;
 }
 
@@ -205,7 +239,7 @@ void book_draw(Doc *d, double now, bool *busy)
 	if (!turning) {
 		drop_pictures();
 		if (book_turns(d)) { d->y = d->ty; d->x = d->tx; }
-		still(d, now, busy, box);
+		still(d, now, busy, box, true);
 		return;
 	}
 	*busy = true;
@@ -214,12 +248,12 @@ void book_draw(Doc *d, double now, bool *busy)
 		int row = d->at_row;
 		d->y = d->ty = leaf.from_y;
 		d->at_row = leaf.from_row;
-		leaf.old_n = still(d, now, busy, leaf.old_box);
+		leaf.old_n = still(d, now, busy, leaf.old_box, false);
 		gfx_snapshot(&leaf.old_tex, &leaf.ow, &leaf.oh);
 		d->y = y; d->ty = ty; d->at_row = row;
 		leaf.have_old = true;
 	}
-	leaf.new_n = still(d, now, busy, leaf.new_box);
+	leaf.new_n = still(d, now, busy, leaf.new_box, false);
 	gfx_snapshot(&leaf.new_tex, &leaf.nw, &leaf.nh);
 	if (leaf.nw != leaf.ow || leaf.nh != leaf.oh || !leaf.old_n || !leaf.new_n) { leaf.doc = NULL; return; }
 
@@ -230,9 +264,13 @@ void book_draw(Doc *d, double now, bool *busy)
 	unsigned a_tex = back ? leaf.new_tex : leaf.old_tex, b_tex = back ? leaf.old_tex : leaf.new_tex;
 	const Rect *a = back ? leaf.new_box : leaf.old_box, *b = back ? leaf.old_box : leaf.new_box;
 	int an = back ? leaf.new_n : leaf.old_n, bn = back ? leaf.old_n : leaf.new_n;
-	Rect screen = {0, 0, (float)vw, (float)vh};
-	float whole[8] = {0, 0, (float)vw, 0, 0, (float)vh, (float)vw, (float)vh};
-	gfx_piece(b_tex, screen, whole, 1, 1);
+	/* both were taken flat: only the book is cut from them, and leant again */
+	gfx_scene(1, vw, vh, lean(d), pivot());
+	book_lean(d, true);
+	Rect all = boards(d, b, bn);
+	float whole[8] = {all.x0, all.y0, all.x1, all.y0, all.x0, all.y1, all.x1, all.y1};
+	gfx_shadow((Rect){all.x0, all.y0 + 18 * dpi, all.x1 + 10 * dpi, all.y1 + 18 * dpi}, 10 * dpi, 52 * dpi, with_alpha(0x000000ff, .6f));
+	gfx_piece(b_tex, all, whole, 1, 1);
 	bool two = an == 2 && bn >= 1;
 	if (an == 2) { /* the left page stays until the leaf comes down on it */
 		float xy[8] = {a[0].x0, a[0].y0, a[0].x1, a[0].y0, a[0].x0, a[0].y1, a[0].x1, a[0].y1};
@@ -241,6 +279,8 @@ void book_draw(Doc *d, double now, bool *busy)
 	Rect front = a[an - 1], behind = b[0];
 	float spine = an == 2 ? (a[0].x1 + a[1].x0) / 2 : front.x0;
 	draw_leaf(spine, front.x1 - front.x0, front, (back ? 1 - t : t) * 3.14159265f, a_tex, front, b_tex, behind, two && bn == 2);
+	gfx_tilt(0, 0);
+	gfx_light(vw, vh);
 }
 
 /* ---- the sound of a page ---- */

@@ -23,6 +23,13 @@ cmd theme-light
 sleep 600
 wait
 shot book.bmp
+# the book leans away, and a word is still picked where it is seen: the title of
+# the cover, far enough up the page that the flat layout has other text there
+click 0.579 0.175
+click 0.579 0.175
+expect selection 0-6
+key Escape
+wait
 # the cover stands alone; a turn brings the next two
 expect page 1
 key j
