@@ -63,6 +63,12 @@ cp "$record" "$out/again.script"
 printf 'wait\nexpect tabs 1\nexpect page 12\nexpect mode normal\nquit\n' >>"$out/again.script"
 "$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "the replay failed"
 
+# --- a recording may end with a key held, as after a crash, and hold notes
+grep ' open ' "$record" >"$out/held.script"
+printf '# missing: a note\nat 1.000 kd 13 106 0 0\nat 1.500 kd 13 106 0 1\n' >>"$out/held.script"
+"$root/scripts/replay.sh" "$out/held.script" "$app" >"$out/log" 2>&1 || fail "a replay with a key still held failed"
+grep -q 'played to the end' "$out/log" || fail "a replay with a key still held did not end"
+
 # --- started with nothing, the finder's choice is recorded too, and a replay
 # opens nothing the recording does not say: not what is typed there again
 rm "$record"

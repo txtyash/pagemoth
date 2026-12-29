@@ -491,7 +491,8 @@ static bool take_line(void)
 	char line[PATH_CAP + 64];
 	if (!fgets(line, sizeof line, script)) {
 		/* what the last thing recorded sets off may be what crashes: let it */
-		if (recorded && !lingered) { lingered = true; resume = app.now + 3; return false; }
+		/* not waiting for quiet: a key left held never comes to rest */
+		if (recorded && !lingered) { lingered = true; resume = app.now + 3; return true; }
 		fclose(script); script = NULL; app.quit = true;
 		return false;
 	}
@@ -499,7 +500,8 @@ static bool take_line(void)
 	line[strcspn(line, "\r\n")] = 0;
 	char *s = line + strspn(line, " \t");
 	if (!strncmp(s, "at ", 3)) { SDL_strlcpy(pending, s + 3, sizeof pending); recorded = true; return true; }
-	if (*s && *s != '#') run(s);
+	if (!*s || *s == '#') return recorded; /* a note in a recording stops nothing */
+	run(s);
 	return false;
 }
 

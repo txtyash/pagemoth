@@ -27,12 +27,17 @@ n=0
 : >"$work/copies"
 while IFS= read -r line || [ -n "$line" ]; do
 	case $line in
-	"at "*" open "*)
+	"at "*) event=${line#at * } ;;
+	*) event="" ;;
+	esac
+	case $event in
+	"open "*)
 		at=${line%% open *}
 		path=${line#* open }
 		if [ -f "$path" ]; then
 			# one copy to a document: opened again, it is the same one
-			copy=$(awk -F '\t' -v p="$path" '$1 == p { print $2; exit }' "$work/copies")
+			# handed over in the environment: -v would read backslashes as escapes
+			copy=$(p="$path" awk -F '\t' '$1 == ENVIRON["p"] { print $2; exit }' "$work/copies")
 			if [ -z "$copy" ]; then
 				n=$((n + 1))
 				mkdir -p "$work/docs/$n"

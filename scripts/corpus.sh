@@ -17,7 +17,12 @@ work=$(mktemp -d)
 window="" # what was started, which may be xvfb-run
 app_pid="" # pagemoth itself
 stop() {
-	[ -z "$app_pid" ] || kill -9 "$app_pid" 2>/dev/null || true
+	[ -n "$app_pid" ] || app_pid=$(cat "$work/pid" 2>/dev/null) || true
+	if [ -n "$app_pid" ]; then
+		kill -9 "$app_pid" 2>/dev/null || true
+	else
+		[ -z "$window" ] || kill "$window" 2>/dev/null || true # it never got as far as the program
+	fi
 	# xvfb-run then ends by itself, and takes its display with it
 	[ -z "$window" ] || wait "$window" 2>/dev/null || true
 	window="" app_pid=""
