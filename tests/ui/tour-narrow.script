@@ -1,0 +1,37 @@
+# A window too narrow for the zoom button, which is on the list: the tour does
+# not ask to rest on it, and the key counts instead.
+#window 390 640
+#config buttons = open,contents,search,back,more,fit,theme,fullscreen|zoom|page
+#open docs/book.pdf
+wait
+expect no-button zoom
+key g
+key h
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+press tour-next
+wait
+expect tour 12
+key =
+wait
+expect tour 13
+quit

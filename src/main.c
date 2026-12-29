@@ -270,6 +270,7 @@ int main(int argc, char **argv)
 	app_save_positions();
 	plat_serve_stop();
 	SDL_HideWindow(app.win); /* feels instant; tidying up follows */
+	app_print_quit();
 	while (app.ndocs) doc_close(app.docs[--app.ndocs]);
 	view_quit();
 	ui_quit();

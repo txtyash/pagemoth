@@ -953,6 +953,9 @@ bool ui_menu_open(void) { return menu.pinned || menu.hover; }
 static double wiggle_until;
 void ui_wiggle(void) { wiggle_until = app.now + 8; }
 bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations && app.now < wiggle_until; }
+static uint64_t cut; /* a bit for each tool there was no room for */
+bool ui_bar_cut(const char *tool) { int t = tool_find(tool); return t >= 0 && t < 64 && (cut >> t & 1); }
+
 void ui_menu_close(void) { menu.pinned = menu.hover = menu.styles = false; menu.until = 0; app.dirty = true; }
 bool ui_menu_has(float x, float y) { return rect_has(menu.button, x, y) || (ui_menu_open() && rect_has(menu.panel, x, y)); }
 
@@ -1445,6 +1448,7 @@ static void draw_bar(const Doc *d, float a)
 	float size[BAR_MAX], width[ZONES] = {0};
 	int ids[BAR_MAX], zones[BAR_MAX], n = 0, hidden = 0;
 	static const int order[ZONES] = {ZONE_START, ZONE_END, ZONE_MIDDLE};
+	cut = 0;
 	for (int k = 0; k < ZONES; k++) {
 		int zone = order[k];
 		for (int i = 0; i < app.buttons.n; i++) {
@@ -1455,7 +1459,7 @@ static void draw_bar(const Doc *d, float a)
 			float need = w + (width[zone] ? 0 : pad * 2 + gap);
 			/* judged closed: pointing at a button must never take it away */
 			float grown = !strcmp(tools[t].name, "zoom") ? w - (up ? BTN : 54 * u) : 0;
-			if (used + need - grown > room) { hidden++; continue; }
+			if (used + need - grown > room) { hidden++; if (t < 64) cut |= 1ull << t; continue; }
 			used += need - grown;
 			width[zone] += need - (width[zone] ? 0 : gap);
 			ids[n] = t; zones[n] = zone; size[n++] = w;

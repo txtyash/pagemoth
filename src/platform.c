@@ -193,6 +193,7 @@ bool plat_replaces_open_files(void) { return false; }
 
 bool plat_has_print_dialog(void) { return true; }
 
+void plat_print_stop(void) {}
 int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap) { (void)names; (void)cap; *fallback = 0; return 0; }
 
 bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap)
@@ -431,6 +432,9 @@ int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage 
 	return -1;
 }
 
+static SDL_AtomicInt cups_stop;
+void plat_print_stop(void) { SDL_SetAtomicInt(&cups_stop, 1); }
+
 /* One of CUPS's commands, in English so that it can be read: its exit status,
  * and what it said (its complaints too). -1: not installed, or it never ended. */
 static int cups(const char *const *args, char *out, size_t cap, int seconds)
@@ -460,7 +464,7 @@ static int cups(const char *const *args, char *out, size_t cap, int seconds)
 			n += keep;
 		}
 		if (ended) break;
-		if (SDL_GetTicks() > until) { SDL_KillProcess(p, true); SDL_WaitProcess(p, true, NULL); status = -1; break; }
+		if (SDL_GetTicks() > until || SDL_GetAtomicInt(&cups_stop)) { SDL_KillProcess(p, true); SDL_WaitProcess(p, true, NULL); status = -1; break; }
 		SDL_Delay(5);
 	}
 	out[n] = 0;
@@ -479,7 +483,7 @@ int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
 	}
 	const char *const all[] = {"lpstat", "-e", NULL};
 	int n = 0;
-	if (cups(all, out, sizeof out, 4)) return 0;
+	if (cups(all, out, sizeof out, 10)) return -1; /* not known, which is not "none" */
 	for (const char *at = out; *at && n < PRINTERS;) {
 		size_t len = strcspn(at, " \t\r\n");
 		if (len && len < 128) SDL_snprintf(names[n++], 128, "%.*s", (int)len, at);
@@ -494,7 +498,7 @@ int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
 bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap)
 {
 	const char *args[16] = {"lp"};
-	char size[32];
+	char size[40];
 	int n = 1;
 	if (*printer) { args[n++] = "-d"; args[n++] = printer; }
 	if (*media) { SDL_snprintf(size, sizeof size, "media=%s", media); args[n++] = "-o"; args[n++] = size; }

@@ -578,8 +578,8 @@ bool app_tour_there(int step)
 	const char *needs = step >= 0 && step < ntour ? tour[step].needs : NULL;
 	/* a bar that is off, under a title bar, never comes to the pointer */
 	if (!needs) return true;
-	if (cfg.toolbar == TOOLBAR_NEVER && cfg.titlebar) return false;
-	return !strcmp(needs, "menu") || bar_index(&app.buttons, tool_find(needs)) >= 0;
+	if (cfg.toolbar == TOOLBAR_NEVER && !app.touch_input && (cfg.titlebar || app.fullscreen)) return false;
+	return !strcmp(needs, "menu") || (bar_index(&app.buttons, tool_find(needs)) >= 0 && !ui_bar_cut(needs));
 }
 void app_tour_saw(const char *what)
 {
@@ -987,12 +987,19 @@ static uint8_t *page_image(void *user, int page, int maxw, int maxh, int *w, int
 static char printer[128]; /* where this print goes: "" leaves it to CUPS */
 
 /* lp can be long about a large file or a far printer: it has a thread. */
-static struct { SDL_Thread *thread; char path[PATH_CAP], printer[128], pages[128], error[256]; bool ok; } job;
+static struct { SDL_Thread *thread; char path[PATH_CAP], printer[128], pages[1024], error[256]; bool ok, gone; } job; /* pages: as long as a field */
 
 static int send_job(void *unused)
 {
 	(void)unused;
 	job.ok = plat_print_file(job.path, job.printer, cfg.print_paper ? cfg.print_paper : "", job.pages, job.error, sizeof job.error);
+	job.gone = false;
+	if (!job.ok && *job.printer) { /* asked here: listing printers can be slow too */
+		char names[PRINTERS][128], fallback[128];
+		int found = plat_printers(names, fallback, sizeof fallback);
+		job.gone = found >= 0;
+		for (int i = 0; i < found; i++) if (!strcmp(names[i], job.printer)) job.gone = false;
+	}
 	return 0;
 }
 
@@ -1009,10 +1016,16 @@ static void print_step(void)
 	app_toast("Not printed: %s", job.error);
 	app.toast_until += 4;
 	/* one that is gone is asked for again; a mistyped page range is not its fault */
-	char names[PRINTERS][128], fallback[128];
-	int found = plat_printers(names, fallback, sizeof fallback);
-	for (int i = 0; i < found; i++) if (!strcmp(names[i], hist_ui_printer)) return;
-	*hist_ui_printer = 0;
+	if (job.gone && !strcmp(job.printer, hist_ui_printer)) *hist_ui_printer = 0;
+}
+
+/* Leaving: lp is not waited for, but its thread is, while SDL is still there. */
+void app_print_quit(void)
+{
+	if (!job.thread) return;
+	plat_print_stop();
+	SDL_WaitThread(job.thread, NULL);
+	job.thread = NULL;
 }
 
 static void pages_typed(const char *pages, int unused)
@@ -1063,7 +1076,7 @@ static void c_printer(int n, char c)
 	if (plat_has_print_dialog()) { app_toast("The printer is chosen in the print dialog"); return; }
 	char names[PRINTERS][128], fallback[128];
 	int found = plat_printers(names, fallback, sizeof fallback);
-	if (!found) { app_toast("No printers are set up (lpstat -e lists none)"); return; }
+	if (found <= 0) { app_toast(found ? "The print server did not answer" : "No printers are set up (lpstat -e lists none)"); return; }
 	asked_for.doc = cur_doc();
 	choose_printer(names, found, false);
 }
@@ -1089,6 +1102,7 @@ static void c_print(int n, char c)
 	int found = plat_printers(names, fallback, sizeof fallback);
 	*printer = 0;
 	for (int i = 0; i < found; i++) if (!strcmp(names[i], hist_ui_printer)) SDL_strlcpy(printer, hist_ui_printer, sizeof printer);
+	if (!*printer && found < 0) SDL_strlcpy(printer, hist_ui_printer, sizeof printer); /* no list to check it against */
 	if (!*printer && *fallback) SDL_strlcpy(printer, fallback, sizeof printer);
 	if (!*printer && found == 1) SDL_strlcpy(printer, names[0], sizeof printer);
 	if (!*printer && found > 1) choose_printer(names, found, true);

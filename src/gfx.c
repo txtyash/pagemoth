@@ -605,25 +605,37 @@ void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, flo
 
 /* The backdrop only changes with the window, the style and the theme, so it is
  * painted once and kept. It must be the first thing drawn in a frame. */
-static struct { unsigned tex; int w, h, tw, th, kind; float dark, by; } kept;
+static struct { unsigned tex, fbo; int w, h, tw, th, kind; float dark, by; } kept;
 
 /* A leaning backdrop is painted larger than the window, so that its far end
  * still reaches the corners. */
 void gfx_scene(int kind, int w, int h, float by, float at)
 {
-	if (kept.tex && kept.kind == kind && kept.w == w && kept.h == h && kept.dark == frame_dark && kept.by == by) {
-		Rect all = {0, 0, (float)w, (float)h};
-		float xy[8] = {0, 0, (float)w, 0, 0, (float)h, (float)w, (float)h};
-		gfx_piece(kept.tex, all, xy, 1, 1);
-		return;
+	Rect all = {0, 0, (float)w, (float)h};
+	float xy[8] = {0, 0, (float)w, 0, 0, (float)h, (float)w, (float)h};
+	if (!(kept.tex && kept.kind == kind && kept.w == w && kept.h == h && kept.dark == frame_dark && kept.by == by)) {
+		flush();
+		if (!kept.tex || kept.tw != view_w || kept.th != view_h) {
+			if (kept.tex) gfx_tex_free(kept.tex);
+			kept.tex = gfx_tex_new(view_w, view_h);
+			kept.tw = view_w; kept.th = view_h;
+		}
+		if (!kept.fbo) gl.GenFramebuffers(1, &kept.fbo);
+		gl.BindFramebuffer(GL_FRAMEBUFFER, kept.fbo);
+		gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, kept.tex, 0);
+		bool own = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+		if (!own) gl.BindFramebuffer(GL_FRAMEBUFFER, 0); /* then it is painted anew each time */
+		gfx_tilt(by, at);
+		float x = by > 0 ? (float)w * .25f : 0, y = by > 0 ? (float)h * .35f : 0;
+		quad((Rect){-x, -y, (float)w + x, (float)h + y}, -x, -y, (float)w + x, (float)h + y, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
+		gfx_tilt(0, 0);
+		if (!own) { kept.w = 0; return; }
+		flush();
+		gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+		kept.kind = kind; kept.w = w; kept.h = h; kept.dark = frame_dark;
+		kept.by = by;
 	}
-	gfx_tilt(by, at);
-	float x = by > 0 ? (float)w * .25f : 0, y = by > 0 ? (float)h * .35f : 0;
-	quad((Rect){-x, -y, (float)w + x, (float)h + y}, -x, -y, (float)w + x, (float)h + y, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
-	gfx_tilt(0, 0);
-	gfx_snapshot(&kept.tex, &kept.tw, &kept.th);
-	kept.kind = kind; kept.w = w; kept.h = h; kept.dark = frame_dark;
-	kept.by = by;
+	gfx_piece(kept.tex, all, xy, 1, 1);
 }
 
 void gfx_read(uint8_t *rgba)
@@ -635,6 +647,7 @@ void gfx_read(uint8_t *rgba)
 void gfx_quit(void)
 {
 	if (glctx) backdrop_free();
+	if (glctx && kept.fbo) gl.DeleteFramebuffers(1, &kept.fbo);
 	if (fctx) for (int i = 0; i < 2; i++) fz_drop_font(fctx, fonts[i]);
 	if (glctx) SDL_GL_DestroyContext(glctx);
 	glctx = NULL;

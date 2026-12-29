@@ -96,6 +96,7 @@ typedef uint8_t *(*PageImage)(void *user, int page, int maxw, int maxh, int *w, 
 int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage image, void *user, char *error, size_t cap);
 /* Where lp can print to, and which of those is the default ("" when none is). */
 #define PRINTERS 32
+void plat_print_stop(void);      /* give up on an lp that is still going */
 int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap);
 /* printer and media "": whatever CUPS would take; pages "" is all of them */
 bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap);
@@ -602,6 +603,7 @@ void app_goto_page_number(int n);
 double app_deadline(void); /* when something next fades or needs a look */
 void app_error_toast(void);
 bool app_tour_there(int step);   /* what the step points at is on screen to be pointed at */
+void app_print_quit(void);
 void app_tour_saw(const char *what); /* "@menu" and the like: the pointer did it */
 void app_tour_step(int to); /* 1-based; past either end leaves */
 void app_peek_pages(bool on); /* the sheet, for as long as the page number is hovered */
@@ -711,6 +713,7 @@ void ui_wiggle(void);   /* someone is there: dance */
 bool ui_selected_word(Doc *d, char *out, size_t cap); /* one word, or a phrase */
 bool ptr_selecting(void); /* a selection is being dragged out */
 void ui_menu_close(void);
+bool ui_bar_cut(const char *tool); /* on the bar's list, but left out for lack of room */
 bool ui_menu_has(float x, float y); /* the point is in the menu or on its button */
 void ui_about(bool about);          /* what the help sheet shows */
 int ui_find_selected(void);
