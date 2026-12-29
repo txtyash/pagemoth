@@ -59,17 +59,25 @@ void mw_set_file(const char *path)
 	memset(cache, 0, sizeof cache);
 }
 
+static void read_key(char *to, size_t cap)
+{
+	*to = 0;
+	FILE *f = fopen(file_of_key(), "r");
+	if (!f) return;
+	if (!fgets(to, (int)cap, f)) *to = 0;
+	to[strcspn(to, "\r\n")] = 0;
+	fclose(f);
+}
+
+static void drop_old_answers(void);
+
 bool mw_has_key(void)
 {
 	if (!key_loaded) {
 		key_loaded = true;
-		FILE *f = fopen(file_of_key(), "r");
-		if (f) {
-			if (!fgets(key, sizeof key, f)) *key = 0;
-			key[strcspn(key, "\r\n")] = 0;
-			if (!key_ok(key)) memset(key, 0, sizeof key);
-			fclose(f);
-		}
+		read_key(key, sizeof key);
+		if (!key_ok(key)) memset(key, 0, sizeof key);
+		else drop_old_answers();
 	}
 	return *key != 0;
 }
@@ -81,6 +89,15 @@ static void file_of_answers(char *to, size_t cap)
 	size_t n = strlen(to);
 	if (n > 4 && !strcmp(to + n - 4, ".key")) to[n - 4] = 0;
 	SDL_strlcat(to, ".cache", cap);
+}
+
+/* Held while the key or the answers change, also against other windows. */
+static int lock_answers(void)
+{
+	char path[PATH_CAP], lock[PATH_CAP + 8];
+	file_of_answers(path, sizeof path);
+	SDL_snprintf(lock, sizeof lock, "%s.lock", path);
+	return plat_lock(lock);
 }
 
 static void forget_answers(void)
@@ -101,20 +118,24 @@ int mw_set_key(const char *value)
 	k[n] = 0;
 	if (*k && !key_ok(k)) return MW_KEY_BAD;
 	forget_answers();
+	int fd = lock_answers();
 	remove(file_of_key()); /* so that a file made anew is the user's alone */
 	memcpy(key, k, sizeof key);
 	key_loaded = true;
+	int kept = MW_KEY_KEPT;
 	if (!*k) {
 		/* without a key nothing of theirs is held on to */
 		char answers[PATH_CAP];
 		file_of_answers(answers, sizeof answers);
 		remove(answers);
-		return MW_KEY_KEPT;
+	} else {
+		FILE *f = plat_create(file_of_key(), "w");
+		bool ok = f && fprintf(f, "%s\n", k) > 0;
+		if (f) ok = !fclose(f) && ok;
+		if (!ok) kept = MW_KEY_UNSAVED;
 	}
-	FILE *f = plat_create(file_of_key(), "w");
-	if (!f) return MW_KEY_UNSAVED;
-	bool ok = fprintf(f, "%s\n", k) > 0;
-	return fclose(f) == 0 && ok ? MW_KEY_KEPT : MW_KEY_UNSAVED;
+	plat_unlock(fd);
+	return kept;
 }
 
 /* ---- the answer ---- */
@@ -229,7 +250,7 @@ static bool read_kept(FILE *f, Kept *k, long long now)
 	while (fread(k, sizeof *k, 1, f) == 1) {
 		if (k->state != MW_FOUND && k->state != MW_NONE) continue;
 		/* too old, or from a clock that was far ahead */
-		if (now - k->when > KEPT_DAYS * 86400LL || k->when - now > 86400) continue;
+		if (k->when < now - KEPT_DAYS * 86400LL || k->when > now + 86400) continue;
 		Webster *e = &k->entry;
 		k->word[sizeof k->word - 1] = e->word[sizeof e->word - 1] = 0;
 		e->say[sizeof e->say - 1] = e->origin[sizeof e->origin - 1] = 0;
@@ -271,36 +292,51 @@ int mw_recall(const char *word, Webster *out, long long now)
 	return state;
 }
 
-/* Writes the file anew with this answer first: what is too old, or past the
- * most that is kept, is dropped on the way. */
-void mw_remember(const char *word, int state, const Webster *entry, long long when)
+/* Writes the file anew, with a new answer first if there is one: what is too
+ * old, or past the most that is kept, is dropped on the way. Nothing is written
+ * once the key is gone, as another window may have removed it. */
+static void rewrite(const Kept *first)
 {
-	if (state != MW_FOUND && state != MW_NONE) return;
-	char path[PATH_CAP], lock[PATH_CAP + 8], tmp[PATH_CAP + 8];
+	char path[PATH_CAP], tmp[PATH_CAP + 8], held[sizeof key];
 	file_of_answers(path, sizeof path);
-	SDL_snprintf(lock, sizeof lock, "%s.lock", path);
 	SDL_snprintf(tmp, sizeof tmp, "%s.tmp", path);
-	int fd = plat_lock(lock);
-	FILE *to = plat_create(tmp, "wb");
+	int fd = lock_answers();
+	read_key(held, sizeof held);
+	FILE *from = open_answers(path);
+	FILE *to = *held && !strcmp(held, key) && (first || from) ? plat_create(tmp, "wb") : NULL;
 	if (to) {
 		static Kept k;
-		memset(&k, 0, sizeof k);
-		SDL_strlcpy(k.word, word, sizeof k.word);
-		k.when = when;
-		k.state = state;
-		k.entry = *entry;
-		bool ok = fwrite(KEPT_MAGIC, sizeof KEPT_MAGIC, 1, to) == 1 && fwrite(&k, sizeof k, 1, to) == 1;
-		FILE *from = open_answers(path);
-		for (int n = 1; from && ok && n < KEPT_MAX && read_kept(from, &k, when);) {
-			if (!strcmp(k.word, word)) continue;
+		long long now = (long long)time(NULL);
+		int n = 0;
+		bool ok = fwrite(KEPT_MAGIC, sizeof KEPT_MAGIC, 1, to) == 1;
+		if (first) { ok = ok && fwrite(first, sizeof *first, 1, to) == 1; n++; }
+		while (from && ok && n < KEPT_MAX && read_kept(from, &k, now)) {
+			if (first && !strcmp(k.word, first->word)) continue;
 			ok = fwrite(&k, sizeof k, 1, to) == 1;
 			n++;
 		}
-		if (from) fclose(from);
+		if (from) fclose(from); /* Windows replaces no open file */
+		from = NULL;
 		ok = !fclose(to) && ok;
 		if (!ok || !plat_replace(tmp, path)) remove(tmp);
 	}
+	if (from) fclose(from);
+	memset(held, 0, sizeof held);
 	plat_unlock(fd);
+}
+
+static void drop_old_answers(void) { rewrite(NULL); }
+
+void mw_remember(const char *word, int state, const Webster *entry, long long when)
+{
+	if ((state != MW_FOUND && state != MW_NONE) || !mw_has_key()) return;
+	static Kept k;
+	memset(&k, 0, sizeof k);
+	SDL_strlcpy(k.word, word, sizeof k.word);
+	k.when = when;
+	k.state = state;
+	k.entry = *entry;
+	rewrite(&k);
 }
 
 /* ---- the request ---- */
@@ -400,12 +436,11 @@ int mw_ask(const char *word, Webster *out)
 	mw_step();
 	for (int i = 0; i < CACHE; i++)
 		if (*cache[i].word && !strcmp(cache[i].word, word)) { *out = cache[i].entry; return cache[i].state; }
+	/* asked at every frame while it loads: the file is not read for that */
+	if (ask.proc && !strcmp(ask.word, word)) return MW_LOADING;
 	int kept = mw_recall(word, out, (long long)time(NULL));
 	if (kept != MW_OFF) { keep(word, kept, out); return kept; }
-	if (ask.proc) {
-		if (!strcmp(ask.word, word)) return MW_LOADING;
-		end(); /* another word is wanted now */
-	}
+	if (ask.proc) end(); /* another word is wanted now */
 	int state = start(word);
 	if (state != MW_LOADING) keep(word, state, out);
 	return state;

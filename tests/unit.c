@@ -1,6 +1,8 @@
 /* Unit tests for the parts that work without a window. */
 #include "pagemoth.h"
 #include <stdio.h>
+#include <limits.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -687,6 +689,21 @@ static void test_webster(void)
 	CHECK(mw_recall("w0", &got, now) == MW_OFF);
 	mw_remember("serendipity", MW_FOUND, &w, now);
 	CHECK(mw_recall("serendipity", &got, now) == MW_FOUND);
+	/* a time no clock gave does not overflow */
+	mw_remember("ancient", MW_NONE, &got, LLONG_MIN);
+	CHECK(mw_recall("ancient", &got, now) == MW_OFF);
+	/* what is too old leaves the disk when the key is next read */
+	mw_remember("stale", MW_NONE, &got, now - 31 * day);
+	struct stat with;
+	CHECK(!stat(answers, &with));
+	mw_set_file(file);
+	CHECK(mw_has_key() && !stat(answers, &st) && st.st_size < with.st_size);
+	/* another window removed the key: this one writes nothing back */
+	CHECK(!remove(file) && !remove(answers));
+	mw_remember("serendipity", MW_FOUND, &w, now);
+	CHECK(stat(answers, &st));
+	CHECK(mw_set_key("0f3a-77bc-12") == MW_KEY_KEPT);
+	mw_remember("serendipity", MW_FOUND, &w, now);
 	CHECK(mw_set_key("") == MW_KEY_KEPT && !mw_has_key() && stat(file, &st) && stat(answers, &st));
 	char nowhere[320];
 	SDL_snprintf(nowhere, sizeof nowhere, "%s/missing/key", path);

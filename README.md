@@ -184,7 +184,7 @@ it arrives; offline, over the daily limit or with a refused key, the built-in on
 stays. **Use WordNet** switches back, and saving an empty key removes it. The key is
 kept in a file of its own beside the history, readable by you alone.
 
-Answers are kept beside it for 30 days, at most 500 words, so a word looked up before
+Answers are kept beside it for up to 30 days, at most 500 words, so a word looked up before
 shows at once, offline too, and does not count against the daily limit. The file is
 readable by you alone and is removed with the key.
 
