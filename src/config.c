@@ -121,6 +121,7 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "titlebar")) return to_bool(v, &cfg.titlebar);
 	if (!strcmp(k, "ocr")) return to_bool(v, &cfg.ocr);
 	if (!strcmp(k, "dictionary")) return to_bool(v, &cfg.dictionary);
+	if (!strcmp(k, "remote-control")) return to_bool(v, &cfg.remote);
 	if (!strcmp(k, "celebrations")) return to_bool(v, &cfg.celebrations);
 	if (!strcmp(k, "sound")) return to_bool(v, &cfg.sound);
 	if (!strcmp(k, "style")) {
@@ -155,7 +156,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "celebrations", "sound", "style", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "remote-control", "celebrations", "sound", "style", "editor", "buttons", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

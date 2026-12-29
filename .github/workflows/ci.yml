@@ -120,6 +120,7 @@ jobs:
           mkdir -p build/glsw
           cp build/pagemoth.exe /ucrt64/bin/opengl32.dll /ucrt64/bin/libgallium_wgl.dll build/glsw/
           GALLIUM_DRIVER=llvmpipe tests/ui/run.sh build/glsw/pagemoth.exe
+          GALLIUM_DRIVER=llvmpipe tests/remote.sh build/glsw/pagemoth.exe
       - run: scripts/package.sh
         env:
           MSIX_NAME: ${{ vars.MSIX_NAME }}

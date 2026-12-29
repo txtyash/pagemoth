@@ -13,6 +13,9 @@ static const char usage[] =
 	"  -w, --windows      one window per file instead of tabs\n"
 	"      --forward L:F  show where line L of TeX source F is in the PDF\n"
 	"  -f, --foreground   stay attached to the terminal\n"
+	"      --remote       let --command and --mcp drive this window\n"
+	"      --command C    send C to that window, print its answer, and exit\n"
+	"      --mcp          serve it to an assistant as MCP tools, on stdin and stdout\n"
 	"  -c, --config FILE  use another config file\n"
 	"      --theme T      auto, light, dark, gruvbox, solarized-dark, ...\n"
 	"      --script FILE  run a test script (see tests/ui)\n"
@@ -111,7 +114,7 @@ int main(int argc, char **argv)
 	plat_init();
 	setlocale(LC_CTYPE, ""); /* X11 needs this for file names in window titles */
 	int page = 0, theme_arg = -1, nfiles = 0;
-	bool foreground = false, windows = false;
+	bool foreground = false, windows = false, remote = false;
 	const char *config = NULL, *forward = NULL;
 	char **files = xcalloc((size_t)argc + 1, sizeof *files);
 	char **opts = xcalloc((size_t)argc + 1, sizeof *opts); /* for another copy of ourselves */
@@ -128,6 +131,9 @@ int main(int argc, char **argv)
 		else if (OPT("-V", "--version")) { printf("pagemoth %s (MuPDF %s, SDL %d.%d.%d)\n", APP_VERSION, FZ_VERSION, SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION); return 0; }
 		else if (OPT("-f", "--foreground")) foreground = true;
 		else if (OPT("-w", "--windows")) windows = true;
+		else if (!strcmp(a, "--remote")) remote = true;
+		else if (!strcmp(a, "--command")) return remote_command(VALUE());
+		else if (!strcmp(a, "--mcp")) return mcp_run();
 		else if (OPT("-c", "--config")) config = VALUE();
 		else if (!strcmp(a, "--forward")) { forward = VALUE(); if (atoi(forward) < 1 || !strchr(forward, ':')) { fprintf(stderr, "pagemoth: --forward takes LINE:FILE\n"); return 2; } }
 		else if (!strcmp(a, "--script")) {
@@ -196,6 +202,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < nfiles; i++) free(files[i]);
 	free(files);
 	make_window();
+	if (remote || cfg.remote) app_listen();
 	if (script_active()) SDL_GL_SetSwapInterval(0); /* nobody is watching for tearing */
 	measure_window();
 	app_refresh_theme();
@@ -258,6 +265,7 @@ int main(int argc, char **argv)
 	}
 
 	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
+	plat_serve_stop();
 	app_end_present(); /* so that the reader's own view is what is remembered */
 	app_save_positions();
 	SDL_HideWindow(app.win); /* feels instant; tidying up follows */

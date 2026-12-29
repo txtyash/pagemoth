@@ -99,6 +99,13 @@ const char *plat_home(void);
 bool plat_is_absolute(const char *path);
 /* The system's curl, for a process made with these properties: where it is, or false. */
 bool plat_curl(SDL_PropertiesID process, char *path, size_t cap);
+/* A socket of the user's own, for requests of one line each. got() runs on a
+ * thread that waits for them; it or another answers with plat_reply(). False
+ * when another window has the socket already, or it cannot be made. */
+bool plat_serve(void (*got)(intptr_t conn, const char *line));
+void plat_reply(intptr_t conn, const char *text);
+void plat_serve_stop(void);
+char *plat_ask(const char *request); /* malloc'd answer, or NULL: nobody there */
 void plat_slashes(char *path); /* to forward slashes, where \ separates */
 void plat_init(void); /* before anything prints */
 /* Gives each of n files its own process; returns the index this one keeps. */
@@ -138,7 +145,8 @@ typedef struct {
 	Color paper, dark_bg, dark_fg, accent;
 	char **search_dirs; int nsearch, csearch;
 	bool ocr;     /* read the text in scanned pages */
-	bool dictionary; /* show the meaning of a selected word */
+	bool dictionary;
+	bool remote; /* answer requests from --command and --mcp */ /* show the meaning of a selected word */
 	bool celebrations; /* when a book has been read to its end */
 	int style;    /* STYLE_GLASS and so on, or as last chosen */
 	bool sound;   /* of pages turning */
@@ -212,6 +220,15 @@ bool mw_pending(void);
 void mw_retry(void);
 void mw_quit(void);
 
+/* ---- remote.c: driven from outside ---- */
+#define REMOTE_LINE (PATH_CAP + 64)
+bool remote_refuses(const char *command);
+char *remote_answer(fz_context *ctx, const char *request);
+int remote_command(const char *request); /* --command: the exit status */
+char *mcp_answer(fz_context *ctx, const char *line, char *(*ask)(const char *request));
+int mcp_run(void);
+bool json_shallow(const char *s); /* safe to hand to a parser that calls itself */
+
 /* ---- history.c ---- */
 typedef struct {
 	char *path, *title;
@@ -284,6 +301,8 @@ enum { LINK_WEB = -1, LINK_MARK = -2, LINK_FIELD = -3 };
 typedef struct { Rect r; char *uri; int page; float x, y; } Link;
 typedef struct { uint16_t x0, y0, x1, y1; uint32_t cp : 21, eol : 1, eob : 1; } Char;
 typedef struct { float unit; int n; Char ch[]; } PageText;
+/* remote.c: where words stand on a page */
+bool remote_find(const PageText *t, const char *words, int *first, int *last);
 typedef struct { int a, b; } Range; /* inclusive character range */
 typedef struct { char *title; int level, page; float y; } TocItem;
 
@@ -537,6 +556,7 @@ void cmd_run(const Command *c, int count, char arg);
 const Command *cmd_find(const char *name);
 
 void app_event(const SDL_Event *e);
+void app_listen(void); /* for requests from outside */
 bool app_step(double dt);
 void app_message(Msg *m);
 void app_open(const char *path, bool focus);

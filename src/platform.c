@@ -9,6 +9,8 @@
 #include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <afunix.h>
 #include <windows.h>
 #include <commdlg.h>
 #else
@@ -17,6 +19,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -600,4 +605,229 @@ void plat_scan(const char *root, int depth, ScanFn fn, void *user)
 	if (n == 1 && path[0] == '/') n = 0;
 	if (!n) { path[0] = '/'; path[1] = 0; }
 	scan(path, n, depth, fn, user);
+}
+
+#ifdef _WIN32
+typedef SOCKET sock_t;
+#define NO_SOCK INVALID_SOCKET
+#define SEND_QUIETLY 0
+
+static bool sockets_start(void)
+{
+	static bool started;
+	WSADATA data;
+	if (!started) started = !WSAStartup(MAKEWORD(2, 2), &data);
+	return started;
+}
+static sock_t new_socket(void) { return socket(AF_UNIX, SOCK_STREAM, 0); }
+static void close_socket(sock_t fd) { closesocket(fd); }
+static void set_timeout(sock_t fd, int ms)
+{
+	DWORD t = (DWORD)ms;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&t, sizeof t);
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&t, sizeof t);
+}
+/* %LOCALAPPDATA% is the user's alone, and so is what is made in it. */
+static bool same_user(sock_t fd) { (void)fd; return true; }
+static void socket_dir(char *out, size_t cap)
+{
+	plat_dir("XDG_STATE_HOME", ".local/state", out, cap);
+	plat_mkdirs(out);
+}
+static int bind_private(sock_t fd, const struct sockaddr_un *at) { return bind(fd, (const struct sockaddr *)at, sizeof *at); }
+/* A socket is a reparse point: anything else at the path is left alone. */
+static void remove_stale(const char *path)
+{
+	DWORD a = GetFileAttributesA(path);
+	if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) DeleteFileA(path);
+}
+#else
+typedef int sock_t;
+#define NO_SOCK (-1)
+#ifdef MSG_NOSIGNAL
+#define SEND_QUIETLY MSG_NOSIGNAL
+#else
+#define SEND_QUIETLY 0
+#endif
+
+static bool sockets_start(void) { return true; }
+static sock_t new_socket(void)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+	int on = 1;
+	if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+	return fd;
+}
+static void close_socket(sock_t fd) { close(fd); }
+static void set_timeout(sock_t fd, int ms)
+{
+	struct timeval t = {ms / 1000, ms % 1000 * 1000};
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+static bool same_user(sock_t fd)
+{
+#ifdef __linux__
+	struct { pid_t pid; uid_t uid; gid_t gid; } who;
+	socklen_t n = sizeof who;
+	return !getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &who, &n) && who.uid == getuid();
+#else
+	uid_t uid;
+	gid_t gid;
+	return !getpeereid(fd, &uid, &gid) && uid == getuid();
+#endif
+}
+static void socket_dir(char *out, size_t cap)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	if (run && run[0] == '/') SDL_snprintf(out, cap, "%s/" APP_NAME, run);
+	else plat_dir("XDG_STATE_HOME", ".local/state", out, cap);
+	plat_mkdirs(out);
+	chmod(out, 0700);
+}
+static int bind_private(sock_t fd, const struct sockaddr_un *at)
+{
+	mode_t was = umask(0177);
+	int failed = bind(fd, (const struct sockaddr *)at, sizeof *at);
+	umask(was);
+	return failed;
+}
+static void remove_stale(const char *path)
+{
+	struct stat st;
+	if (!lstat(path, &st) && S_ISSOCK(st.st_mode)) unlink(path);
+}
+#endif
+
+/* ---- the socket a running window is driven through ---- */
+
+static struct {
+	SDL_Thread *thread;
+	SDL_AtomicInt stop;
+	sock_t fd;
+	char path[108];
+	void (*got)(intptr_t, const char *);
+} server = {.fd = NO_SOCK};
+
+/* In a directory of the user's alone; PAGEMOTH_SOCKET names another place. */
+static bool socket_address(struct sockaddr_un *to)
+{
+	char path[PATH_CAP];
+	const char *set = getenv("PAGEMOTH_SOCKET");
+	if (set && *set) SDL_strlcpy(path, set, sizeof path);
+	else {
+		socket_dir(path, sizeof path);
+		SDL_strlcat(path, "/control.sock", sizeof path);
+	}
+	memset(to, 0, sizeof *to);
+	to->sun_family = AF_UNIX;
+	return strlen(path) < sizeof to->sun_path && SDL_strlcpy(to->sun_path, path, sizeof to->sun_path);
+}
+
+static sock_t reach(const struct sockaddr_un *to)
+{
+	sock_t fd = new_socket();
+	if (fd == NO_SOCK) return NO_SOCK;
+	if (connect(fd, (const struct sockaddr *)to, sizeof *to) || !same_user(fd)) { close_socket(fd); return NO_SOCK; }
+	return fd;
+}
+
+static bool send_all(sock_t fd, const char *s, size_t n)
+{
+	while (n) {
+		int k = (int)send(fd, s, (int)MIN(n, 1 << 16), SEND_QUIETLY);
+		if (k <= 0) return false;
+		s += k; n -= (size_t)k;
+	}
+	return true;
+}
+
+/* Up to the newline, which is left out. The length, or -1. */
+static int receive_line(sock_t fd, char *out, size_t cap)
+{
+	size_t n = 0;
+	while (n + 1 < cap) {
+		int k = (int)recv(fd, out + n, (int)(cap - 1 - n), 0);
+		if (k <= 0) return -1;
+		char *end = memchr(out + n, '\n', (size_t)k);
+		n += (size_t)k;
+		if (end) { *end = 0; return (int)(end - out); }
+	}
+	return -1;
+}
+
+static int SDLCALL listen_for(void *unused)
+{
+	(void)unused;
+	while (!SDL_GetAtomicInt(&server.stop)) {
+		sock_t c = accept(server.fd, NULL, NULL);
+		if (c == NO_SOCK) { SDL_Delay(100); continue; }
+		set_timeout(c, 2000); /* nobody holds the window up */
+		static char line[REMOTE_LINE];
+		if (!SDL_GetAtomicInt(&server.stop) && same_user(c) && receive_line(c, line, sizeof line) >= 0) server.got((intptr_t)c, line);
+		else close_socket(c);
+	}
+	return 0;
+}
+
+bool plat_serve(void (*got)(intptr_t conn, const char *line))
+{
+	struct sockaddr_un at;
+	if (!sockets_start() || !socket_address(&at)) return false;
+	sock_t other = reach(&at);
+	if (other != NO_SOCK) { close_socket(other); return false; } /* a window has it */
+	remove_stale(at.sun_path);
+	sock_t fd = new_socket();
+	if (fd == NO_SOCK) return false;
+	if (bind_private(fd, &at) || listen(fd, 8)) { close_socket(fd); return false; }
+	server.fd = fd;
+	server.got = got;
+	SDL_strlcpy(server.path, at.sun_path, sizeof server.path);
+	SDL_SetAtomicInt(&server.stop, 0);
+	server.thread = SDL_CreateThread(listen_for, "remote", NULL);
+	if (!server.thread) { plat_serve_stop(); return false; }
+	return true;
+}
+
+void plat_reply(intptr_t conn, const char *text)
+{
+	sock_t c = (sock_t)conn;
+	if (text && send_all(c, text, strlen(text))) send_all(c, "\n", 1);
+	close_socket(c);
+}
+
+void plat_serve_stop(void)
+{
+	if (server.fd == NO_SOCK) return;
+	SDL_SetAtomicInt(&server.stop, 1);
+	struct sockaddr_un at;
+	if (server.thread && socket_address(&at)) {
+		sock_t wake = reach(&at);
+		if (wake != NO_SOCK) close_socket(wake);
+		SDL_WaitThread(server.thread, NULL);
+	}
+	server.thread = NULL;
+	close_socket(server.fd);
+	server.fd = NO_SOCK;
+	remove_stale(server.path);
+}
+
+char *plat_ask(const char *request)
+{
+	struct sockaddr_un at;
+	if (!sockets_start() || !socket_address(&at)) return NULL;
+	sock_t fd = reach(&at);
+	if (fd == NO_SOCK) return NULL;
+	set_timeout(fd, 10000);
+	char *out = NULL;
+	if (send_all(fd, request, strlen(request)) && send_all(fd, "\n", 1)) {
+		size_t cap = 1 << 20;
+		out = xcalloc(1, cap);
+		if (receive_line(fd, out, cap) < 0) { free(out); out = NULL; }
+	}
+	close_socket(fd);
+	return out;
 }

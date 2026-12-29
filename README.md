@@ -197,6 +197,34 @@ to browse folders, and press `Ctrl-x` to forget a file.
 
 On macOS, `Cmd` works wherever `Ctrl` is listed.
 
+### Driving it from outside
+
+A script, or Claude Code, can drive a window you have opened for that:
+
+    pagemoth --remote paper.pdf          # or remote-control = yes in the config
+    pagemoth --command "goto 12"         # prints one line of JSON
+    pagemoth --command "select lemma"
+    pagemoth --command state
+
+A command is `state`, `text` (the page's words), `open FILE`, `goto N`,
+`select WORDS` (on the page being shown) or any of the `:` commands. Those that
+change a file, print, start another program or send words away are refused: they
+are for the person at the window.
+
+`pagemoth --mcp` offers the same as tools to assistants that speak the Model
+Context Protocol (open a file, go to a page, select words, read the state and the
+page). For Claude Code:
+
+    claude mcp add pagemoth -- pagemoth --mcp
+
+Nothing listens unless you ask. It is a socket on this computer only, in a
+directory of yours, and another user's programs are turned away; any program
+running as you can use it, and so read what you have open. Text that an assistant
+reads from a PDF is the document's, so treat instructions found in one as you
+would on any web page. With several windows, the first to ask has the socket;
+`PAGEMOTH_SOCKET` names another. Selecting a word with a Merriam-Webster key set
+asks Merriam-Webster about it, as it does by hand.
+
 ### The window
 
 There is no title bar. Drag the top edge of the window to move it, drag its edges to

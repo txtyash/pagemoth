@@ -672,6 +672,59 @@ static void test_webster(void)
 	fz_drop_context(ctx);
 }
 
+static char asked[4][REMOTE_LINE];
+static int nasked;
+static char *fake_window(const char *request)
+{
+	if (nasked < 4) SDL_strlcpy(asked[nasked], request, sizeof asked[0]);
+	nasked++;
+	return xstrdup("{\"ok\":true,\"state\":\"ready\"}");
+}
+static char *no_window(const char *request) { (void)request; return NULL; }
+
+static void test_remote(void)
+{
+	CHECK(remote_refuses("delete-page") && remote_refuses("print") && remote_refuses("webster-key") && !remote_refuses("next-page") && !remote_refuses("quit"));
+
+	static const char *const words = "Shared queues need a";
+	PageText *t = xcalloc(1, sizeof *t + 64 * sizeof(Char));
+	for (const char *p = words; *p; p++) t->ch[t->n++].cp = (uint32_t)*p;
+	t->ch[12].eol = 1; /* "queues" ends its line, with no space after it */
+	for (int i = 13; i < t->n - 1; i++) t->ch[i] = t->ch[i + 1];
+	t->n--;
+	int a, b;
+	CHECK(remote_find(t, "QUEUES", &a, &b) && a == 7 && b == 12);
+	CHECK(remote_find(t, "queues need", &a, &b) && a == 7 && b == 16);
+	CHECK(!remote_find(t, "queux", &a, &b) && !remote_find(t, "queuesneed x", &a, &b) && !remote_find(t, "absent", &a, &b) && !remote_find(t, "", &a, &b));
+	free(t);
+
+	fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
+	char *r = mcp_answer(ctx, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}", fake_window);
+	CHECK(r && strstr(r, "\"id\":1") && strstr(r, "2025-03-26") && strstr(r, "\"pagemoth\""));
+	free(r);
+	CHECK(!mcp_answer(ctx, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", fake_window));
+	r = mcp_answer(ctx, "{\"id\":\"a\",\"method\":\"tools/list\"}", fake_window);
+	CHECK(r && strstr(r, "open_file") && strstr(r, "go_to_page") && strstr(r, "select_text") && strstr(r, "read_state") && strstr(r, "read_page"));
+	free(r);
+	r = mcp_answer(ctx, "{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"select_text\",\"arguments\":{\"text\":\"a\\nquit\"}}}", fake_window);
+	CHECK(r && strstr(r, "\"isError\":false") && nasked == 1 && !strcmp(asked[0], "select a quit")); /* one line, one request */
+	free(r);
+	r = mcp_answer(ctx, "{\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"go_to_page\",\"arguments\":{\"page\":4}}}", fake_window);
+	CHECK(r && nasked == 2 && !strcmp(asked[1], "goto 4"));
+	free(r);
+	r = mcp_answer(ctx, "{\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"read_state\"}}", no_window);
+	CHECK(r && strstr(r, "\"isError\":true") && strstr(r, "--remote"));
+	free(r);
+	r = mcp_answer(ctx, "{\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_page\"}}", fake_window);
+	CHECK(r && strstr(r, "-32602") && nasked == 2);
+	free(r);
+	r = mcp_answer(ctx, "{\"id\":6,\"method\":\"nonsense\"}", fake_window);
+	CHECK(r && strstr(r, "-32601"));
+	free(r);
+	CHECK(!mcp_answer(ctx, "not json", fake_window) && !mcp_answer(ctx, "[1,2", fake_window) && !mcp_answer(ctx, "7", fake_window));
+	fz_drop_context(ctx);
+}
+
 static void test_tour(void)
 {
 	CHECK(tour_done_by(0, "scroll-down", 0) && !tour_done_by(0, "scroll", 0) && !tour_done_by(0, "down", 0));
@@ -738,6 +791,7 @@ int main(void)
 	test_tour();
 	test_dict();
 	test_webster();
+	test_remote();
 	test_reading();
 	test_hostile_names();
 	test_synctex_is_quick();

@@ -32,9 +32,10 @@ add any without being asked.
     src/dict.c      the built-in dictionary
     src/cheer.c     the celebration at the end of a book
     src/style.c     the looks beside glass: the print, the book and its turning leaves
+    src/remote.c    --command and --mcp: a window driven from outside
     src/platform.c  the only file with OS-specific code
     src/script.c    --script driver used by tests/ui
-    tests/          unit.c, ui/*.script, fuzz/
+    tests/          unit.c, ui/*.script, remote.sh, fuzz/
 
 ## Rules
 

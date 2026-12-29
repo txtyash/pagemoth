@@ -139,7 +139,7 @@ static void headword(char *to, size_t cap, const char *s)
 }
 
 /* The parser calls itself for every level, so a reply may not nest at will. */
-static bool shallow(const char *s)
+bool json_shallow(const char *s)
 {
 	int depth = 0;
 	bool quoted = false;
@@ -158,7 +158,7 @@ int mw_parse(fz_context *ctx, const char *reply, Webster *out)
 	memset(out, 0, sizeof *out);
 	while (SDL_isspace((unsigned char)*reply)) reply++;
 	if (!SDL_strncasecmp(reply, "invalid api key", 15)) return MW_BADKEY;
-	if (*reply != '[' || !shallow(reply)) return MW_FAILED;
+	if (*reply != '[' || !json_shallow(reply)) return MW_FAILED;
 	int state = MW_FAILED;
 	fz_pool *pool = NULL;
 	fz_var(pool);
