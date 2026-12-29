@@ -85,19 +85,25 @@ send quit '"ok":true'
 wait "$window" || fail "the window ended badly"
 [ ! -e "$PAGEMOTH_SOCKET" ] || fail "the socket was left behind"
 # a socket removed from under the window does not keep it from quitting
-eval "$wrap \"\$app\" --foreground --remote docs/book.pdf" >log 2>&1 &
-window=$!
-for _ in $(seq 1 100); do
-	"$app" --command state >/dev/null 2>&1 && break
-	sleep 0.2
-done
-mv "$PAGEMOTH_SOCKET" "$PAGEMOTH_SOCKET.moved"
-export PAGEMOTH_SOCKET="$PAGEMOTH_SOCKET.moved"
-"$app" --command quit >/dev/null || fail "the moved socket did not answer"
-for _ in $(seq 1 100); do
-	kill -0 "$window" 2>/dev/null || break
-	sleep 0.1
-done
-kill -0 "$window" 2>/dev/null && { kill "$window"; fail "did not quit"; }
+# Windows holds the file while it is in use, so there it cannot be taken away.
+case $(uname -s) in
+MINGW* | MSYS*) ;;
+*)
+	eval "$wrap \"\$app\" --foreground --remote docs/book.pdf" >log 2>&1 &
+	window=$!
+	for _ in $(seq 1 100); do
+		"$app" --command state >/dev/null 2>&1 && break
+		sleep 0.2
+	done
+	mv "$PAGEMOTH_SOCKET" "$PAGEMOTH_SOCKET.moved"
+	export PAGEMOTH_SOCKET="$PAGEMOTH_SOCKET.moved"
+	"$app" --command quit >/dev/null || fail "the moved socket did not answer"
+	for _ in $(seq 1 100); do
+		kill -0 "$window" 2>/dev/null || break
+		sleep 0.1
+	done
+	kill -0 "$window" 2>/dev/null && { kill "$window"; fail "did not quit"; }
+	;;
+esac
 rm -rf "$sockets"
 echo "ok   remote"
