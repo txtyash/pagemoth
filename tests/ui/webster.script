@@ -44,6 +44,13 @@ expect webster 0
 press define-source
 wait
 expect webster 2
+# the answer is kept on this machine: with another key, which forgets what is
+# in memory, it comes again although curl now fails for this word
+cmd webster-key
+text testkey-9876
+key Return
+wait
+expect webster 2
 # a word it does not have keeps the built-in meaning
 key Escape
 wait
@@ -82,10 +89,19 @@ key Return
 wait
 key v
 wait
-# a refused key says so, and offers to change it
+# a refused key says so, and offers to change it: on a word not asked before,
+# as those kept need no key to be checked
 cmd webster-key
 text testkey-refused
 key Return
+wait
+key Escape
+wait
+key /
+text workers
+key Return
+wait
+key v
 wait
 expect webster 5
 expect button define-key

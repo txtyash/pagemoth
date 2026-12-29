@@ -255,6 +255,9 @@ switch between Merriam\-Webster and the built\-in dictionary. With a key, each
 word selected is sent to dictionaryapi.com by the system's \fBcurl\fR; without a
 key, or with the built\-in one chosen, nothing is sent. The key is kept in
 \fImerriam\-webster.key\fR beside the history, readable by you alone.
+Answers are kept beside it in \fImerriam\-webster.cache\fR for 30 days, at
+most 500 words, so that a word asked before is not sent again; the file is removed
+with the key.
 .TP
 \fBgh\fR
 Take the tour, or leave it. (\fItutorial\fR)

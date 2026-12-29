@@ -232,6 +232,8 @@ enum { MW_KEY_BAD, MW_KEY_KEPT, MW_KEY_UNSAVED };
 int mw_set_key(const char *value);
 int mw_parse(fz_context *ctx, const char *reply, Webster *out);
 int mw_ask(const char *word, Webster *out);
+int mw_recall(const char *word, Webster *out, long long now); /* from the file of answers */
+void mw_remember(const char *word, int state, const Webster *entry, long long when);
 void mw_step(void);
 bool mw_pending(void);
 void mw_retry(void);

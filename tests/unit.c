@@ -655,7 +655,39 @@ static void test_webster(void)
 #endif
 	mw_set_file(file); /* read again */
 	CHECK(mw_has_key());
-	CHECK(mw_set_key("") == MW_KEY_KEPT && !mw_has_key() && stat(file, &st));
+
+	/* answers are kept for thirty days, and come back without a request */
+	static Webster got;
+	long long now = (long long)time(NULL), day = 86400;
+	CHECK(mw_parse(ctx, reply, &w) == MW_FOUND);
+	mw_remember("serendipity", MW_FOUND, &w, now);
+	mw_remember("qwxzv", MW_NONE, &got, now);
+	mw_remember("unreachable", MW_FAILED, &got, now);
+	mw_set_file(file);
+	CHECK(mw_ask("serendipity", &got) == MW_FOUND && !mw_pending() && !strcmp(got.use[0].def[0], "a lucky find"));
+	CHECK(mw_recall("qwxzv", &got, now) == MW_NONE && mw_recall("unreachable", &got, now) == MW_OFF);
+	CHECK(mw_recall("serendipity", &got, now + 29 * day) == MW_FOUND);
+	CHECK(mw_recall("serendipity", &got, now + 31 * day) == MW_OFF && mw_recall("serendipity", &got, now - 2 * day) == MW_OFF);
+	char answers[320];
+	SDL_snprintf(answers, sizeof answers, "%s.cache", file);
+	CHECK(!stat(answers, &st));
+#ifndef _WIN32
+	CHECK((st.st_mode & 0777) == 0600);
+#endif
+	/* no more than five hundred: the oldest asked makes room */
+	for (int i = 0; i < 500; i++) {
+		char word[16];
+		SDL_snprintf(word, sizeof word, "w%d", i);
+		mw_remember(word, MW_NONE, &got, now);
+	}
+	CHECK(mw_recall("w0", &got, now) == MW_NONE && mw_recall("serendipity", &got, now) == MW_OFF);
+	/* a damaged file is nothing kept */
+	FILE *f = fopen(answers, "wb");
+	CHECK(f && fputs("not answers at all", f) >= 0 && !fclose(f));
+	CHECK(mw_recall("w0", &got, now) == MW_OFF);
+	mw_remember("serendipity", MW_FOUND, &w, now);
+	CHECK(mw_recall("serendipity", &got, now) == MW_FOUND);
+	CHECK(mw_set_key("") == MW_KEY_KEPT && !mw_has_key() && stat(file, &st) && stat(answers, &st));
 	char nowhere[320];
 	SDL_snprintf(nowhere, sizeof nowhere, "%s/missing/key", path);
 	mw_set_file(nowhere);

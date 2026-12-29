@@ -8,10 +8,16 @@
 #include <mupdf/fitz/json.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define API "https://www.dictionaryapi.com/api/v3/references/collegiate/json/"
 #define REPLY_MAX (1 << 20)
 #define CACHE 16
+/* Answers are kept on this machine for a while, so that a word asked before
+ * comes at once, also offline, and is not counted against the day's limit. */
+#define KEPT_DAYS 30
+#define KEPT_MAX 500
+#define KEPT_MAGIC "pagemoth-mw1"
 
 static char key[80], key_file[PATH_CAP];
 static bool key_loaded;
@@ -20,6 +26,9 @@ static bool key_loaded;
 static struct { SDL_Process *proc; char word[64]; char *reply; size_t len; double until; } ask;
 static struct { char word[64]; int state; Webster entry; } cache[CACHE];
 static int next_slot;
+
+/* One answer as it lies in the file. */
+typedef struct { char word[64]; long long when; int state; Webster entry; } Kept;
 
 /* ---- the key ---- */
 
@@ -47,6 +56,7 @@ void mw_set_file(const char *path)
 	SDL_strlcpy(key_file, path, sizeof key_file);
 	key_loaded = false;
 	memset(key, 0, sizeof key);
+	memset(cache, 0, sizeof cache);
 }
 
 bool mw_has_key(void)
@@ -62,6 +72,15 @@ bool mw_has_key(void)
 		}
 	}
 	return *key != 0;
+}
+
+/* "merriam-webster.cache", beside the key. */
+static void file_of_answers(char *to, size_t cap)
+{
+	SDL_strlcpy(to, file_of_key(), cap);
+	size_t n = strlen(to);
+	if (n > 4 && !strcmp(to + n - 4, ".key")) to[n - 4] = 0;
+	SDL_strlcat(to, ".cache", cap);
 }
 
 static void forget_answers(void)
@@ -85,7 +104,13 @@ int mw_set_key(const char *value)
 	remove(file_of_key()); /* so that a file made anew is the user's alone */
 	memcpy(key, k, sizeof key);
 	key_loaded = true;
-	if (!*k) return MW_KEY_KEPT;
+	if (!*k) {
+		/* without a key nothing of theirs is held on to */
+		char answers[PATH_CAP];
+		file_of_answers(answers, sizeof answers);
+		remove(answers);
+		return MW_KEY_KEPT;
+	}
 	FILE *f = plat_create(file_of_key(), "w");
 	if (!f) return MW_KEY_UNSAVED;
 	bool ok = fprintf(f, "%s\n", k) > 0;
@@ -195,6 +220,89 @@ int mw_parse(fz_context *ctx, const char *reply, Webster *out)
 	return state;
 }
 
+/* ---- answers kept from before ---- */
+
+/* The next record that can still be used; a damaged file must not be able to
+ * send a reader past the end of anything. */
+static bool read_kept(FILE *f, Kept *k, long long now)
+{
+	while (fread(k, sizeof *k, 1, f) == 1) {
+		if (k->state != MW_FOUND && k->state != MW_NONE) continue;
+		/* too old, or from a clock that was far ahead */
+		if (now - k->when > KEPT_DAYS * 86400LL || k->when - now > 86400) continue;
+		Webster *e = &k->entry;
+		k->word[sizeof k->word - 1] = e->word[sizeof e->word - 1] = 0;
+		e->say[sizeof e->say - 1] = e->origin[sizeof e->origin - 1] = 0;
+		e->n = e->n < 0 ? 0 : e->n > COUNT(e->use) ? COUNT(e->use) : e->n;
+		for (int i = 0; i < COUNT(e->use); i++) {
+			WebsterUse *u = &e->use[i];
+			u->part[sizeof u->part - 1] = 0;
+			u->n = u->n < 0 ? 0 : u->n > COUNT(u->def) ? COUNT(u->def) : u->n;
+			for (int j = 0; j < COUNT(u->def); j++) u->def[j][sizeof u->def[0] - 1] = 0;
+		}
+		return true;
+	}
+	return false;
+}
+
+static FILE *open_answers(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	char magic[sizeof KEPT_MAGIC];
+	if (f && (fread(magic, sizeof magic, 1, f) != 1 || memcmp(magic, KEPT_MAGIC, sizeof magic))) {
+		fclose(f);
+		f = NULL;
+	}
+	return f;
+}
+
+/* The answer kept for a word: MW_FOUND or MW_NONE, or MW_OFF if there is none. */
+int mw_recall(const char *word, Webster *out, long long now)
+{
+	char path[PATH_CAP];
+	file_of_answers(path, sizeof path);
+	FILE *f = open_answers(path);
+	if (!f) return MW_OFF;
+	static Kept k;
+	int state = MW_OFF;
+	while (state == MW_OFF && read_kept(f, &k, now))
+		if (!strcmp(k.word, word)) { *out = k.entry; state = k.state; }
+	fclose(f);
+	return state;
+}
+
+/* Writes the file anew with this answer first: what is too old, or past the
+ * most that is kept, is dropped on the way. */
+void mw_remember(const char *word, int state, const Webster *entry, long long when)
+{
+	if (state != MW_FOUND && state != MW_NONE) return;
+	char path[PATH_CAP], lock[PATH_CAP + 8], tmp[PATH_CAP + 8];
+	file_of_answers(path, sizeof path);
+	SDL_snprintf(lock, sizeof lock, "%s.lock", path);
+	SDL_snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	int fd = plat_lock(lock);
+	FILE *to = plat_create(tmp, "wb");
+	if (to) {
+		static Kept k;
+		memset(&k, 0, sizeof k);
+		SDL_strlcpy(k.word, word, sizeof k.word);
+		k.when = when;
+		k.state = state;
+		k.entry = *entry;
+		bool ok = fwrite(KEPT_MAGIC, sizeof KEPT_MAGIC, 1, to) == 1 && fwrite(&k, sizeof k, 1, to) == 1;
+		FILE *from = open_answers(path);
+		for (int n = 1; from && ok && n < KEPT_MAX && read_kept(from, &k, when);) {
+			if (!strcmp(k.word, word)) continue;
+			ok = fwrite(&k, sizeof k, 1, to) == 1;
+			n++;
+		}
+		if (from) fclose(from);
+		ok = !fclose(to) && ok;
+		if (!ok || !plat_replace(tmp, path)) remove(tmp);
+	}
+	plat_unlock(fd);
+}
+
 /* ---- the request ---- */
 
 /* curl's configuration, on its input. */
@@ -277,6 +385,7 @@ void mw_step(void)
 		else if (http == 429) state = MW_LIMIT;
 	}
 	keep(ask.word, state, &entry);
+	mw_remember(ask.word, state, &entry, (long long)time(NULL));
 	end();
 	app.dirty = true;
 }
@@ -291,6 +400,8 @@ int mw_ask(const char *word, Webster *out)
 	mw_step();
 	for (int i = 0; i < CACHE; i++)
 		if (*cache[i].word && !strcmp(cache[i].word, word)) { *out = cache[i].entry; return cache[i].state; }
+	int kept = mw_recall(word, out, (long long)time(NULL));
+	if (kept != MW_OFF) { keep(word, kept, out); return kept; }
 	if (ask.proc) {
 		if (!strcmp(ask.word, word)) return MW_LOADING;
 		end(); /* another word is wanted now */
