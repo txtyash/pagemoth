@@ -3,6 +3,7 @@
  * did not see it (scripts/replay.sh). It stays on this machine. Each line is
  * written before the program acts on it. Passwords and keys are not written. */
 #include "pagemoth.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
