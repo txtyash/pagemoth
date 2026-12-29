@@ -1,0 +1,13 @@
+# A bar full to the middle, rearranged: every minus still answers.
+#window 700 800
+#config buttons = open,contents,search,back,more,previous-page,next-page,fit,theme||page
+#open docs/book.pdf
+wait
+key g
+key b
+sleep 400
+shot full.bmp
+press remove-fit
+sleep 200
+expect buttons open,contents,search,back,more,previous-page,next-page,theme||page
+quit

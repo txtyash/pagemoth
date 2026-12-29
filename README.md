@@ -18,7 +18,8 @@ you are already looking, and all of it fades away again.
   button: drag them to the left, middle or right of the bar, or into the menu, and
   take them off with the minus. The zoom button shows its level, and minus and plus
   when pointed at (or tapped).
-- **A tour.** `gh`, or Tour in the menu, teaches the keys by having you press them.
+- **A tour.** `gh`, or Tour in the menu, teaches the keys by having you press them,
+  then what the pointer does: the menu, the page number, the zoom button, selecting.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
   waits for them. Holding `j` glides at constant speed, touchpads follow your
   fingers and coast, and zooming stays anchored to the pointer.
@@ -52,7 +53,8 @@ reader, not a full editor. It does not yet have:
 
 Printing opens the system's dialog on Windows. On Linux and macOS it goes through
 `lp` (CUPS), after asking which pages: to the printer chosen before, else the
-system's default, else the one you pick from the list (`:printer` changes it).
+system's default, else the one you pick from the list (`:printer` changes it). The paper is the printer's own default, unless `print-paper`
+in the config file names one.
 
 ## Installing
 

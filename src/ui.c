@@ -1421,7 +1421,7 @@ static void draw_bar(const Doc *d, float a)
 	capsule(m, a);
 	menu.button = m;
 	w_button("menu", rect_grow(m, -pad), ICON_MENU, NULL, ui_menu_open(), a, act_menu, 0);
-	float first = up ? m.y1 : m.x1, start = first + gap, end = (up ? vh : vw) - EDGE;
+	float first = up ? m.y1 : m.x1, start = first + gap, end = (up ? vh : vw) - EDGE, last = end;
 	bool editing = app.mode == MODE_TOOLBAR;
 	nitems_shown = 0;
 	peek.chip = zoom.slot = (Rect){0};
@@ -1453,8 +1453,10 @@ static void draw_bar(const Doc *d, float a)
 			float w = BTN;
 			if (!strcmp(tools[t].name, "zoom")) w = !up ? 54 * u + 2 * BTN * zoom.open : editing ? BTN : BTN * (1 + 2 * zoom.open);
 			float need = w + (width[zone] ? 0 : pad * 2 + gap);
-			if (used + need > room) { hidden++; continue; }
-			used += need;
+			/* judged closed: pointing at a button must never take it away */
+			float grown = !strcmp(tools[t].name, "zoom") ? w - (up ? BTN : 54 * u) : 0;
+			if (used + need - grown > room) { hidden++; continue; }
+			used += need - grown;
 			width[zone] += need - (width[zone] ? 0 : gap);
 			ids[n] = t; zones[n] = zone; size[n++] = w;
 		}
@@ -1492,6 +1494,8 @@ static void draw_bar(const Doc *d, float a)
 		if (width[z]) capsule(zone_rects[z], a);
 		else { /* room to drop into */
 			float len = BTN + pad * 2, at = z == ZONE_START ? from[z] : z == ZONE_END ? to[z] - len : floorf(((up ? vh : vw) - len) / 2);
+			if (z == ZONE_MIDDLE) at = MAX(start, MIN(at, end - len));
+			if (at < first + gap || at + len > last || (z == ZONE_MIDDLE && at + len > end)) { zone_rects[z] = (Rect){0}; continue; }
 			zone_rects[z] = along(o, at, at + len);
 			w_glass(zone_rects[z], BAR_H / 2, .6f * a, GLASS_BAR);
 			w_block(zone_rects[z]);
@@ -1643,16 +1647,16 @@ static void draw_menu(const Doc *d)
 	Rect pick = {x + 2 * u, y + 2 * u, x + inner - 2 * u, y + 34 * u * squeeze};
 	gfx_rect(pick, (pick.y1 - pick.y0) / 2, with_alpha(theme.text, .06f * a));
 	w_button("style", pick, -1, style_labels[app.style], menu.styles, live_a, act_styles, 0);
-	chevron(pick.x1 - 18 * u, (pick.y0 + pick.y1) / 2, menu.styles, a);
+	chevron(pick.x1 - 18 * u, (pick.y0 + pick.y1) / 2, !menu.styles, a);
 	y += 36 * u * squeeze;
-	Rect list = {x, y, x + inner, y + STYLES * 34 * u * squeeze + 8 * u};
+	Rect list = {x, pick.y0 - STYLES * 34 * u * squeeze - 12 * u, x + inner, pick.y0 - 4 * u};
 
 	command_button("help", (Rect){x, y, x + inner / 2, y + BTN * squeeze}, -1, "All keys", false, live_a, "help");
 	command_button("tutorial", (Rect){x + inner / 2, y, x + inner, y + BTN * squeeze}, -1, "Tour", app.tour, live_a, "tutorial");
 	y += BTN * squeeze;
 	command_button("about", (Rect){x, y, x + inner, y + BTN * squeeze}, -1, "About pagemoth", false, live_a, "about");
 
-	if (!menu.styles) return; /* the list drops over what is below it */
+	if (!menu.styles) return; /* the list opens over what is above it: below is the edge */
 	gfx_backdrop(20 * u, 3);
 	w_glass(list, 16 * u, a, GLASS_SHEET);
 	w_block(list);

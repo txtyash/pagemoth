@@ -564,7 +564,7 @@ void app_set_menu(const Bar *b)
 void app_reset_buttons(void)
 {
 	bar_parse(&app.buttons, cfg.buttons ? cfg.buttons : BAR_DEFAULT);
-	bar_parse(&app.menu_buttons, cfg.menu ? cfg.menu : MENU_DEFAULT);
+	menu_parse(&app.menu_buttons, cfg.menu ? cfg.menu : MENU_DEFAULT);
 	hist_ui_toolbar[0] = hist_ui_menu[0] = 0; /* nothing chosen: the config file has the say */
 	app.dirty = true;
 }
@@ -984,17 +984,36 @@ static uint8_t *page_image(void *user, int page, int maxw, int maxh, int *w, int
 	return out;
 }
 
-/* The paper a page was made for, when it is one of the common ones. */
-static const char *media_of(const Doc *d)
+static char printer[128]; /* where this print goes: "" leaves it to CUPS */
+
+/* lp can be long about a large file or a far printer: it has a thread. */
+static struct { SDL_Thread *thread; char path[PATH_CAP], printer[128], pages[128], error[256]; bool ok; } job;
+
+static int send_job(void *unused)
 {
-	const Page *p = &d->pages[view_page(d)];
-	float w = MIN(p->w, p->h), h = MAX(p->w, p->h);
-	if (fabsf(w - 595) < 6 && fabsf(h - 842) < 6) return "A4";
-	if (fabsf(w - 612) < 6 && fabsf(h - 792) < 6) return "Letter";
-	return "";
+	(void)unused;
+	job.ok = plat_print_file(job.path, job.printer, cfg.print_paper ? cfg.print_paper : "", job.pages, job.error, sizeof job.error);
+	return 0;
 }
 
-static char printer[128]; /* where this print goes: "" leaves it to CUPS */
+static void print_step(void)
+{
+	if (!job.thread || SDL_GetThreadState(job.thread) != SDL_THREAD_COMPLETE) return;
+	SDL_WaitThread(job.thread, NULL);
+	job.thread = NULL;
+	if (job.ok) {
+		if (*job.printer) app_toast("Sent to %s", job.printer);
+		else app_toast("Sent to the printer");
+		return;
+	}
+	app_toast("Not printed: %s", job.error);
+	app.toast_until += 4;
+	/* one that is gone is asked for again; a mistyped page range is not its fault */
+	char names[PRINTERS][128], fallback[128];
+	int found = plat_printers(names, fallback, sizeof fallback);
+	for (int i = 0; i < found; i++) if (!strcmp(names[i], hist_ui_printer)) return;
+	*hist_ui_printer = 0;
+}
 
 static void pages_typed(const char *pages, int unused)
 {
@@ -1003,15 +1022,13 @@ static void pages_typed(const char *pages, int unused)
 	if (!d || d != asked_for.doc) return;
 	while (*pages == ' ') pages++;
 	if (strspn(pages, "0123456789-, ") != strlen(pages)) { app_toast("Pages are written like 1-3,5"); return; }
-	char error[256];
-	if (plat_print_file(d->path, printer, media_of(d), pages, error, sizeof error)) {
-		if (*printer) app_toast("Sent to %s", printer);
-		else app_toast("Sent to the printer");
-	} else {
-		app_toast("Not printed: %s", error);
-		app.toast_until += 4;
-		*hist_ui_printer = 0; /* ask again next time: that one may be gone */
-	}
+	if (job.thread) { app_toast("Still sending the last one"); return; }
+	SDL_strlcpy(job.path, d->path, sizeof job.path);
+	SDL_strlcpy(job.printer, printer, sizeof job.printer);
+	SDL_strlcpy(job.pages, pages, sizeof job.pages);
+	job.thread = SDL_CreateThread(send_job, "print", NULL);
+	if (job.thread) app_toast("Sending to the printer\u2026");
+	else app_toast("Not printed: no thread for it");
 }
 
 static void ask_pages(void)
@@ -2374,6 +2391,7 @@ static void reading(Doc *d)
 bool app_step(double dt)
 {
 	mw_step();
+	print_step();
 	sound_step(); /* first: an audio device is let go whatever is on screen */
 	Doc *d = ready();
 	bool moving = false;
@@ -2429,7 +2447,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.zoom_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.zoom_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0, job.thread ? app.now + .05 : 0};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);
@@ -2440,7 +2458,7 @@ bool app_idle(void)
 {
 	const Doc *d = cur_doc();
 	for (int i = 0; i < app.ndocs; i++) if (app.docs[i]->state == DOC_OPENING || app.docs[i]->searching) return false;
-	return !app.hold.code && !ptr.fling && !(d && d->state == DOC_READY && !d->placed);
+	return !app.hold.code && !ptr.fling && !job.thread && !(d && d->state == DOC_READY && !d->placed);
 }
 
 /* ---- text field ---- */

@@ -137,8 +137,13 @@ static bool set(const char *k, char *v)
 	}
 	if (!strcmp(k, "menu")) {
 		Bar b;
-		if (!bar_parse(&b, v)) return false;
+		if (!menu_parse(&b, v)) return false;
 		free(cfg.menu); cfg.menu = xstrdup(v);
+		return true;
+	}
+	if (!strcmp(k, "print-paper")) { /* a name lp knows: A4, Letter, ... */
+		if (strlen(v) > 31 || v[strspn(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")]) return false;
+		free(cfg.print_paper); cfg.print_paper = *v ? xstrdup(v) : NULL;
 		return true;
 	}
 	if (!strcmp(k, "editor")) { free(cfg.editor); cfg.editor = *v ? xstrdup(v) : NULL; return true; }
@@ -162,7 +167,7 @@ static bool set(const char *k, char *v)
 
 void config_load(const char *path)
 {
-	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "remote-control", "celebrations", "sound", "style", "editor", "buttons", "menu", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
+	static const char *const known[] = {"theme", "fit", "toolbar", "bar", "titlebar", "ocr", "dictionary", "remote-control", "celebrations", "sound", "style", "editor", "buttons", "menu", "print-paper", "transparency", "keep_images", "animations", "kinetic", "watch", "scroll_speed",
 		"ui_scale", "paper", "dark_bg", "dark_fg", "accent", "search_dir"};
 	char def[PATH_CAP], buf[2048];
 	if (!path) {

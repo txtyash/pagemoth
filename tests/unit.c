@@ -825,6 +825,8 @@ static void test_tour(void)
 	bar_format(&b, list, sizeof list);
 	CHECK(!strcmp(list, "none") && bar_parse(&b, list) && !b.n);
 	CHECK(bar_parse(&b, MENU_DEFAULT) && b.n == 10);
+	/* the menu is not an old bar: its zoom buttons stay, the page number does not */
+	CHECK(menu_parse(&b, "open,zoom-out,zoom,zoom-in,page") && b.n == 4 && bar_index(&b, tool_find("page")) < 0);
 	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
 	/* names from before still say what they meant */
 	CHECK(theme_find("gruvbox") == theme_find("gruvbox-dark") && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);

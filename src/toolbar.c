@@ -87,7 +87,7 @@ static void modernise(Bar *b)
 /* "open|zoom|page": the three zones, names separated by commas. Without a bar
  * in it the list is one from before; "none" is an empty bar. Names that are not
  * known, as from a newer version, are passed over. */
-bool bar_parse(Bar *b, const char *list)
+static bool parse(Bar *b, const char *list, bool bar)
 {
 	bool all = true, zoned = strchr(list, '|') != NULL;
 	int zone = ZONE_START;
@@ -105,7 +105,18 @@ bool bar_parse(Bar *b, const char *list)
 		else if (bar_index(b, t) < 0) bar_add(b, t, zone, -1);
 		p += n;
 	}
-	if (!zoned) modernise(b);
+	if (!zoned && bar) modernise(b);
+	return all;
+}
+
+bool bar_parse(Bar *b, const char *list) { return parse(b, list, true); }
+
+/* The menu is one list, and has no use for the page number. */
+bool menu_parse(Bar *b, const char *list)
+{
+	bool all = parse(b, list, false);
+	bar_remove(b, tool_find("page"));
+	for (int i = 0; i < b->n; i++) b->zone[i] = ZONE_START;
 	return all;
 }
 

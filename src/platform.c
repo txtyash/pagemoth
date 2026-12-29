@@ -433,7 +433,7 @@ int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage 
 
 /* One of CUPS's commands, in English so that it can be read: its exit status,
  * and what it said (its complaints too). -1: not installed, or it never ended. */
-static int cups(const char *const *args, char *out, size_t cap)
+static int cups(const char *const *args, char *out, size_t cap, int seconds)
 {
 	*out = 0;
 	SDL_Environment *env = SDL_CreateEnvironment(true);
@@ -446,12 +446,12 @@ static int cups(const char *const *args, char *out, size_t cap)
 	SDL_Process *p = SDL_CreateProcessWithProperties(props);
 	SDL_DestroyProperties(props);
 	SDL_DestroyEnvironment(env);
-	if (!p) return -1;
+	if (!p) return -2;
 	SDL_IOStream *from = SDL_GetProcessOutput(p);
 	size_t n = 0, got;
 	int status = -1;
-	/* a print server that does not answer must not hold the window for ever */
-	for (Uint64 until = SDL_GetTicks() + 10000;;) {
+	/* a print server that does not answer must not hold things for ever */
+	for (Uint64 until = SDL_GetTicks() + (Uint64)seconds * 1000;;) {
 		bool ended = SDL_WaitProcess(p, false, &status);
 		char more[512];
 		while (from && (got = SDL_ReadIO(from, more, sizeof more)) > 0) {
@@ -473,13 +473,13 @@ int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
 	*fallback = 0;
 	char out[8192];
 	const char *const set[] = {"lpstat", "-d", NULL};
-	if (!cups(set, out, sizeof out)) {
+	if (!cups(set, out, sizeof out, 3)) {
 		const char *at = strstr(out, "destination: ");
 		if (at) SDL_snprintf(fallback, cap, "%.*s", (int)strcspn(at + 13, "\r\n"), at + 13);
 	}
 	const char *const all[] = {"lpstat", "-e", NULL};
 	int n = 0;
-	if (cups(all, out, sizeof out)) return 0;
+	if (cups(all, out, sizeof out, 4)) return 0;
 	for (const char *at = out; *at && n < PRINTERS;) {
 		size_t len = strcspn(at, " \t\r\n");
 		if (len && len < 128) SDL_snprintf(names[n++], 128, "%.*s", (int)len, at);
@@ -504,12 +504,12 @@ bool plat_print_file(const char *path, const char *printer, const char *media, c
 	args[n++] = path;
 	args[n] = NULL;
 	char said[1024];
-	int status = cups(args, said, sizeof said);
+	int status = cups(args, said, sizeof said, 180);
 	if (!status) return true;
 	/* what lp itself says is the best account of what is wrong */
 	const char *first = said + strspn(said, " \r\n");
 	if (*first) SDL_snprintf(error, cap, "%.*s", (int)strcspn(first, "\r\n"), first);
-	else SDL_strlcpy(error, status < 0 ? "the lp command (CUPS) is not installed, or does not answer" : "lp failed without saying why", cap);
+	else SDL_strlcpy(error, status == -2 ? "the lp command (CUPS) is not installed" : status == -1 ? "the print server did not answer" : "lp failed without saying why", cap);
 	return false;
 }
 

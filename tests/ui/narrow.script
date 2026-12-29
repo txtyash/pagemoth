@@ -1,0 +1,15 @@
+# A narrow window and a full bar: pointing at the zoom button must not take it
+# away, and the room to drop into must not lie over the buttons.
+#window 390 640
+#open docs/book.pdf
+wait
+move .5 .98
+sleep 500
+hover zoom
+sleep 600
+expect button zoom
+expect button zoom-in
+press zoom-in
+wait
+expect button zoom
+quit

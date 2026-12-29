@@ -17,7 +17,8 @@ text 2
 key Return
 wait
 expect mode normal
-expect printed -d HP_LaserJet -o media=Letter
+# no paper is forced: the printer knows what is loaded in it
+expect printed -d HP_LaserJet -o fit-to-page
 expect printed -o fit-to-page -P 2 --
 shot sent.bmp
 # remembered: straight to the pages
@@ -40,11 +41,19 @@ key Return
 wait
 expect toast does not exist
 shot refused.bmp
+# it is still listed, so it is kept: the fault may have been in the pages
 key p
 wait
 expect mode finder
+key Return
+wait
+expect printed -d broken_one
+cmd printer
+wait
 text Office
 key Return
+wait
+key p
 wait
 key Return
 wait

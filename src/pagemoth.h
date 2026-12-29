@@ -156,6 +156,7 @@ typedef struct {
 	bool sound;   /* of pages turning */
 	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *menu;    /* and what the menu does */
+	char *print_paper; /* what lp is told to print on; NULL: the printer's own */
 	char *editor; /* what opens a TeX source at a line: %f and %l */
 	char *errors[8]; int nerrors;
 } Config;
@@ -179,6 +180,7 @@ int bar_place(const Bar *b, int tool);      /* how many come before it in its zo
 void bar_add(Bar *b, int tool, int zone, int at); /* moves it when already there; at < 0: the end */
 void bar_remove(Bar *b, int tool);
 bool bar_parse(Bar *b, const char *list);   /* false when a name was not known */
+bool menu_parse(Bar *b, const char *list);  /* the menu's: one zone, no page number */
 void bar_format(const Bar *b, char *out, size_t cap);
 
 /* ---- tutor.c: the tour ---- */

@@ -79,6 +79,10 @@ watch = yes
 # English only, and slow on large scans.
 ocr = no
 
+# The paper lp is told to print on (Linux, macOS), by a name CUPS knows. Without
+# it the printer's own default is used.
+# print-paper = A4
+
 # What "open the TeX source here" (gs, or Ctrl+click) runs. %f is the file and
 # %l the line. Without it the place is copied to the clipboard.
 # editor = code -g %f:%l
