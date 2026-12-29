@@ -682,6 +682,48 @@ static char *fake_window(const char *request)
 }
 static char *no_window(const char *request) { (void)request; return NULL; }
 
+/* Answers with three megabytes: more than any buffer first guesses. */
+static void long_answer(intptr_t conn, const char *line)
+{
+	size_t n = 3 << 20;
+	char *s = xcalloc(1, n + 1);
+	memset(s, line[0], n);
+	plat_reply(conn, s);
+	free(s);
+}
+
+static void test_socket(void)
+{
+	char path[256];
+	temp_name(path, sizeof path, "sock");
+	CHECK(mkdtemp(path) != NULL);
+	char file[300];
+	SDL_snprintf(file, sizeof file, "%s/s", path);
+	SDL_setenv_unsafe("PAGEMOTH_SOCKET", file, 1);
+	CHECK(!plat_ask("state"));
+	CHECK(plat_serve(long_answer));
+	CHECK(!plat_serve(long_answer)); /* it is taken */
+	char *r = plat_ask("x");
+	CHECK(r && strlen(r) == 3 << 20 && r[0] == 'x');
+	free(r);
+	remove(file); /* gone from under it: stopping must still return */
+	plat_serve_stop();
+	CHECK(plat_serve(long_answer));
+	plat_serve_stop();
+	CHECK(!plat_ask("state") && remove(file)); /* and it takes its socket with it */
+	SDL_snprintf(file, sizeof file, "%s/s.lock", path);
+	remove(file);
+	rmdir(path);
+	SDL_unsetenv_unsafe("PAGEMOTH_SOCKET");
+}
+
+static char *tricky_window(const char *request)
+{
+	(void)request;
+	nasked++;
+	return xstrdup("{\"text\":\"\\\"error\\\":\\\"the page's text is not ready yet\\\"\",\"ok\":true}");
+}
+
 static void test_remote(void)
 {
 	CHECK(remote_refuses("delete-page") && remote_refuses("print") && remote_refuses("webster-key") && !remote_refuses("next-page") && !remote_refuses("quit"));
@@ -722,6 +764,15 @@ static void test_remote(void)
 	CHECK(r && strstr(r, "-32601"));
 	free(r);
 	CHECK(!mcp_answer(ctx, "not json", fake_window) && !mcp_answer(ctx, "[1,2", fake_window) && !mcp_answer(ctx, "7", fake_window));
+	/* what a page holds is not the window saying that it is still reading */
+	nasked = 0;
+	r = mcp_answer(ctx, "{\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"read_page\"}}", tricky_window);
+	CHECK(r && nasked == 1);
+	free(r);
+	/* control characters stay escaped, and what lies beyond U+FFFF stays itself */
+	r = mcp_answer(ctx, "{\"id\":\"a\\u001fb\xf0\x9d\x91\xa5\",\"method\":\"ping\"}", fake_window);
+	CHECK(r && strstr(r, "\"a\\u001fb\xf0\x9d\x91\xa5\""));
+	free(r);
 	fz_drop_context(ctx);
 }
 
@@ -792,6 +843,7 @@ int main(void)
 	test_dict();
 	test_webster();
 	test_remote();
+	test_socket();
 	test_reading();
 	test_hostile_names();
 	test_synctex_is_quick();

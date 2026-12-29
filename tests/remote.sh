@@ -38,7 +38,7 @@ fail() {
 send() {
 	for _ in $(seq 1 100); do
 		reply=$("$app" --command "$1" 2>&1) || true
-		case $reply in *"not ready"* | *'"state":"opening"'*) sleep 0.1 ;; *) break ;; esac
+		case $reply in *'"error":"the page'*'not ready yet"'* | *'"state":"opening"'*) sleep 0.1 ;; *) break ;; esac
 	done
 	case $reply in *$2*) ;; *) fail "$1 answered: $reply" ;; esac
 }
@@ -73,8 +73,29 @@ reply=$(printf '%s\n' \
 	'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_page","arguments":{}}}' | "$app" --mcp)
 case $reply in *'"id":2'*'page'*':2,'*'"id":3'*'Chapter 2'*) ;; *) fail "--mcp answered: $reply" ;; esac
 
+send "open //server/share/x.pdf" 'network paths'
+send two-pages '"ok":true'
+send "goto 4" '"page":4,'
+send text 'Chapter 4'
+send text 'Chapter 3'
+send "goto 1" '"page":1,'
 send quit '"ok":true'
 wait "$window" || fail "the window ended badly"
 [ ! -e "$PAGEMOTH_SOCKET" ] || fail "the socket was left behind"
+# a socket removed from under the window does not keep it from quitting
+eval "$wrap \"\$app\" --foreground --remote docs/book.pdf" >log 2>&1 &
+window=$!
+for _ in $(seq 1 100); do
+	"$app" --command state >/dev/null 2>&1 && break
+	sleep 0.2
+done
+mv "$PAGEMOTH_SOCKET" "$PAGEMOTH_SOCKET.moved"
+export PAGEMOTH_SOCKET="$PAGEMOTH_SOCKET.moved"
+"$app" --command quit >/dev/null || fail "the moved socket did not answer"
+for _ in $(seq 1 100); do
+	kill -0 "$window" 2>/dev/null || break
+	sleep 0.1
+done
+kill -0 "$window" 2>/dev/null && { kill "$window"; fail "did not quit"; }
 rm -rf "$sockets"
 echo "ok   remote"

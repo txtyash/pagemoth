@@ -636,6 +636,12 @@ static void socket_dir(char *out, size_t cap)
 }
 static int bind_private(sock_t fd, const struct sockaddr_un *at) { return bind(fd, (const struct sockaddr *)at, sizeof *at); }
 /* A socket is a reparse point: anything else at the path is left alone. */
+static uint64_t file_id(const char *path)
+{
+	WIN32_FILE_ATTRIBUTE_DATA a;
+	if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a)) return 0;
+	return (uint64_t)a.ftCreationTime.dwHighDateTime << 32 | a.ftCreationTime.dwLowDateTime;
+}
 static void remove_stale(const char *path)
 {
 	DWORD a = GetFileAttributesA(path);
@@ -695,6 +701,11 @@ static int bind_private(sock_t fd, const struct sockaddr_un *at)
 	umask(was);
 	return failed;
 }
+static uint64_t file_id(const char *path)
+{
+	struct stat st;
+	return lstat(path, &st) ? 0 : (uint64_t)st.st_ino;
+}
 static void remove_stale(const char *path)
 {
 	struct stat st;
@@ -706,8 +717,9 @@ static void remove_stale(const char *path)
 
 static struct {
 	SDL_Thread *thread;
-	SDL_AtomicInt stop;
+	SDL_AtomicInt stop, done;
 	sock_t fd;
+	uint64_t made; /* which file is ours at the path */
 	char path[108];
 	void (*got)(intptr_t, const char *);
 } server = {.fd = NO_SOCK};
@@ -770,6 +782,7 @@ static int SDLCALL listen_for(void *unused)
 		if (!SDL_GetAtomicInt(&server.stop) && same_user(c) && receive_line(c, line, sizeof line) >= 0) server.got((intptr_t)c, line);
 		else close_socket(c);
 	}
+	SDL_SetAtomicInt(&server.done, 1);
 	return 0;
 }
 
@@ -777,16 +790,25 @@ bool plat_serve(void (*got)(intptr_t conn, const char *line))
 {
 	struct sockaddr_un at;
 	if (!sockets_start() || !socket_address(&at)) return false;
-	sock_t other = reach(&at);
-	if (other != NO_SOCK) { close_socket(other); return false; } /* a window has it */
-	remove_stale(at.sun_path);
-	sock_t fd = new_socket();
+	/* two windows starting together must not take each other's for a stale one */
+	char lock[sizeof at.sun_path + 8];
+	SDL_snprintf(lock, sizeof lock, "%s.lock", at.sun_path);
+	int held = plat_lock(lock);
+	sock_t fd = NO_SOCK, other = reach(&at);
+	if (other != NO_SOCK) close_socket(other); /* a window has it */
+	else {
+		remove_stale(at.sun_path);
+		fd = new_socket();
+		if (fd != NO_SOCK && (bind_private(fd, &at) || listen(fd, 8))) { close_socket(fd); fd = NO_SOCK; }
+		if (fd != NO_SOCK) server.made = file_id(at.sun_path);
+	}
+	plat_unlock(held);
 	if (fd == NO_SOCK) return false;
-	if (bind_private(fd, &at) || listen(fd, 8)) { close_socket(fd); return false; }
 	server.fd = fd;
 	server.got = got;
 	SDL_strlcpy(server.path, at.sun_path, sizeof server.path);
 	SDL_SetAtomicInt(&server.stop, 0);
+	SDL_SetAtomicInt(&server.done, 0);
 	server.thread = SDL_CreateThread(listen_for, "remote", NULL);
 	if (!server.thread) { plat_serve_stop(); return false; }
 	return true;
@@ -803,16 +825,23 @@ void plat_serve_stop(void)
 {
 	if (server.fd == NO_SOCK) return;
 	SDL_SetAtomicInt(&server.stop, 1);
+	/* A connection wakes the thread, if the path still leads to us: it may have
+	 * been removed or taken, so it is not waited for without end. */
 	struct sockaddr_un at;
-	if (server.thread && socket_address(&at)) {
+	bool ours = socket_address(&at) && file_id(server.path) == server.made;
+	if (ours) {
 		sock_t wake = reach(&at);
 		if (wake != NO_SOCK) close_socket(wake);
-		SDL_WaitThread(server.thread, NULL);
+	}
+	if (server.thread) {
+		for (int i = 0; ours && i < 100 && !SDL_GetAtomicInt(&server.done); i++) SDL_Delay(10);
+		if (SDL_GetAtomicInt(&server.done)) SDL_WaitThread(server.thread, NULL);
+		else SDL_DetachThread(server.thread); /* it ends with the program */
 	}
 	server.thread = NULL;
 	close_socket(server.fd);
 	server.fd = NO_SOCK;
-	remove_stale(server.path);
+	if (ours) remove_stale(server.path);
 }
 
 char *plat_ask(const char *request)
@@ -824,9 +853,23 @@ char *plat_ask(const char *request)
 	set_timeout(fd, 10000);
 	char *out = NULL;
 	if (send_all(fd, request, strlen(request)) && send_all(fd, "\n", 1)) {
-		size_t cap = 1 << 20;
-		out = xcalloc(1, cap);
-		if (receive_line(fd, out, cap) < 0) { free(out); out = NULL; }
+		/* as long as it is: a selection may be a whole book */
+		size_t cap = 1 << 16, n = 0;
+		out = xrealloc(NULL, cap);
+		for (;;) {
+			if (n + 1 == cap) {
+				if (cap >= 1 << 28) break;
+				out = xrealloc(out, cap *= 2);
+			}
+			int k = (int)recv(fd, out + n, (int)(cap - 1 - n), 0);
+			if (k <= 0) break;
+			char *end = memchr(out + n, '\n', (size_t)k);
+			n += (size_t)k;
+			if (end) { *end = 0; goto answered; }
+		}
+		free(out);
+		out = NULL;
+	answered:;
 	}
 	close_socket(fd);
 	return out;
