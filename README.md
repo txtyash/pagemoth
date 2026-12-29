@@ -48,8 +48,9 @@ reader, not a full editor. It does not yet have:
 - drawing or signatures
 - text recognition in languages other than English
 
-Printing opens the system's dialog on Windows. On Linux and macOS it goes to the
-default printer through `lp` (CUPS), after asking which pages.
+Printing opens the system's dialog on Windows. On Linux and macOS it goes through
+`lp` (CUPS), after asking which pages: to the printer chosen before, else the
+system's default, else the one you pick from the list (`:printer` changes it).
 
 ## Installing
 

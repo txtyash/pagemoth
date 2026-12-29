@@ -12,7 +12,7 @@
 /* What changes a file, prints, starts another program or sends words away is
  * left to the person at the window. */
 static const char *const refused[] = {"highlight", "underline", "strike-out", "note", "turn-page", "delete-page",
-	"move-page-earlier", "move-page-later", "add-pdf", "export-image", "print", "wiktionary", "webster", "webster-key", "edit-source"};
+	"move-page-earlier", "move-page-later", "add-pdf", "export-image", "print", "printer", "wiktionary", "webster", "webster-key", "edit-source"};
 
 bool remote_refuses(const char *command)
 {

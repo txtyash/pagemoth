@@ -11,6 +11,8 @@ int hist_ui_bar = -1;
 char hist_ui_theme[24];
 char hist_ui_toolbar[320];
 char hist_ui_style[24];
+char hist_ui_printer[128];
+static char printer_was[128];
 int hist_ui_sound = -1;
 int hist_ui_webster = -1;
 /* what the file said when last read or written: anything else was chosen here */
@@ -85,7 +87,7 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-typedef struct { int bar; char theme[24], toolbar[320], style[24]; int sound, webster; } Choices;
+typedef struct { int bar; char theme[24], toolbar[320], style[24]; int sound, webster; char printer[128]; } Choices;
 
 static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
@@ -97,6 +99,7 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
 		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
 		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); continue; }
+		if (ui && !strncmp(line, "#printer ", 9)) { SDL_strlcpy(ui->printer, line + 9, sizeof ui->printer); continue; }
 		if (ui && !strncmp(line, "#style ", 7)) { SDL_strlcpy(ui->style, line + 7, sizeof ui->style); continue; }
 		if (ui && !strncmp(line, "#webster ", 9)) { ui->webster = atoi(line + 9) != 0; continue; }
 		if (ui && !strncmp(line, "#sound ", 7)) { ui->sound = atoi(line + 7) != 0; continue; }
@@ -164,6 +167,8 @@ void hist_load(void)
 	SDL_strlcpy(toolbar_was, ui.toolbar, sizeof toolbar_was);
 	SDL_strlcpy(hist_ui_style, ui.style, sizeof hist_ui_style);
 	SDL_strlcpy(style_was, ui.style, sizeof style_was);
+	SDL_strlcpy(hist_ui_printer, ui.printer, sizeof hist_ui_printer);
+	SDL_strlcpy(printer_was, ui.printer, sizeof printer_was);
 	hist_ui_sound = sound_was = ui.sound;
 	hist_ui_webster = webster_was = ui.webster;
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
@@ -243,6 +248,7 @@ static uint64_t ours(void)
 	h = fnv(h, hist_ui_style, strlen(hist_ui_style) + 1);
 	h = fnv(h, &hist_ui_sound, sizeof hist_ui_sound);
 	h = fnv(h, &hist_ui_webster, sizeof hist_ui_webster);
+	h = fnv(h, hist_ui_printer, strlen(hist_ui_printer) + 1);
 	h = fnv(h, &hist_win_w, sizeof hist_win_w);
 	return fnv(h, &hist_win_h, sizeof hist_win_h);
 }
@@ -269,6 +275,7 @@ void hist_save(void)
 	if (strcmp(hist_ui_style, style_was)) { SDL_strlcpy(ui.style, hist_ui_style, sizeof ui.style); SDL_strlcpy(style_was, hist_ui_style, sizeof style_was); }
 	if (hist_ui_sound != sound_was) ui.sound = sound_was = hist_ui_sound;
 	if (hist_ui_webster != webster_was) ui.webster = webster_was = hist_ui_webster;
+	if (strcmp(hist_ui_printer, printer_was)) { SDL_strlcpy(ui.printer, hist_ui_printer, sizeof ui.printer); SDL_strlcpy(printer_was, hist_ui_printer, sizeof printer_was); }
 	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
 	for (int i = 0; i < n; i++) {
 		if (listed(touched, ntouched, disk[i].path) || listed(removed, nremoved, disk[i].path)) {
@@ -293,6 +300,7 @@ void hist_save(void)
 		if (*ui.theme) fprintf(f, "#theme %s\n", ui.theme);
 		if (*ui.toolbar) fprintf(f, "#toolbar %s\n", ui.toolbar);
 		if (*ui.style) fprintf(f, "#style %s\n", ui.style);
+		if (*ui.printer) fprintf(f, "#printer %s\n", ui.printer);
 		if (ui.sound >= 0) fprintf(f, "#sound %d\n", ui.sound);
 		if (ui.webster >= 0) fprintf(f, "#webster %d\n", ui.webster);
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);

@@ -1,0 +1,52 @@
+# Several printers and no default: one is asked for and remembered, its name and
+# the paper go to lp, and what lp says is shown when it refuses.
+#system Linux Darwin
+#printers Office_A4 HP_LaserJet broken_one
+#window 900 600
+#open docs/book.pdf
+wait
+key p
+wait
+expect mode finder
+shot choose.bmp
+text HP
+key Return
+wait
+expect mode finder
+text 2
+key Return
+wait
+expect mode normal
+expect printed -d HP_LaserJet -o media=Letter
+expect printed -o fit-to-page -P 2 --
+shot sent.bmp
+# remembered: straight to the pages
+key p
+wait
+text 3
+key Return
+wait
+expect printed -d HP_LaserJet
+# another can be chosen; a refusal shows lp's words and is not held to
+cmd printer
+wait
+text broken
+key Return
+wait
+expect mode normal
+key p
+wait
+key Return
+wait
+expect toast does not exist
+shot refused.bmp
+key p
+wait
+expect mode finder
+text Office
+key Return
+wait
+key Return
+wait
+expect printed -d Office_A4
+quit

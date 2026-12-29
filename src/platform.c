@@ -193,9 +193,11 @@ bool plat_replaces_open_files(void) { return false; }
 
 bool plat_has_print_dialog(void) { return true; }
 
-bool plat_print_file(const char *path, const char *pages, char *error, size_t cap)
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap) { (void)names; (void)cap; *fallback = 0; return 0; }
+
+bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap)
 {
-	(void)path; (void)pages;
+	(void)path; (void)printer; (void)media; (void)pages;
 	SDL_strlcpy(error, "not used on Windows", cap);
 	return false;
 }
@@ -429,22 +431,86 @@ int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage 
 	return -1;
 }
 
-/* CUPS takes a PDF as it is. */
-bool plat_print_file(const char *path, const char *pages, char *error, size_t cap)
+/* One of CUPS's commands, in English so that it can be read: its exit status,
+ * and what it said (its complaints too). -1: not installed, or it never ended. */
+static int cups(const char *const *args, char *out, size_t cap)
 {
-	const char *args[8] = {"lp"};
+	*out = 0;
+	SDL_Environment *env = SDL_CreateEnvironment(true);
+	SDL_SetEnvironmentVariable(env, "LC_ALL", "C", true);
+	SDL_PropertiesID props = SDL_CreateProperties();
+	SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+	SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+	SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+	SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+	SDL_Process *p = SDL_CreateProcessWithProperties(props);
+	SDL_DestroyProperties(props);
+	SDL_DestroyEnvironment(env);
+	if (!p) return -1;
+	SDL_IOStream *from = SDL_GetProcessOutput(p);
+	size_t n = 0, got;
+	int status = -1;
+	/* a print server that does not answer must not hold the window for ever */
+	for (Uint64 until = SDL_GetTicks() + 10000;;) {
+		bool ended = SDL_WaitProcess(p, false, &status);
+		char more[512];
+		while (from && (got = SDL_ReadIO(from, more, sizeof more)) > 0) {
+			size_t keep = MIN(got, cap - 1 - n);
+			memcpy(out + n, more, keep);
+			n += keep;
+		}
+		if (ended) break;
+		if (SDL_GetTicks() > until) { SDL_KillProcess(p, true); SDL_WaitProcess(p, true, NULL); status = -1; break; }
+		SDL_Delay(5);
+	}
+	out[n] = 0;
+	SDL_DestroyProcess(p);
+	return status;
+}
+
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap)
+{
+	*fallback = 0;
+	char out[8192];
+	const char *const set[] = {"lpstat", "-d", NULL};
+	if (!cups(set, out, sizeof out)) {
+		const char *at = strstr(out, "destination: ");
+		if (at) SDL_snprintf(fallback, cap, "%.*s", (int)strcspn(at + 13, "\r\n"), at + 13);
+	}
+	const char *const all[] = {"lpstat", "-e", NULL};
+	int n = 0;
+	if (cups(all, out, sizeof out)) return 0;
+	for (const char *at = out; *at && n < PRINTERS;) {
+		size_t len = strcspn(at, " \t\r\n");
+		if (len && len < 128) SDL_snprintf(names[n++], 128, "%.*s", (int)len, at);
+		at += len;
+		at += strcspn(at, "\n");
+		if (*at) at++;
+	}
+	return n;
+}
+
+/* CUPS takes a PDF as it is. */
+bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap)
+{
+	const char *args[16] = {"lp"};
+	char size[32];
 	int n = 1;
+	if (*printer) { args[n++] = "-d"; args[n++] = printer; }
+	if (*media) { SDL_snprintf(size, sizeof size, "media=%s", media); args[n++] = "-o"; args[n++] = size; }
+	args[n++] = "-o"; args[n++] = "fit-to-page"; /* a page larger than the paper is not cut off */
 	if (*pages) { args[n++] = "-P"; args[n++] = pages; }
 	args[n++] = "--";
 	args[n++] = path;
 	args[n] = NULL;
-	SDL_Process *p = SDL_CreateProcess(args, false);
-	if (!p) { SDL_strlcpy(error, "the lp command (CUPS) is not installed", cap); return false; }
-	int status = -1;
-	SDL_WaitProcess(p, true, &status);
-	SDL_DestroyProcess(p);
-	if (status) SDL_strlcpy(error, "lp refused it: is there a default printer, and are the pages right?", cap);
-	return !status;
+	char said[1024];
+	int status = cups(args, said, sizeof said);
+	if (!status) return true;
+	/* what lp itself says is the best account of what is wrong */
+	const char *first = said + strspn(said, " \r\n");
+	if (*first) SDL_snprintf(error, cap, "%.*s", (int)strcspn(first, "\r\n"), first);
+	else SDL_strlcpy(error, status < 0 ? "the lp command (CUPS) is not installed, or does not answer" : "lp failed without saying why", cap);
+	return false;
 }
 
 #ifdef __APPLE__

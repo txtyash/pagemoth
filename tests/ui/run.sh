@@ -52,8 +52,21 @@ for script; do
 	files=$(sed -n 's/^#open //p' "$script" | tr -d '\r')
 	# An lp of our own: it writes down what it was asked to print.
 	mkdir -p "$dir/bin"
-	printf '#!/bin/sh\necho "$@" >>"%s/printed"\n' "$dir" >"$dir/bin/lp"
-	chmod +x "$dir/bin/lp"
+	# "#printers NAME..." are what CUPS knows of; a "broken" one refuses.
+	printers=$(sed -n 's/^#printers //p' "$script" | tr -d '\r')
+	cat >"$dir/bin/lp" <<EOF
+#!/bin/sh
+echo "\$@" >>"$dir/printed"
+case "\$*" in *broken*) echo "lp: The printer or class does not exist." >&2; exit 1 ;; esac
+EOF
+	cat >"$dir/bin/lpstat" <<EOF
+#!/bin/sh
+case \$1 in
+-e) for p in $printers; do echo "\$p"; done ;;
+-d) echo "no system default destination" ;;
+esac
+EOF
+	chmod +x "$dir/bin/lp" "$dir/bin/lpstat"
 	# A curl of our own, so that no test goes to the network: it answers for
 	# Merriam-Webster and writes down what it was given.
 	cp tests/ui/fake-curl.sh "$dir/bin/curl"

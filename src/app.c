@@ -964,6 +964,18 @@ static uint8_t *page_image(void *user, int page, int maxw, int maxh, int *w, int
 	return out;
 }
 
+/* The paper a page was made for, when it is one of the common ones. */
+static const char *media_of(const Doc *d)
+{
+	const Page *p = &d->pages[view_page(d)];
+	float w = MIN(p->w, p->h), h = MAX(p->w, p->h);
+	if (fabsf(w - 595) < 6 && fabsf(h - 842) < 6) return "A4";
+	if (fabsf(w - 612) < 6 && fabsf(h - 792) < 6) return "Letter";
+	return "";
+}
+
+static char printer[128]; /* where this print goes: "" leaves it to CUPS */
+
 static void pages_typed(const char *pages, int unused)
 {
 	(void)unused;
@@ -972,8 +984,51 @@ static void pages_typed(const char *pages, int unused)
 	while (*pages == ' ') pages++;
 	if (strspn(pages, "0123456789-, ") != strlen(pages)) { app_toast("Pages are written like 1-3,5"); return; }
 	char error[256];
-	if (plat_print_file(d->path, pages, error, sizeof error)) app_toast("Sent to the printer");
-	else app_toast("Not printed: %s", error);
+	if (plat_print_file(d->path, printer, media_of(d), pages, error, sizeof error)) {
+		if (*printer) app_toast("Sent to %s", printer);
+		else app_toast("Sent to the printer");
+	} else {
+		app_toast("Not printed: %s", error);
+		app.toast_until += 4;
+		*hist_ui_printer = 0; /* ask again next time: that one may be gone */
+	}
+}
+
+static void ask_pages(void)
+{
+	char hint[200];
+	SDL_snprintf(hint, sizeof hint, "Pages%s%s, such as 1-3,5 (empty prints all)", *printer ? " for " : " to print", printer);
+	ui_ask(hint, "", pages_typed);
+}
+
+static bool print_after; /* a printer was asked for on the way to printing */
+
+static void printer_chosen(const char *name, int i)
+{
+	(void)i;
+	SDL_strlcpy(hist_ui_printer, name, sizeof hist_ui_printer);
+	SDL_strlcpy(printer, name, sizeof printer);
+	if (print_after) ask_pages();
+	else app_toast("Printing goes to %s", name);
+}
+
+static void choose_printer(char names[PRINTERS][128], int n, bool then_print)
+{
+	char *options[PRINTERS];
+	for (int i = 0; i < n; i++) options[i] = names[i];
+	print_after = then_print;
+	ui_choose("Print to", options, n, printer_chosen);
+}
+
+static void c_printer(int n, char c)
+{
+	APP;
+	if (plat_has_print_dialog()) { app_toast("The printer is chosen in the print dialog"); return; }
+	char names[PRINTERS][128], fallback[128];
+	int found = plat_printers(names, fallback, sizeof fallback);
+	if (!found) { app_toast("No printers are set up (lpstat -e lists none)"); return; }
+	asked_for.doc = cur_doc();
+	choose_printer(names, found, false);
 }
 
 static void c_print(int n, char c)
@@ -992,7 +1047,15 @@ static void c_print(int n, char c)
 	}
 	if (!d->pdf) { app_toast("Only PDF files can be printed here"); return; }
 	if (d->password) { app_toast("A password-protected PDF cannot be printed here"); return; } /* lp cannot open it */
-	ui_ask("Pages to print, such as 1-3,5 (empty prints all)", "", pages_typed);
+	/* the one chosen before, else the system's default, else the only one */
+	char names[PRINTERS][128], fallback[128];
+	int found = plat_printers(names, fallback, sizeof fallback);
+	*printer = 0;
+	for (int i = 0; i < found; i++) if (!strcmp(names[i], hist_ui_printer)) SDL_strlcpy(printer, hist_ui_printer, sizeof printer);
+	if (!*printer && *fallback) SDL_strlcpy(printer, fallback, sizeof printer);
+	if (!*printer && found == 1) SDL_strlcpy(printer, names[0], sizeof printer);
+	if (!*printer && found > 1) choose_printer(names, found, true);
+	else ask_pages();
 }
 
 static void nothing_chosen(const char *text, int i) { (void)text; (void)i; }
@@ -1541,6 +1604,7 @@ const Command commands[] = {
 	{"reopen-tab", "Reopen the closed tab", c_reopen, G_FILE, true},
 	{"reload", "Reload from disk", c_reload, G_FILE, true},
 	{"print", "Print", c_print, G_FILE, true},
+	{"printer", "Choose the printer", c_printer, G_FILE, true},
 	{"thumbnails", "Pictures of the pages", c_thumbnails, G_JUMP, true},
 	{"present", "Present: one page, full screen", c_present, G_VIEW, true},
 	{"recognize-text", "Read the text in scanned pages", c_recognise, G_FIND, true},

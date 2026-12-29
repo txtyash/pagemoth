@@ -94,7 +94,11 @@ bool plat_has_print_dialog(void);
 typedef uint8_t *(*PageImage)(void *user, int page, int maxw, int maxh, int *w, int *h);
 /* 1 printed, 0 the reader changed their mind, -1 failed with the reason. */
 int plat_print_dialog(SDL_Window *win, const char *title, int npages, PageImage image, void *user, char *error, size_t cap);
-bool plat_print_file(const char *path, const char *pages, char *error, size_t cap); /* pages "" is all of them */
+/* Where lp can print to, and which of those is the default ("" when none is). */
+#define PRINTERS 32
+int plat_printers(char names[PRINTERS][128], char *fallback, size_t cap);
+/* printer and media "": whatever CUPS would take; pages "" is all of them */
+bool plat_print_file(const char *path, const char *printer, const char *media, const char *pages, char *error, size_t cap);
 const char *plat_home(void);
 bool plat_is_absolute(const char *path);
 /* The system's curl, for a process made with these properties: where it is, or false. */
@@ -247,6 +251,7 @@ extern int hist_ui_bar;
 extern char hist_ui_theme[24];
 extern char hist_ui_style[24];
 extern int hist_ui_sound; /* -1 when never chosen */
+extern char hist_ui_printer[128]; /* "" until one is chosen */
 extern int hist_ui_webster; /* 0 when turned off in favour of the built-in one */
 extern char hist_ui_toolbar[320];
 void hist_load(void);
