@@ -1,0 +1,5 @@
+Merriam-Webster-light.png and Merriam-Webster-dark.png are the Merriam-Webster
+logo, a registered trademark of Merriam-Webster, Incorporated, as published for
+applications that use its API, unmodified:
+https://dictionaryapi.com/info/branding-guidelines
+They are not covered by this project's licence.

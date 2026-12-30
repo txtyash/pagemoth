@@ -245,6 +245,9 @@ static const char *const fs_src =
 EMBED(font_regular, ASSET_DIR "/Inter-Regular.ttf");
 EMBED(font_bold, ASSET_DIR "/Inter-SemiBold.ttf");
 EMBED(logo_svg, ASSET_DIR "/../data/pagemoth.svg");
+EMBED(mw_light, ASSET_DIR "/Merriam-Webster-light.png");
+EMBED(mw_dark, ASSET_DIR "/Merriam-Webster-dark.png");
+extern const unsigned char mw_light[], mw_light_end[], mw_dark[], mw_dark_end[];
 extern const unsigned char logo_svg[], logo_svg_end[];
 extern const unsigned char font_regular[], font_regular_end[], font_bold[], font_bold_end[];
 
@@ -886,6 +889,47 @@ static fz_pixmap *logo_render(int px)
 		pix = NULL;
 	}
 	return pix;
+}
+
+static fz_pixmap *webster_render(int px, bool dark)
+{
+	const unsigned char *from = dark ? mw_dark : mw_light, *end = dark ? mw_dark_end : mw_light_end;
+	fz_buffer *buf = NULL;
+	fz_image *img = NULL;
+	fz_pixmap *full = NULL, *pix = NULL;
+	fz_var(buf); fz_var(img); fz_var(full); fz_var(pix);
+	fz_try(fctx) {
+		buf = fz_new_buffer_from_copied_data(fctx, from, (size_t)(end - from));
+		img = fz_new_image_from_buffer(fctx, buf);
+		full = fz_get_pixmap_from_image(fctx, img, NULL, NULL, NULL, NULL);
+		pix = fz_scale_pixmap(fctx, full, 0, 0, (float)px, (float)px, NULL);
+	} fz_always(fctx) {
+		fz_drop_pixmap(fctx, full);
+		fz_drop_image(fctx, img);
+		fz_drop_buffer(fctx, buf);
+	} fz_catch(fctx) {
+		fz_report_error(fctx);
+		pix = NULL;
+	}
+	return pix;
+}
+
+void gfx_webster_logo(float x, float y, int px, bool dark)
+{
+	static struct { int px; bool dark; GLuint tex; } made;
+	if (made.px != px || made.dark != dark) {
+		fz_pixmap *pix = webster_render(px, dark);
+		if (!pix || pix->n != 4) { fz_drop_pixmap(fctx, pix); return; }
+		flush();
+		if (made.tex) gfx_tex_free(made.tex);
+		made.tex = gfx_tex_new(pix->w, pix->h);
+		made.px = px; made.dark = dark;
+		gfx_tex_upload(made.tex, pix->w, pix->h, pix->samples);
+		fz_drop_pixmap(fctx, pix);
+	}
+	bind(made.tex);
+	static const float none[4];
+	quad((Rect){x, y, x + (float)px, y + (float)px}, 0, 0, 1, 1, 0xffffffff, none, M_IMAGE);
 }
 
 static struct { int px; GLuint tex; } logos[4];

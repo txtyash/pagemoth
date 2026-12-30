@@ -29,6 +29,17 @@ MINGW* | MSYS*)
 	;;
 esac
 cd "$out"
+# A Merriam-Webster key and a curl of our own: a word selected from outside is
+# not to be asked of them.
+case $(uname -s) in
+Linux | Darwin)
+	mkdir -p "$out/bin" "$XDG_STATE_HOME/pagemoth"
+	cp "$OLDPWD/tests/ui/fake-curl.sh" "$out/bin/curl"
+	chmod +x "$out/bin/curl"
+	export PATH="$out/bin:$PATH"
+	echo testkey-1234 >"$XDG_STATE_HOME/pagemoth/merriam-webster.key"
+	;;
+esac
 
 fail() {
 	echo "FAIL remote: $1"
@@ -61,6 +72,8 @@ send next-page '"page":4,'
 send "goto 1" '"page":1,'
 send text 'Chapter 1'
 send "select scheduler" '"selection":"scheduler"'
+sleep 2 # long enough for the panel of meanings to have asked
+[ ! -e "$out/curl-args" ] || fail "a word selected from outside was sent to Merriam-Webster"
 send "select scheduleq" 'not found'
 send clear '"ok":true'
 send delete-page 'person at the window'
@@ -103,6 +116,21 @@ MINGW* | MSYS*) ;;
 		sleep 0.1
 	done
 	kill -0 "$window" 2>/dev/null && { kill "$window"; fail "did not quit"; }
+	;;
+esac
+# nor later, when the person leaves the tab and comes back to those words
+case $(uname -s) in
+Linux | Darwin)
+	printf 'sleep 6000\nkey g\nkey t\nsleep 500\nkey g\nkey T\nsleep 2000\nquit\n' >"$out/back.script"
+	eval "$wrap \"\$app\" --foreground --remote --script back.script docs/book.pdf docs/slides.pdf" >log 2>&1 &
+	window=$!
+	for _ in $(seq 1 100); do
+		"$app" --command state >/dev/null 2>&1 && break
+		sleep 0.2
+	done
+	send "select scheduler" '"selection":"scheduler"'
+	wait "$window" || fail "the window with a selection ended badly"
+	[ ! -e "$out/curl-args" ] || fail "a word selected from outside was sent after another tab was looked at"
 	;;
 esac
 rm -rf "$sockets"

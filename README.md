@@ -179,7 +179,7 @@ While presenting, `Space`, the arrows, a click or the wheel change page, and `Es
 The dictionary built in works offline and needs nothing. To see Merriam-Webster's
 definitions, pronunciation and word origin instead, register at
 [dictionaryapi.com](https://dictionaryapi.com) for a free, non-commercial key to the
-Collegiate Dictionary, select a word, press **Add Merriam-Webster key** (or run
+Collegiate® Dictionary, select a word, press **Add Merriam-Webster key** (or run
 `:webster-key`) and paste it.
 
 With a key, each word you select is sent to dictionaryapi.com, using the system's

@@ -695,7 +695,10 @@ static void test_webster(void)
 	mw_remember("qwxzv", MW_NONE, &got, now);
 	mw_remember("unreachable", MW_FAILED, &got, now);
 	mw_set_file(file);
-	CHECK(mw_ask("serendipity", &got) == MW_FOUND && !mw_pending() && !strcmp(got.use[0].def[0], "a lucky find"));
+	CHECK(mw_ask("serendipity", &got, true) == MW_FOUND && !mw_pending() && !strcmp(got.use[0].def[0], "a lucky find"));
+	/* with no person behind it, nothing is asked: only what is kept answers */
+	CHECK(mw_ask("notaskedfor", &got, false) == MW_OFF && !mw_pending());
+	CHECK(mw_ask("serendipity", &got, false) == MW_FOUND);
 	CHECK(mw_recall("qwxzv", &got, now) == MW_NONE && mw_recall("unreachable", &got, now) == MW_OFF);
 	CHECK(mw_recall("serendipity", &got, now + 29 * day) == MW_FOUND);
 	CHECK(mw_recall("serendipity", &got, now + 31 * day) == MW_OFF && mw_recall("serendipity", &got, now - 2 * day) == MW_OFF);

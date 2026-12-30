@@ -91,7 +91,8 @@ $(BUILD)/%.o: src/%.c $(wildcard src/*.h) Makefile VERSION
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(ALL_CFLAGS) -c -o $@ $<
 
-$(BUILD)/gfx.o: assets/Inter-Regular.ttf assets/Inter-SemiBold.ttf data/pagemoth.svg
+$(BUILD)/gfx.o: assets/Inter-Regular.ttf assets/Inter-SemiBold.ttf data/pagemoth.svg \
+	assets/Merriam-Webster-light.png assets/Merriam-Webster-dark.png
 
 $(BUILD)/unit$(EXE): tests/unit.c $(LIB_OBJ)
 	$(CC) $(CPPFLAGS) $(ALL_CFLAGS) $(LDFLAGS) $(if $(filter Windows_NT,$(OS)),-static -mconsole) -Isrc -o $@ tests/unit.c $(LIB_OBJ) $(ALL_LIBS)

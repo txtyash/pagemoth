@@ -31,6 +31,7 @@ expect webster 2
 expect button define-source
 expect clear define-source
 expect clear define-close
+expect webster-logo 50
 shot webster.bmp
 cmd theme-dark
 sleep 600
@@ -41,6 +42,7 @@ sleep 600
 press define-source
 wait
 expect webster 0
+expect webster-logo 0
 press define-source
 wait
 expect webster 2

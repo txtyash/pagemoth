@@ -1981,7 +1981,9 @@ static float senses(const Entry *e, float x, float y, float w, float limit, bool
 }
 
 static int webster_shown; /* what the panel last had from it */
+static int webster_logo; /* and the size its logo was drawn at */
 int ui_webster(void) { return webster_shown; }
+int ui_webster_logo(void) { return webster_logo; }
 
 /* Merriam-Webster's answer: how it is said, what it means, where it is from. */
 static float webster_body(const Webster *m, float x, float y, float w, float limit, bool draw)
@@ -2014,6 +2016,14 @@ static float webster_body(const Webster *m, float x, float y, float w, float lim
 	return h;
 }
 
+/* Merriam-Webster's terms forbid queries no person made: not those of a
+ * recording, nor of words selected from outside. */
+static bool may_ask(const Doc *d)
+{
+	bool outside = d->sel_driven && !memcmp(&d->sel_a, &d->driven_a, sizeof d->sel_a) && !memcmp(&d->sel_b, &d->driven_b, sizeof d->sel_b);
+	return !outside && !script_replaying();
+}
+
 /* A panel by the selected word: its meanings, or that they are on their way. */
 static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *busy)
 {
@@ -2027,6 +2037,7 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 		defined.closed = false;
 		mw_retry(); /* a new selection is a new try */
 	}
+	webster_logo = 0;
 	if (defined.closed) return;
 	static Entry e;
 	int state = dict_ask(w, &e);
@@ -2036,7 +2047,7 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 	float pad = 14 * u, width = MIN(340 * u, vw - 2 * EDGE), inner = width - 2 * pad, head = 40 * u;
 	/* the built-in answer shows at once; Merriam-Webster's takes its place */
 	static Webster m;
-	int web = hist_ui_webster != 0 && state != DICT_LOADING ? mw_ask(w, &m) : MW_OFF;
+	int web = hist_ui_webster != 0 && state != DICT_LOADING ? mw_ask(w, &m, may_ask(d)) : MW_OFF;
 	bool wide = web == MW_FOUND;
 	webster_shown = web;
 	static const char *const trouble[] = {[MW_FAILED] = "Merriam-Webster cannot be reached", [MW_BADKEY] = "Merriam-Webster refused the key",
@@ -2047,8 +2058,17 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 	float bar = reserved(), below = MAX(word.y1, chips_y + 30 * u) + 8 * u, above = MIN(word.y0, chips_y) - 8 * u;
 	float room_below = vh - EDGE - bar - below, room_above = above - EDGE;
 	bool under = room_below >= 220 * u || room_below >= room_above;
-	float foot = 36 * u, extra = note ? 20 * u : 0;
+	/* their logo stands by their words, at one of the sizes they allow */
+	int logo = u < 1.5f ? 50 : u < 2.25f ? 100 : 125;
+	float foot = wide ? (float)logo + 16 * u : 36 * u, extra = note ? 20 * u : 0;
 	float room = MIN(under ? room_below : room_above, (wide ? 420 : 340) * u) - head - foot - extra - 8 * u;
+	if (room < 60 * u && wide) { /* no room for theirs with its logo: ours still fits */
+		wide = false;
+		note = "No room here for Merriam-Webster\u2019s answer";
+		if (!extra) extra = 20 * u;
+		foot = 36 * u;
+		room = MIN(under ? room_below : room_above, 340 * u) - head - foot - extra - 8 * u;
+	}
 	if (room < 60 * u) return;
 	float body = wide ? webster_body(&m, 0, 0, inner, room, false)
 		: state == DICT_FOUND ? senses(&e, 0, 0, inner, room, false) : 26 * u;
@@ -2078,7 +2098,13 @@ static void draw_definition(Doc *d, Rect word, float chips_y, double now, bool *
 		*busy = true;
 	}
 	/* whose words these are, and the way to the other dictionary or to a key */
-	gfx_text(FONT_REGULAR, 10 * u, b.x0 + pad, floorf(b.y1 - 14 * u), theme.faint, wide ? "Merriam-Webster\u2019s Collegiate" : "Open English WordNet");
+	if (wide) {
+		float ly = floorf(b.y1 - (float)logo - 8 * u), tx = b.x0 + pad + (float)logo + 8 * u;
+		gfx_webster_logo(floorf(b.x0 + pad), ly, logo, app.dark > .5f);
+		webster_logo = logo;
+		gfx_text(FONT_REGULAR, 10 * u, tx, floorf(ly + (float)logo / 2 - 3 * u), theme.faint, "Merriam-Webster\u2019s");
+		gfx_text(FONT_REGULAR, 10 * u, tx, floorf(ly + (float)logo / 2 + 11 * u), theme.faint, "Collegiate\u00ae");
+	} else gfx_text(FONT_REGULAR, 10 * u, b.x0 + pad, floorf(b.y1 - 14 * u), theme.faint, "Open English WordNet");
 	bool key = mw_has_key();
 	const char *other = !key ? "Add Merriam-Webster key" : hist_ui_webster == 0 ? "Use Merriam-Webster" : "Use WordNet";
 	if (key && web == MW_BADKEY) other = "Change key";

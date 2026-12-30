@@ -429,7 +429,7 @@ void mw_step(void)
 bool mw_pending(void) { return ask.proc != NULL; }
 
 /* Never waits. */
-int mw_ask(const char *word, Webster *out)
+int mw_ask(const char *word, Webster *out, bool may)
 {
 	memset(out, 0, sizeof *out);
 	if (!mw_has_key()) return MW_OFF;
@@ -440,6 +440,7 @@ int mw_ask(const char *word, Webster *out)
 	if (ask.proc && !strcmp(ask.word, word)) return MW_LOADING;
 	int kept = mw_recall(word, out, (long long)time(NULL));
 	if (kept != MW_OFF) { keep(word, kept, out); return kept; }
+	if (!may) return MW_OFF;
 	if (ask.proc) end(); /* another word is wanted now */
 	int state = start(word);
 	if (state != MW_LOADING) keep(word, state, out);

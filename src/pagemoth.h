@@ -236,7 +236,9 @@ bool mw_has_key(void);
 enum { MW_KEY_BAD, MW_KEY_KEPT, MW_KEY_UNSAVED };
 int mw_set_key(const char *value);
 int mw_parse(fz_context *ctx, const char *reply, Webster *out);
-int mw_ask(const char *word, Webster *out);
+/* "may" asks the service when nothing is kept; without it only what is known
+ * comes back. Its terms forbid queries no person made. */
+int mw_ask(const char *word, Webster *out, bool may);
 int mw_recall(const char *word, Webster *out, long long now); /* from the file of answers */
 void mw_remember(const char *word, int state, const Webster *entry, long long when);
 void mw_step(void);
@@ -312,6 +314,8 @@ void gfx_glass(Rect r, float radius, Color tint, float opacity);
 void gfx_line(float x0, float y0, float x1, float y1, float width, Color c); /* round ends */
 void gfx_read(uint8_t *rgba); /* the frame, bottom row first */
 void gfx_logo(float cx, float cy, float size, float alpha);
+/* Merriam-Webster's logo, as they publish it: x, y is its top left corner */
+void gfx_webster_logo(float x, float y, int px, bool dark);
 SDL_Surface *gfx_logo_surface(int px); /* for the window's icon; caller frees */
 void gfx_blend(int mode);
 void gfx_clip(const Rect *r); /* NULL to clear */
@@ -399,6 +403,8 @@ typedef struct Doc {
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
 	bool has_sel, sel_lines; TextPos sel_a, sel_b;
+	/* the selection as --command or --mcp left it: no person chose those words */
+	bool sel_driven; TextPos driven_a, driven_b;
 	/* last change seen on disk, waiting to settle */
 	int64_t seen_mtime, seen_size;
 	const char *saved; /* what to say once the edited file has been read back */
@@ -542,6 +548,7 @@ bool sel_motion(Doc *d, TextPos *p, char motion, int count);
 /* ---- script.c: driving the program for tests and screenshots ---- */
 bool script_open(const char *path);
 bool script_active(void);
+bool script_replaying(void); /* a recording is being played */
 bool script_may_open(void); /* false while a recording's input is played */
 bool script_open_url(const char *url);
 double script_clock(void); /* replaces the wall clock while a script runs */
@@ -710,6 +717,7 @@ bool ui_find_has(const char *text); /* a row of the list holds it */
 typedef void (*Answer)(const char *text, int choice); /* choice is -1 for typed text */
 void ui_ask(const char *hint, const char *value, Answer done);
 void ui_ask_secret(const char *hint, Answer done); /* typed as dots, and forgotten */
+int ui_webster_logo(void); /* tests: its size as last drawn, or 0 */
 int ui_webster(void); /* tests: MW_..., as the definition panel last had it */ /* a line of text */
 void ui_choose(const char *hint, char *const *options, int n, Answer done);
 int ui_tab_at(float x, float y);

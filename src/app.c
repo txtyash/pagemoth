@@ -684,6 +684,7 @@ static bool enter_visual(Doc *d)
 		Range r = d->pages[d->cur_page].hits[d->cur_hit];
 		d->sel_a = (TextPos){d->cur_page, r.a};
 		d->sel_b = (TextPos){d->cur_page, r.b};
+		d->sel_driven = false;
 		return d->has_sel = true;
 	}
 	int last = d->npages;
@@ -695,6 +696,7 @@ static bool enter_visual(Doc *d)
 			Rect r = view_to_px(d, i, char_rect(t, k));
 			if (r.y0 < 0 || r.y1 > vh || t->ch[k].cp == ' ') continue;
 			d->sel_a = d->sel_b = (TextPos){i, k};
+			d->sel_driven = false;
 			return d->has_sel = true;
 		}
 	}
@@ -742,6 +744,14 @@ static void c_dictionary(int n, char c)
 	cfg.dictionary = !cfg.dictionary;
 	app_toast(!dict_built() ? "This build has no dictionary" : cfg.dictionary ? "Meanings of selected words are shown" : "Meanings are hidden");
 }
+/* A person asks for Merriam-Webster (--command may not): that lifts the bar on
+ * words selected from outside. */
+static void asked_in_person(void)
+{
+	Doc *d = cur_doc();
+	if (d) d->sel_driven = false;
+}
+
 static void key_given(const char *text, int unused)
 {
 	(void)unused;
@@ -750,6 +760,7 @@ static void key_given(const char *text, int unused)
 	if (kept == MW_KEY_BAD) { app_toast("That is not a Merriam-Webster key"); return; }
 	if (mw_has_key()) {
 		hist_ui_webster = 1;
+		asked_in_person();
 		app_toast(kept == MW_KEY_KEPT ? "Key saved: words you select are now asked of Merriam-Webster"
 			: "The key could not be saved: it serves until you quit");
 	}
@@ -765,6 +776,7 @@ static void c_webster(int n, char c)
 	APP;
 	if (!mw_has_key()) { c_webster_key(n, c); return; }
 	hist_ui_webster = hist_ui_webster == 0;
+	asked_in_person();
 	mw_retry();
 	app_toast(hist_ui_webster ? "Dictionary: Merriam-Webster" : "Dictionary: built in");
 }
@@ -2190,7 +2202,7 @@ static void mouse_down(const SDL_MouseButtonEvent *b, float x, float y)
 		return;
 	}
 	ptr.held = true;
-	d->has_sel = d->sel_lines = false;
+	d->has_sel = d->sel_lines = d->sel_driven = false;
 	if (app.mode == MODE_VISUAL) set_mode(MODE_NORMAL);
 	TextPos at;
 	/* A finger moves the page; holding it still selects (see app_step). */

@@ -44,6 +44,19 @@ session none.script || fail "tabs were opened again after a start that did not f
 session third.script || fail "tabs did not come back at the start after that"
 [ ! -e "$out/again/state/pagemoth/history.restoring" ] || fail "the mark of restoring was left behind"
 echo "restore = no" >"$out/again/config/pagemoth/config"
+
+# --- a recording being played asks nothing of Merriam-Webster
+case $(uname -s) in
+Linux | Darwin)
+	mkdir -p "$out/bin"
+	cp tests/ui/fake-curl.sh "$out/bin/curl"
+	chmod +x "$out/bin/curl"
+	echo testkey-1234 >"$out/again/state/pagemoth/merriam-webster.key"
+	printf 'at 0.200 kd 25 118 0 0\nat 0.300 ku 25 118 0 0\nat 0.400 kd 8 101 0 0\nat 0.500 ku 8 101 0 0\nat 2.500 ku 8 101 0 0\n' >"$out/asked.script"
+	(export PATH="$out/bin:$PATH" && session asked.script docs/book.pdf) || fail "the recording with a key failed"
+	[ ! -e "$out/curl-args" ] || fail "a replayed selection was sent to Merriam-Webster"
+	;;
+esac
 session none.script || fail "tabs came back with restore = no"
 
 # --- what is done is written down, without what is typed into a key's field

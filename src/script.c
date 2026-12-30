@@ -59,6 +59,7 @@ bool script_open(const char *path)
 }
 
 bool script_active(void) { return script != NULL; }
+bool script_replaying(void) { return recorded; }
 bool script_may_open(void) { return !recorded || opening_recorded; }
 bool script_open_url(const char *url) { return recorded || SDL_OpenURL(url); }
 int script_failures(void) { return failures; }
@@ -248,6 +249,7 @@ static void expect(char *args)
 	else if (!strcmp(what, "tour")) got = app.tour;
 	else if (!strcmp(what, "celebrating")) got = cheer_on();
 	else if (!strcmp(what, "webster")) got = ui_webster();
+	else if (!strcmp(what, "webster-logo")) got = ui_webster_logo();
 	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
 	else if (!strcmp(what, "buttons") || !strcmp(what, "menu-buttons")) {
 		char list[320];

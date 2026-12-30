@@ -132,6 +132,13 @@ static char *written(fz_context *ctx, const fz_json *j)
 	return s;
 }
 
+static void driven(Doc *d)
+{
+	d->sel_driven = true;
+	d->driven_a = d->sel_a;
+	d->driven_b = d->sel_b;
+}
+
 static Doc *shown(void)
 {
 	Doc *d = cur_doc();
@@ -241,6 +248,7 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 		d->sel_b = (TextPos){page, last};
 		d->has_sel = true;
 		d->sel_lines = false;
+		driven(d);
 		view_reveal(d, page, char_rect(d->pages[page].text, first));
 		return NULL;
 	}
@@ -251,6 +259,7 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 	if (remote_refuses(c->name)) return "that one is for the person at the window";
 	if (app.mode == MODE_FINDER) ui_find_close();
 	cmd_run(c, (int)CLAMP(strtol(arg, NULL, 10), 0, 1 << 24), 0);
+	if ((d = cur_doc()) && d->has_sel) driven(d);
 	return NULL;
 }
 
