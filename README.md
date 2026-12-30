@@ -14,10 +14,13 @@ you are already looking, and all of it fades away again.
 - **Mouse and touch.** Every command has a button or is in the command list. On a
   touchscreen: drag to scroll, pinch to zoom, long-press to select, tap for the bar.
   Hover or tap the menu button for every button, and move the bar to any edge from there.
-- **Your own bar and menu.** The pencil in the menu (or `gb`) opens a sheet of every
-  button: drag them to the left, middle or right of the bar, or into the menu, and
-  take them off with the minus. The zoom button shows its level, and minus and plus
-  when pointed at (or tapped).
+- **Your own bar and menu.** The pencil in the menu (or `gb`) opens the menu for editing
+  beside a pane of every component: buttons, zoom, the theme colours, "Move the bar", the
+  styles, help, the tour and about. Drag any of them into the menu, or to the left, middle
+  or right of the bar, take them off with the minus, and Reset if it gets into a mess.
+  On the bar a whole block is one button that steps through its choices.
+- **One button for each job.** Zoom shows its level, and turns into minus and plus when
+  pointed at (or tapped). The theme button goes round light, dark and automatic.
 - **A tour.** `gh`, or Tour in the menu, teaches the keys by having you press them,
   then what the pointer does: the menu, the page number, the zoom button, selecting.
 - **Smooth everywhere.** Pages render on background threads, so scrolling never
@@ -254,7 +257,7 @@ There is no title bar. Drag the top edge of the window to move it, drag its edge
 resize, and use the buttons in the menu to minimize, maximize or close it. Set
 `titlebar = yes` to have the system's own back.
 
-The theme, the bar's place and the buttons of the bar and menu, as chosen in the menu,
+The theme, the bar's place and what the bar and menu hold, as chosen in the menu,
 are remembered, and then count over `theme`, `bar`, `buttons` and `menu` in the
 config file. Resting the pointer on
 the page number shows the pictures of the pages.

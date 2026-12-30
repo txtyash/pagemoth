@@ -87,6 +87,21 @@ static bool to_float(const char *v, float lo, float hi, float *out)
 	return true;
 }
 
+/* A list that names none of the components that came after it was written for
+ * a menu that always had them, and gets them. */
+static char *old_list(const char *v, bool menu)
+{
+	static const char *const newer[] = {"mute", "colours", "move-bar", "style", "help", "tutorial", "about"};
+	Bar b;
+	if (menu) menu_parse(&b, v);
+	else bar_parse(&b, v);
+	for (int i = 0; i < COUNT(newer); i++) if (bar_index(&b, tool_find(newer[i])) >= 0) return xstrdup(v);
+	char list[320];
+	SDL_strlcpy(list, v, sizeof list);
+	bar_upgrade(list, sizeof list, menu);
+	return xstrdup(list);
+}
+
 static bool set(const char *k, char *v)
 {
 	if (!strcmp(k, "theme")) {
@@ -133,13 +148,13 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "buttons")) {
 		Bar b;
 		if (!bar_parse(&b, v)) return false;
-		free(cfg.buttons); cfg.buttons = xstrdup(v);
+		free(cfg.buttons); cfg.buttons = old_list(v, false);
 		return true;
 	}
 	if (!strcmp(k, "menu")) {
 		Bar b;
 		if (!menu_parse(&b, v)) return false;
-		free(cfg.menu); cfg.menu = xstrdup(v);
+		free(cfg.menu); cfg.menu = old_list(v, true);
 		return true;
 	}
 	if (!strcmp(k, "print-paper")) { /* a name lp knows: A4, Letter, ... */

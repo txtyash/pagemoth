@@ -17,8 +17,10 @@ expect page 3
 press previous-page
 wait
 expect page 2
-# one zoom button: its level, and minus and plus once it is pointed at
+# one zoom button: its level at rest, and minus and plus in its place once it
+# is pointed at
 expect no-button zoom-in
+expect no-button zoom-out
 hover zoom
 sleep 300
 shot zoom.bmp
@@ -27,8 +29,6 @@ wait
 press zoom-out
 wait
 press zoom-in
-wait
-press zoom
 wait
 leave
 sleep 300
@@ -42,12 +42,21 @@ tap-button zoom-out
 wait
 press fit
 wait
+# one button for all three: light, automatic, dark and round again (the tests
+# start in light, on a desktop that is light)
+expect theme light
 press theme
 wait
+expect theme auto
+expect dark 0
+press theme
+wait
+expect theme dark
 expect dark 1
 shot dark.bmp
 press theme
 wait
+expect theme light
 expect dark 0
 press more
 wait
@@ -93,10 +102,13 @@ press menu
 wait
 press theme-gruvbox
 wait
-expect theme gruvbox-auto
+expect theme gruvbox-light
 expect dark 0
 shot gruvbox-light.bmp
-press theme-dark
+press theme
+wait
+expect theme gruvbox-auto
+press theme
 wait
 expect theme gruvbox-dark
 expect dark 1
@@ -106,10 +118,9 @@ wait
 expect theme kanagawa-dark
 press theme-default
 wait
-press theme-auto
-wait
-press theme-light
-wait
+expect no-button theme-auto
+expect no-button theme-light
+expect no-button theme-dark
 press bar-left
 wait
 expect bar 2

@@ -25,11 +25,11 @@ const TourStep tour[] = {
 		"@menu", false, "menu", "The bar is turned off, and the menu with it. Press : and every command is listed there.", "commands"},
 	{"Pages from the page number", "Rest the pointer on the page number: pictures of the pages come up beside it. Move away and they go.",
 		"@page", false, "page", "The page number is not on your bar, so there is nothing to rest on. gb puts it back; for now, press T for the page pictures.", "thumbnails"},
-	{"Zoom under the pointer", "Rest on the zoom level, or tap it, and minus and plus come out. Clicking the level itself goes back to 100%.",
+	{"Zoom under the pointer", "Rest on the zoom level, or tap it, and it turns into minus and plus.",
 		"@zoom", false, "zoom", "The zoom button is not on your bar. gb puts it back; for now, zoom with + and -.", "zoom-in zoom-out"},
 	{"Select with the mouse", "Drag over some words, or double-click one: copy, highlight and the dictionary appear beside them.",
 		"@select", false, 0, 0, 0},
-	{"Your own bar", "Press gb, or the pencil in the menu, to choose the buttons of the bar and the menu.", "edit-toolbar", false, 0, 0, 0},
+	{"Your own bar", "Press gb, or the pencil in the menu, to choose what the bar and the menu hold.", "edit-toolbar", false, 0, 0, 0},
 	{"That is the tour", "F1 or g? shows every key. gh brings this tour back.", "", false, 0, 0, 0},
 };
 const int ntour = COUNT(tour);

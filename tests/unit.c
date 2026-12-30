@@ -848,14 +848,14 @@ static void test_tour(void)
 	}
 	Bar b;
 	char list[320];
-	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 2);
+	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 3);
 	bar_add(&b, tool_find("search"), ZONE_START, 0);
 	bar_add(&b, tool_find("search"), ZONE_START, 1); /* moves, never doubles */
 	bar_add(&b, tool_find("open"), ZONE_MIDDLE, -1);
 	bar_add(&b, tool_find("print"), ZONE_END, 0);
 	bar_format(&b, list, sizeof list);
-	CHECK(!strcmp(list, "zoom,search|open|print,page"));
-	CHECK(bar_place(&b, tool_find("page")) == 1 && bar_place(&b, tool_find("open")) == 0 && bar_place(&b, tool_find("fit")) < 0);
+	CHECK(!strcmp(list, "zoom,search|open|print,mute,page"));
+	CHECK(bar_place(&b, tool_find("page")) == 2 && bar_place(&b, tool_find("open")) == 0 && bar_place(&b, tool_find("fit")) < 0);
 	Bar again;
 	char same[320];
 	CHECK(bar_parse(&again, list));
@@ -866,16 +866,28 @@ static void test_tour(void)
 	CHECK(bar_parse(&b, "zoom-out,zoom,zoom-in,page,open"));
 	bar_format(&b, list, sizeof list);
 	CHECK(!strcmp(list, "zoom,open||page"));
-	/* but not ones put apart, or written with pills */
-	CHECK(bar_parse(&b, "zoom-in,zoom,zoom-out") && b.n == 3);
-	CHECK(bar_parse(&b, "zoom-out,zoom,zoom-in||") && b.n == 3);
+	/* minus and plus are no components of their own, wherever a list names them */
+	CHECK(bar_parse(&b, "zoom-in,open,zoom-out||") && b.n == 2);
+	bar_format(&b, list, sizeof list);
+	CHECK(!strcmp(list, "zoom,open||"));
+	CHECK(tool_find("zoom-in") < 0 && tool_find("zoom-out") < 0);
 	CHECK(!bar_parse(&b, "open, nonsense,open") && b.n == 1);
 	bar_remove(&b, tool_find("open"));
 	bar_format(&b, list, sizeof list);
 	CHECK(!strcmp(list, "none") && bar_parse(&b, list) && !b.n);
-	CHECK(bar_parse(&b, MENU_DEFAULT) && b.n == 10);
-	/* the menu is not an old bar: its zoom buttons stay, the page number does not */
-	CHECK(menu_parse(&b, "open,zoom-out,zoom,zoom-in,page") && b.n == 4 && bar_index(&b, tool_find("page")) < 0);
+	/* everything in the menu is a component, and it holds what it is told to */
+	CHECK(menu_parse(&b, MENU_DEFAULT) && b.n == 16);
+	CHECK(menu_parse(&b, "open,zoom-out,zoom,zoom-in,page") && b.n == 3);
+	/* lists saved before that get the parts that were always there */
+	char old[320] = "search,open";
+	bar_upgrade(old, sizeof old, true);
+	CHECK(!strcmp(old, "search,open,colours,move-bar,style,help,tutorial,about||"));
+	SDL_strlcpy(old, "none", sizeof old);
+	bar_upgrade(old, sizeof old, true);
+	CHECK(menu_parse(&b, old) && b.n == 6);
+	SDL_strlcpy(old, "zoom-out,zoom,zoom-in,page", sizeof old);
+	bar_upgrade(old, sizeof old, false);
+	CHECK(!strcmp(old, "zoom||mute,page"));
 	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
 	/* names from before still say what they meant */
 	CHECK(theme_find("gruvbox") == theme_find("gruvbox-dark") && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);

@@ -98,8 +98,10 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 	while (read_line(f, &line, &lcap)) {
 		if (!strncmp(line, "#window ", 8)) { if (ww) sscanf(line + 8, "%d %d", ww, wh); continue; }
 		if (ui && !strncmp(line, "#bar ", 5)) { ui->bar = CLAMP(atoi(line + 5), BAR_BOTTOM, BAR_RIGHT); continue; }
-		if (ui && !strncmp(line, "#menu ", 6)) { SDL_strlcpy(ui->menu, line + 6, sizeof ui->menu); continue; }
-		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); continue; }
+		if (ui && !strncmp(line, "#menu2 ", 7)) { SDL_strlcpy(ui->menu, line + 7, sizeof ui->menu); continue; }
+		if (ui && !strncmp(line, "#menu ", 6)) { SDL_strlcpy(ui->menu, line + 6, sizeof ui->menu); bar_upgrade(ui->menu, sizeof ui->menu, true); continue; }
+		if (ui && !strncmp(line, "#toolbar2 ", 10)) { SDL_strlcpy(ui->toolbar, line + 10, sizeof ui->toolbar); continue; }
+		if (ui && !strncmp(line, "#toolbar ", 9)) { SDL_strlcpy(ui->toolbar, line + 9, sizeof ui->toolbar); bar_upgrade(ui->toolbar, sizeof ui->toolbar, false); continue; }
 		if (ui && !strncmp(line, "#printer ", 9)) { SDL_strlcpy(ui->printer, line + 9, sizeof ui->printer); continue; }
 		if (ui && !strncmp(line, "#style ", 7)) { SDL_strlcpy(ui->style, line + 7, sizeof ui->style); continue; }
 		if (ui && !strncmp(line, "#webster ", 9)) { ui->webster = atoi(line + 9) != 0; continue; }
@@ -303,8 +305,8 @@ void hist_save(void)
 		if (hist_win_w > 0) fprintf(f, "#window %d %d\n", hist_win_w, hist_win_h);
 		if (ui.bar >= 0) fprintf(f, "#bar %d\n", ui.bar);
 		if (*ui.theme) fprintf(f, "#theme %s\n", ui.theme);
-		if (*ui.toolbar) fprintf(f, "#toolbar %s\n", ui.toolbar);
-		if (*ui.menu) fprintf(f, "#menu %s\n", ui.menu);
+		if (*ui.toolbar) fprintf(f, "#toolbar2 %s\n", ui.toolbar);
+		if (*ui.menu) fprintf(f, "#menu2 %s\n", ui.menu);
 		if (*ui.style) fprintf(f, "#style %s\n", ui.style);
 		if (*ui.printer) fprintf(f, "#printer %s\n", ui.printer);
 		if (ui.sound >= 0) fprintf(f, "#sound %d\n", ui.sound);

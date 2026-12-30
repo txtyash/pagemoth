@@ -9,5 +9,5 @@ sleep 400
 shot full.bmp
 press remove-fit
 sleep 200
-expect buttons open,contents,search,back,more,previous-page,next-page,theme||page
+expect buttons open,contents,search,back,more,previous-page,next-page,theme||mute,page
 quit

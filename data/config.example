@@ -45,15 +45,16 @@ celebrations = yes
 # counts over this.
 bar = bottom
 
-# Which buttons the bar holds: left, middle and right, with "|" between them.
-# The menu's pencil changes this too, and counts over it. Names: open, contents,
-# search, back, more, previous-page, next-page, fit, theme, fullscreen, zoom-out,
-# zoom, zoom-in, thumbnails, present, print, rotate, page. "none" leaves only the
-# menu and the tabs.
-# buttons = zoom||page
+# What the bar holds: left, middle and right, with "|" between them. The pencil in
+# the menu changes this too, and counts over it. Names: open, contents, search,
+# back, more, previous-page, next-page, fit, theme, fullscreen, zoom, thumbnails,
+# present, print, rotate, mute, colours, move-bar, style, help, tutorial, about,
+# page. "none" leaves only the menu button and the tabs.
+# buttons = zoom||mute,page
 
-# The buttons in the menu, in order; the same names.
-# menu = open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen
+# What the menu holds, in order; the same names. A list here that names none of
+# mute, colours, move-bar, style, help, tutorial or about is given them.
+# menu = open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen,colours,move-bar,style,help,tutorial,about
 
 # "yes" keeps the system's own title bar on the window.
 titlebar = no

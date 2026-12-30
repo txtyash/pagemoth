@@ -166,17 +166,20 @@ extern Config cfg;
 void config_load(const char *path); /* NULL for the default location */
 
 /* ---- toolbar.c: what the bar holds ---- */
-#define BAR_MAX 24
-typedef struct { const char *name, *label, *command; int icon; } Tool;
+#define BAR_MAX 32
+/* span: how much of a menu row it takes, in tenths; a tenth of ten is a block of its own */
+typedef struct { const char *name, *label, *command; int icon, span; } Tool;
 extern const Tool tools[];
 extern const int ntools;
 /* The bar has a pill at each end and one in the middle. */
 enum { ZONE_START, ZONE_MIDDLE, ZONE_END, ZONES };
 /* indices into tools, zone by zone and in order within each */
 typedef struct { int n, item[BAR_MAX]; unsigned char zone[BAR_MAX]; } Bar;
-#define BAR_DEFAULT "zoom||page"
-#define MENU_DEFAULT "open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen"
+#define BAR_DEFAULT "zoom||mute,page"
+#define MENU_DEFAULT "open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen,colours,move-bar,style,help,tutorial,about"
 int tool_find(const char *name);
+/* a list saved before every part of the menu was a component: give it them */
+void bar_upgrade(char *list, size_t cap, bool menu);
 int bar_index(const Bar *b, int tool);      /* -1 when not on the bar */
 int bar_place(const Bar *b, int tool);      /* how many come before it in its zone; -1 */
 void bar_add(Bar *b, int tool, int zone, int at); /* moves it when already there; at < 0: the end */
@@ -659,7 +662,8 @@ double sound_until(void); /* 0 when silent */
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
 enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
-	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_SOUND, ICON_MUTE, ICON_COUNT };
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_SOUND, ICON_MUTE,
+	ICON_SUN, ICON_MOON, ICON_COLOURS, ICON_DOCK, ICON_BRUSH, ICON_HELP, ICON_TOUR, ICON_ABOUT, ICON_COUNT };
 enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
 void w_begin(void);                 /* forget last frame's buttons */
 void w_layer(void);                 /* what follows covers everything before it */

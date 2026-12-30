@@ -1,0 +1,72 @@
+# The menu is made of components. A config list from before they were keeps the
+# parts it always had; Style can sit at the top of the menu and still be chosen
+# by hovering; zoom in the menu opens under a finger; and with a side bar in a
+# narrow window the pane of components is still all there.
+#window 600 700
+#config menu = open,fit
+#open docs/book.pdf
+wait
+press menu
+wait
+expect button open
+expect button theme-gruvbox
+expect button bar-left
+expect button style
+expect button about
+press edit-toolbar
+sleep 300
+# Style to the very top, zoom beneath it
+drag-button menu-item-style menu-item-open
+sleep 200
+drag-button add-zoom menu-item-open
+sleep 200
+expect menu-buttons style,zoom,open,fit,colours,move-bar,help,tutorial,about||
+press edit-done
+wait
+press menu
+wait
+press menu
+wait
+# opened by hovering alone, the list above the menu keeps it open
+move .9 .3
+sleep 800
+wait
+expect menu 0
+hover menu
+sleep 300
+expect menu 1
+hover style
+press style
+sleep 200
+hover style-ukiyo-e
+sleep 800
+expect menu 1
+expect button style-ukiyo-e
+hover style
+press style
+sleep 200
+# a finger on the menu's zoom opens that one
+leave
+sleep 800
+press menu
+wait
+tap-button zoom
+sleep 300
+shot menu-zoom.bmp
+expect button zoom-out
+tap-button zoom-out
+wait
+key Escape
+wait
+# side bar, narrow window
+cmd bar-left
+cmd edit-toolbar
+sleep 500
+shot side.bmp
+press add-rotate
+sleep 200
+expect buttons zoom,rotate||mute,page
+press edit-done
+wait
+expect mode normal
+quit

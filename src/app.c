@@ -613,12 +613,23 @@ static void c_invert(int n, char c)
 	/* flipping back to what the desktop uses means following it again */
 	set_side(want == app.system_dark ? THEME_AUTO : want ? THEME_DARK : THEME_LIGHT);
 }
+/* The one button for all three: following the desktop, then the other side,
+ * then the desktop's own side held, then following it again. */
+static void c_theme_cycle(int n, char c)
+{
+	APP;
+	int mode = app.theme % THEME_MODES, other = app.system_dark ? THEME_LIGHT : THEME_DARK, own = app.system_dark ? THEME_DARK : THEME_LIGHT;
+	int next = mode == THEME_AUTO ? other : mode == other ? own : THEME_AUTO;
+	set_side(next);
+	app_toast(next == THEME_AUTO ? "Following the desktop theme" : next == THEME_DARK ? "Dark" : "Light");
+}
 static void c_theme_auto(int n, char c) { APP; set_side(THEME_AUTO); app_toast("Following the desktop theme"); }
 static void c_theme_light(int n, char c) { APP; set_side(THEME_LIGHT); }
 static void c_theme_dark(int n, char c) { APP; set_side(THEME_DARK); }
 #define FAMILY(fn, i) static void fn(int n, char c) { APP; set_family(i); }
 static void c_solarized_light(int n, char c) { APP; set_theme(1 * THEME_MODES + THEME_LIGHT); }
 static void c_solarized_dark(int n, char c) { APP; set_theme(1 * THEME_MODES + THEME_DARK); }
+static void c_next_colours(int n, char c) { APP; set_family((app.theme / THEME_MODES + 1) % nfamilies); }
 FAMILY(c_default, 0) FAMILY(c_solarized, 1) FAMILY(c_gruvbox, 2) FAMILY(c_kanagawa, 3) FAMILY(c_rose_pine, 4)
 static void c_images(int n, char c)
 {
@@ -704,6 +715,7 @@ static void set_style(int style)
 static void c_style_glass(int n, char c) { APP; set_style(STYLE_GLASS); }
 static void c_style_ukiyoe(int n, char c) { APP; set_style(STYLE_UKIYOE); }
 static void c_style_book(int n, char c) { APP; set_style(STYLE_BOOK); }
+static void c_next_style(int n, char c) { APP; set_style((app.style + 1) % STYLES); }
 static void c_mute(int n, char c)
 {
 	APP;
@@ -1556,6 +1568,7 @@ void app_set_bar(int bar)
 	show_bar(2.5);
 	app.dirty = true;
 }
+static void c_move_bar(int n, char c) { APP; app_set_bar((app.bar + 1) % 4); }
 static void c_bar_bottom(int n, char c) { APP; app_set_bar(BAR_BOTTOM); }
 static void c_bar_top(int n, char c) { APP; app_set_bar(BAR_TOP); }
 static void c_bar_left(int n, char c) { APP; app_set_bar(BAR_LEFT); }
@@ -1620,6 +1633,10 @@ const Command commands[] = {
 	{"two-pages", "One or two pages across", c_spread, G_VIEW, true},
 	{"rotate", "Rotate", c_rotate, G_VIEW, true},
 	{"fullscreen", "Fullscreen", c_fullscreen, G_VIEW, true},
+	{"theme-cycle", "Theme: automatic, light or dark, in turn", c_theme_cycle, G_VIEW, true},
+	{"next-colours", "Theme: the next colours", c_next_colours, G_VIEW, true},
+	{"move-bar", "Move the bar to the next edge", c_move_bar, G_VIEW, true},
+	{"next-style", "Style: the next one", c_next_style, G_VIEW, true},
 	{"theme-auto", "Theme: follow the desktop", c_theme_auto, G_VIEW, true},
 	{"theme-light", "Theme: light", c_theme_light, G_VIEW, true},
 	{"theme-dark", "Theme: dark", c_theme_dark, G_VIEW, true},
@@ -1631,7 +1648,7 @@ const Command commands[] = {
 	{"theme-gruvbox", "Theme: Gruvbox", c_gruvbox, G_VIEW, true},
 	{"theme-kanagawa", "Theme: Kanagawa", c_kanagawa, G_VIEW, true},
 	{"theme-rose-pine", "Theme: Rosé Pine", c_rose_pine, G_VIEW, true},
-	{"edit-toolbar", "Choose the buttons on the bar and in the menu", c_edit_toolbar, G_VIEW, true},
+	{"edit-toolbar", "Components: what the bar and the menu hold", c_edit_toolbar, G_VIEW, true},
 	{"style-glass", "Style: liquid glass", c_style_glass, G_VIEW, true},
 	{"style-ukiyo-e", "Style: ukiyo-e, a woodblock print", c_style_ukiyoe, G_VIEW, true},
 	{"style-book", "Style: a book on a desk", c_style_book, G_VIEW, true},

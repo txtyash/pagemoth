@@ -33,7 +33,7 @@ sleep 700
 # the menu, and the themes in it
 glide menu
 sleep 1300
-glide theme-dark
+glide theme
 down
 up
 sleep 1400
@@ -49,7 +49,11 @@ glide theme-default
 down
 up
 sleep 600
-glide theme-light
+glide theme
+down
+up
+sleep 500
+glide theme
 down
 up
 sleep 500
@@ -180,7 +184,14 @@ drag-button add-search item-zoom
 sleep 900
 drag-button add-thumbnails zone-middle
 sleep 900
-drag-button add-print tray
+drag-button add-print menu-item-open
+sleep 900
+# the menu too: a whole block comes off, and goes back where it is dropped
+glide menu-remove-move-bar
+down
+up
+sleep 900
+drag-button add-move-bar menu-item-style
 sleep 1200
 glide remove-search
 down
