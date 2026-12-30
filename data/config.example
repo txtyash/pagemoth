@@ -32,6 +32,9 @@ remote-control = no
 # not written; searches and other text you type are.
 record-input = no
 
+# Started without naming a file, open the tabs that were open last time.
+restore = yes
+
 # How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an
 # open book on a desk). The menu's choice is remembered and wins.
 style = glass

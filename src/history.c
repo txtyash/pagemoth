@@ -87,7 +87,44 @@ static bool read_line(FILE *f, char **line, size_t *cap)
 	}
 }
 
-typedef struct { int bar; char theme[24], toolbar[320], menu[320], style[24]; int sound, webster; char printer[128]; } Choices;
+typedef struct { char **path; int n, cap, front; } Session;
+typedef struct { int bar; char theme[24], toolbar[320], menu[320], style[24]; int sound, webster; char printer[128]; Session open; } Choices;
+
+#define MAX_SESSION 64
+/* as loaded; this window's own; and whether it is waiting to be written */
+static Session loaded, mine;
+static bool session_changed, session_claimed;
+
+static void session_clear(Session *s)
+{
+	for (int i = 0; i < s->n; i++) free(s->path[i]);
+	free(s->path);
+	*s = (Session){0};
+}
+
+static void session_add(Session *s, const char *path)
+{
+	if (s->n < MAX_SESSION) VEC_PUSH(s->path, s->n, s->cap, xstrdup(path));
+}
+
+void hist_note_session(const char *const *paths, int n, int front, bool claim)
+{
+	bool same = n == mine.n && front == mine.front;
+	for (int i = 0; same && i < n; i++) same = !strcmp(paths[i], mine.path[i]);
+	if (claim) session_claimed = true;
+	if (same) return;
+	session_clear(&mine);
+	for (int i = 0; i < n; i++) session_add(&mine, paths[i]);
+	mine.front = front;
+	session_changed = true;
+}
+
+int hist_session(const char ***paths, int *front)
+{
+	*paths = (const char **)loaded.path;
+	*front = loaded.front;
+	return loaded.n;
+}
 
 static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 {
@@ -107,6 +144,8 @@ static int load(HistEntry **out, int *ww, int *wh, Choices *ui)
 		if (ui && !strncmp(line, "#webster ", 9)) { ui->webster = atoi(line + 9) != 0; continue; }
 		if (ui && !strncmp(line, "#sound ", 7)) { ui->sound = atoi(line + 7) != 0; continue; }
 		if (ui && !strncmp(line, "#theme ", 7)) { SDL_strlcpy(ui->theme, line + 7, sizeof ui->theme); continue; }
+		if (ui && !strncmp(line, "#open ", 6)) { char *p = unescape(line + 6); if (plat_is_absolute(p)) session_add(&ui->open, p); continue; }
+		if (ui && !strncmp(line, "#front ", 7)) { ui->open.front = CLAMP(atoi(line + 7), 0, MAX_SESSION - 1); continue; }
 		if (*line == '#' || !*line) continue;
 		char *save = NULL, *tok = SDL_strtok_r(line, "\t", &save);
 		if (!tok || !plat_is_absolute(tok)) continue;
@@ -176,7 +215,28 @@ void hist_load(void)
 	SDL_strlcpy(printer_was, ui.printer, sizeof printer_was);
 	hist_ui_sound = sound_was = ui.sound;
 	hist_ui_webster = webster_was = ui.webster;
+	session_clear(&loaded);
+	loaded = ui.open;
 	if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest);
+}
+
+static void restore_mark(char *out, size_t cap) { SDL_snprintf(out, cap, "%s.restoring", file); }
+
+bool hist_restore_begin(void)
+{
+	char mark[PATH_CAP + 16];
+	restore_mark(mark, sizeof mark);
+	if (!remove(mark)) return false; /* left by a start that never got through */
+	FILE *f = plat_create(mark, "w");
+	if (f) fclose(f);
+	return true;
+}
+
+void hist_restore_done(void)
+{
+	char mark[PATH_CAP + 16];
+	restore_mark(mark, sizeof mark);
+	remove(mark);
 }
 
 void hist_sort(void) { if (nhist) qsort(hist, (size_t)nhist, sizeof *hist, newest); }
@@ -264,7 +324,10 @@ void hist_save(void)
 	static uint64_t saved;
 	if (!*file) return;
 	uint64_t now = ours();
-	if (now == saved) return;
+	/* A window that only has other tabs to tell of must not write what it
+	 * remembers of documents over what another has saved since. */
+	bool entries = now != saved;
+	if (!entries && !session_changed && !session_claimed) return;
 	char lock[PATH_CAP], tmp[PATH_CAP];
 	SDL_snprintf(lock, sizeof lock, "%s.lock", file);
 	SDL_snprintf(tmp, sizeof tmp, "%s.tmp", file);
@@ -284,13 +347,13 @@ void hist_save(void)
 	if (hist_ui_webster != webster_was) ui.webster = webster_was = hist_ui_webster;
 	if (strcmp(hist_ui_printer, printer_was)) { SDL_strlcpy(ui.printer, hist_ui_printer, sizeof ui.printer); SDL_strlcpy(printer_was, hist_ui_printer, sizeof printer_was); }
 	if (strcmp(hist_ui_theme, theme_was)) { SDL_strlcpy(ui.theme, hist_ui_theme, sizeof ui.theme); SDL_strlcpy(theme_was, hist_ui_theme, sizeof theme_was); }
-	for (int i = 0; i < n; i++) {
+	for (int i = 0; entries && i < n; i++) {
 		if (listed(touched, ntouched, disk[i].path) || listed(removed, nremoved, disk[i].path)) {
 			entry_free(&disk[i]);
 			disk[i--] = disk[--n];
 		}
 	}
-	for (int i = 0; i < ntouched; i++) {
+	for (int i = 0; entries && i < ntouched; i++) {
 		HistEntry *e = hist_find(touched[i]);
 		if (!e) continue;
 		HistEntry c = *e;
@@ -311,13 +374,20 @@ void hist_save(void)
 		if (*ui.printer) fprintf(f, "#printer %s\n", ui.printer);
 		if (ui.sound >= 0) fprintf(f, "#sound %d\n", ui.sound);
 		if (ui.webster >= 0) fprintf(f, "#webster %d\n", ui.webster);
+		const Session *open = session_changed || session_claimed ? &mine : &ui.open;
+		for (int i = 0; i < open->n; i++) { fputs("#open ", f); put(f, open->path[i]); fputc('\n', f); }
+		if (open->front) fprintf(f, "#front %d\n", open->front);
 		for (int i = 0; i < n && i < MAX_ENTRIES; i++) write_entry(f, &disk[i]);
 		bool ok = !ferror(f);
 		ok = !fclose(f) && ok;
 		if (!ok || !plat_replace(tmp, file)) remove(tmp);
-		else saved = now;
+		else {
+			saved = now;
+			session_changed = session_claimed = false;
+		}
 	}
 	for (int i = 0; i < n; i++) entry_free(&disk[i]);
 	free(disk);
+	session_clear(&ui.open);
 	plat_unlock(fd);
 }

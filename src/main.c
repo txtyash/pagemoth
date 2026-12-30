@@ -202,16 +202,32 @@ int main(int argc, char **argv)
 	if (page && nfiles) { app.docs[0]->start = (Pos){page - 1, 0}; app.docs[0]->has_start = true; if (app.docs[0]->start_zoom <= 0) app.docs[0]->start_zoom = 1; }
 	for (int i = 0; i < nfiles; i++) free(files[i]);
 	free(files);
+	/* started on its own: what was open last time is opened again */
+	int front = 0, gone = 0;
+	bool restoring = false, gave_up = false;
+	if (!nfiles && !forward && cfg.restore) {
+		const char **last;
+		int want, n = hist_session(&last, &want);
+		if (n) gave_up = !(restoring = hist_restore_begin());
+		for (int i = 0; restoring && i < n; i++) {
+			bool dir = false;
+			if (i == want) front = app.ndocs;
+			if (plat_stat(last[i], NULL, NULL, &dir) && !dir) app_open(last[i], false);
+			else gone++;
+		}
+	}
 	make_window();
 	if (remote || cfg.remote) app_listen();
 	if (script_active()) SDL_GL_SetSwapInterval(0); /* nobody is watching for tearing */
 	measure_window();
 	app_refresh_theme();
 	app.dark = app_theme_dark() ? 1 : 0;
-	app_focus(0);
+	app_focus(front);
 	if (cfg.record) rec_start();
-	if (!nfiles) ui_find(FIND_FILES);
+	if (!app.ndocs) ui_find(FIND_FILES);
 	else if (!nhist) { app_toast("New here? gh takes a tour, F1 shows all keys"); app.toast_until += 3; }
+	if (gone) app_toast(gone == 1 ? "A file open last time is gone" : "%d files open last time are gone", gone);
+	if (gave_up) app_toast("Last time's tabs were not opened: opening them did not finish");
 	if (cfg.nerrors) { app_toast("%s", cfg.errors[0]); app.toast_until += 4; }
 
 	double last = 0, last_check = 0, last_save = 0;
@@ -245,6 +261,11 @@ int main(int argc, char **argv)
 		animating |= ui_step(dt);
 
 		view_wants(cur_doc());
+		if (restoring && shown && !work_pending()) { /* opened and drawn: they did no harm */
+			bool loading = false;
+			for (int i = 0; i < app.ndocs; i++) loading |= app.docs[i]->state == DOC_OPENING;
+			if (!loading) { hist_restore_done(); restoring = false; }
+		}
 		if (!animating && !busy && !app.dirty && !ui_wiggling() && shown) continue; /* nothing to show: stay idle */
 		busy = false;
 		ui_theme(app.dark);
@@ -268,6 +289,7 @@ int main(int argc, char **argv)
 
 	if (!(SDL_GetWindowFlags(app.win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) SDL_GetWindowSize(app.win, &hist_win_w, &hist_win_h);
 	rec_stop();
+	if (restoring) hist_restore_done(); /* left in good order */
 	app_end_present(); /* so that the reader's own view is what is remembered */
 	app_save_positions();
 	plat_serve_stop();

@@ -144,6 +144,35 @@ static void test_history(void)
 	hist_remove("/b.pdf");
 	hist_save(); hist_load();
 	CHECK(!hist_find("/b.pdf") && nhist == 3);
+	/* the tabs open, to be found again: what another window saves leaves them */
+	const char *tabs[] = {"/a/tab\there 100%.pdf", "/other.pdf"}, **last;
+	int front = -1;
+	hist_note_session(tabs, 2, 1, false);
+	hist_save(); hist_load();
+	CHECK(hist_session(&last, &front) == 2 && front == 1 && !strcmp(last[0], tabs[0]) && !strcmp(last[1], tabs[1]));
+	hist_touch("/other.pdf")->page = 6;
+	hist_save(); hist_load();
+	CHECK(hist_session(&last, &front) == 2);
+	/* a window with only its tabs to save leaves alone what another has since
+	 * written about a document it had open itself, now and at its next save */
+	hist_touch("/other.pdf")->page = 2;
+	hist_save();
+	f = fopen(file, "a");
+	fputs("/other.pdf\topened=3000\tpage=49\n", f);
+	fclose(f);
+	hist_note_session(tabs, 2, 0, false);
+	hist_save();
+	hist_save();
+	static char text[4096];
+	f = fopen(file, "r");
+	text[fread(text, 1, sizeof text - 1, f)] = 0;
+	fclose(f);
+	CHECK(strstr(text, "page=49") != NULL);
+	CHECK(hist_restore_begin() && !hist_restore_begin() && hist_restore_begin());
+	hist_restore_done();
+	hist_note_session(tabs, 0, 0, true); /* all closed */
+	hist_save(); hist_load();
+	CHECK(hist_session(&last, &front) == 0);
 	char lock[310];
 	SDL_snprintf(lock, sizeof lock, "%s.lock", file);
 	CHECK(!unlink(file) && !unlink(lock) && !rmdir(path)); /* nothing else was left behind */

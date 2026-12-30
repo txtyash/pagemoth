@@ -152,7 +152,8 @@ typedef struct {
 	bool ocr;     /* read the text in scanned pages */
 	bool dictionary;
 	bool remote; /* answer requests from --command and --mcp */
-	bool record; /* write down what the reader does */ /* show the meaning of a selected word */
+	bool record; /* write down what the reader does */
+	bool restore; /* start with last time's tabs when no file is named */ /* show the meaning of a selected word */
 	bool celebrations; /* when a book has been read to its end */
 	int style;    /* STYLE_GLASS and so on, or as last chosen */
 	bool sound;   /* of pages turning */
@@ -288,6 +289,14 @@ void hist_remove(const char *path);
 void hist_sort(void); /* newest first; entry pointers move */
 void hist_release(const char *path); /* saved and closed: later saves leave it alone */
 void hist_set_file(const char *path); /* tests */
+/* The tabs that are open, and which is in front, to be found again next time.
+ * The window that changed them last has the say, and on quitting it claims it. */
+void hist_note_session(const char *const *paths, int n, int front, bool claim);
+int hist_session(const char ***paths, int *front); /* as loaded */
+/* Around opening them: false when the last attempt never finished, so that a
+ * document that brings the program down does so once, not at every start. */
+bool hist_restore_begin(void);
+void hist_restore_done(void);
 
 /* ---- gfx.c ---- */
 enum { FONT_REGULAR, FONT_BOLD };

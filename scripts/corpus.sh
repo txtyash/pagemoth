@@ -35,7 +35,9 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-mkdir -p "$work/home"
+mkdir -p "$work/home/config/pagemoth"
+# after a crash it starts again: not with the document that crashed it
+echo "restore = no" >"$work/home/config/pagemoth/config"
 export HOME="$work/home" XDG_STATE_HOME="$work/home/state" XDG_CONFIG_HOME="$work/home/config"
 export PAGEMOTH_SOCKET="$work/s"
 wrap=""

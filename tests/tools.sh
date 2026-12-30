@@ -1,6 +1,6 @@
 #!/bin/sh
-# What helps to test with a real person's documents and hands: record-input with
-# scripts/replay.sh, and scripts/corpus.sh.
+# What needs the program run more than once: last time's tabs, record-input
+# with scripts/replay.sh, and scripts/corpus.sh.
 #   tests/tools.sh build/pagemoth
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,6 +17,34 @@ fail() {
 	sed 's/^/     /' "$out/log" 2>/dev/null || true
 	exit 1
 }
+
+# --- started on its own, last time's tabs come back, the same one in front
+session() { # SCRIPT [FILE...]
+	script=$1
+	shift
+	(
+		export HOME="$out/again" XDG_STATE_HOME="$out/again/state" XDG_CONFIG_HOME="$out/again/config"
+		cd "$out"
+		eval "${wrap_session:-} \"\$app\" --script $script $*"
+	) >"$out/log" 2>&1
+}
+mkdir -p "$out/again/config/pagemoth" "$out/again/state"
+[ "$(uname -s)" != Linux ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || wrap_session="xvfb-run -a -s '-screen 0 1280x900x24'"
+printf 'wait\nexpect tabs 2\nkey g\nkey t\nwait\nquit\n' >"$out/first.script"
+printf 'wait\nexpect tabs 2\nkey x\nwait\nexpect tabs 1\nquit\n' >"$out/second.script"
+printf 'wait\nexpect tabs 1\nquit\n' >"$out/third.script"
+printf 'wait\nexpect tabs 0\nquit\n' >"$out/none.script"
+session first.script docs/book.pdf docs/notes.pdf || fail "the first session failed"
+grep -q '^#front 1$' "$out/again/state/pagemoth/history" || fail "the tab in front was not saved"
+session second.script || fail "last time's tabs did not come back"
+session third.script || fail "a closed tab came back"
+# a start that never got through opening them does not try again at once
+: >"$out/again/state/pagemoth/history.restoring"
+session none.script || fail "tabs were opened again after a start that did not finish"
+session third.script || fail "tabs did not come back at the start after that"
+[ ! -e "$out/again/state/pagemoth/history.restoring" ] || fail "the mark of restoring was left behind"
+echo "restore = no" >"$out/again/config/pagemoth/config"
+session none.script || fail "tabs came back with restore = no"
 
 # --- what is done is written down, without what is typed into a key's field
 echo "record-input = yes" >"$out/home/config/pagemoth/config"
@@ -72,6 +100,7 @@ grep -q 'played to the end' "$out/log" || fail "a replay with a key still held d
 # --- started with nothing, the finder's choice is recorded too, and a replay
 # opens nothing the recording does not say: not what is typed there again
 rm "$record"
+echo "restore = no" >>"$out/home/config/pagemoth/config" # started with nothing
 printf 'wait\ntext %s\nwait\nkey Return\nwait\nexpect tabs 1\nquit\n' "$out/docs/notes.pdf" >"$out/pick.script"
 (
 	export HOME="$out/home" XDG_STATE_HOME="$out/home/state" XDG_CONFIG_HOME="$out/home/config"

@@ -236,7 +236,18 @@ static void remember(Doc *d)
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
 }
 
-void app_note_positions(void) { for (int i = 0; i < app.ndocs; i++) remember(app.docs[i]); }
+/* A window that never had a document has no say in what to open next time. */
+static bool had_doc;
+
+void app_note_positions(void)
+{
+	for (int i = 0; i < app.ndocs; i++) remember(app.docs[i]);
+	if (!had_doc) return;
+	const char *paths[64];
+	int n = MIN(app.ndocs, COUNT(paths));
+	for (int i = 0; i < n; i++) paths[i] = app.docs[i]->path;
+	hist_note_session(paths, n, CLAMP(app.cur, 0, MAX(n - 1, 0)), app.quit);
+}
 
 void app_save_positions(void)
 {
@@ -285,6 +296,7 @@ void app_open(const char *arg, bool focus)
 		for (int i = 0; i < 26; i++) { d->marks[i].page = e->marks[i].page; d->marks[i].yfrac = e->marks[i].yfrac; }
 	}
 	VEC_PUSH(app.docs, app.ndocs, app.cdocs, d);
+	had_doc = true;
 	if (focus) app_focus(app.ndocs - 1);
 }
 
@@ -304,6 +316,7 @@ void app_close_tab(int i)
 	doc_close(d);
 	if (app.cur > i || app.cur == app.ndocs) app.cur = MAX(0, app.cur - 1);
 	app_focus(app.cur);
+	app_save_positions(); /* a tab that was closed does not come back */
 	if (!app.ndocs) ui_find(FIND_FILES);
 }
 
