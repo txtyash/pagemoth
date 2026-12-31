@@ -94,6 +94,14 @@ send "goto 4" '"page":4,'
 send text 'Chapter 4'
 send text 'Chapter 3'
 send "goto 1" '"page":1,'
+# a page too damaged to draw has no text: said at once, not "not ready yet" for ever
+printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 2>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n' >docs/holed.pdf
+holed=$PWD/docs/holed.pdf
+case $(uname -s) in MINGW* | MSYS*) holed=$(cygpath -m "$holed") ;; esac
+send "open $holed" '"ok":true'
+send 'goto 2' '"ok":true'
+send text '"ok":true'
+send close-tab '"ok":true'
 send quit '"ok":true'
 wait "$window" || fail "the window ended badly"
 [ ! -e "$PAGEMOTH_SOCKET" ] || fail "the socket was left behind"

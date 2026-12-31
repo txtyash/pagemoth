@@ -19,6 +19,7 @@ static const char usage[] =
 	"  -c, --config FILE  use another config file\n"
 	"      --theme T      auto, light, dark, gruvbox, solarized-dark, ...\n"
 	"      --script FILE  run a test script (see tests/ui)\n"
+	"      --replay FILE  play your own recording (another's: scripts/replay.sh)\n"
 	"  -h, --help         show this help\n"
 	"  -V, --version      show the version\n\n"
 	"Press F1 inside pagemoth for all keys.\n";
@@ -136,9 +137,9 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--mcp")) { free(files); free(opts); return mcp_run(); }
 		else if (OPT("-c", "--config")) config = VALUE();
 		else if (!strcmp(a, "--forward")) { forward = VALUE(); if (atoi(forward) < 1 || !strchr(forward, ':')) { fprintf(stderr, "pagemoth: --forward takes LINE:FILE\n"); return 2; } }
-		else if (!strcmp(a, "--script")) {
+		else if (!strcmp(a, "--script") || !strcmp(a, "--replay")) {
 			const char *v = VALUE();
-			if (!script_open(v)) { fprintf(stderr, "pagemoth: cannot read %s\n", v); return 2; }
+			if (!script_open(v, !strcmp(a, "--replay"))) { fprintf(stderr, "pagemoth: cannot read %s\n", v); return 2; }
 			foreground = true;
 		}
 		else if (OPT("-p", "--page")) { const char *v = VALUE(); page = atoi(v); if (page < 1) { fprintf(stderr, "pagemoth: bad page number: %s\n", v); return 2; } }
@@ -153,6 +154,8 @@ int main(int argc, char **argv)
 		if (nfiles == had && strcmp(a, "-w") && strcmp(a, "--windows") && strcmp(a, "-f") && strcmp(a, "--foreground"))
 			for (int k = first; k <= i; k++) opts[nopts++] = argv[k];
 	}
+
+	if (nfiles && script_replaying()) { fprintf(stderr, "pagemoth: a recording opens its own files\n"); free(files); free(opts); return 2; }
 
 	/* Problems with arguments belong in the terminal, before we leave it. */
 	int good = 0;
@@ -260,9 +263,11 @@ int main(int argc, char **argv)
 		animating |= ui_step(dt);
 
 		view_wants(cur_doc());
-		if (restoring && shown && !work_pending()) { /* opened and drawn: they did no harm */
+		if (restoring && shown && !work_busy()) { /* opened and drawn: they did no harm */
 			bool loading = false;
 			for (int i = 0; i < app.ndocs; i++) loading |= app.docs[i]->state == DOC_OPENING;
+			Doc *open = cur_doc();
+			loading |= open && open->state == DOC_READY && !open->placed;
 			if (!loading) { hist_restore_done(); restoring = false; }
 		}
 		if (!animating && !busy && !app.dirty && !ui_wiggling() && shown) continue; /* nothing to show: stay idle */

@@ -3,6 +3,7 @@ _arguments \
 	'(-p --page)'{-p,--page}'[start at this page]:page:' \
 	'(-w --windows)'{-w,--windows}'[one window per file]' \
 	'(-f --foreground)'{-f,--foreground}'[stay attached to the terminal]' \
+	'--replay[play a recording made with record-input]:recording:_files' \
 	'--remote[let --command and --mcp drive this window]' \
 	'*--command[send a command to a listening window]:command:' \
 	'--mcp[serve a listening window as MCP tools]' \

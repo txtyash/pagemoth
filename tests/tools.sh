@@ -100,9 +100,9 @@ grep -q 'hush' "$record" && fail "what was typed as a key was written down"
 [ "$(grep -c ' kd 11 ' "$record")" -eq 0 ] || fail "a letter typed as a key was written down"
 
 # --- and playing it brings the same about, on a copy of the document
-cp "$record" "$out/again.script"
-printf 'wait\nexpect tabs 1\nexpect page 12\nexpect mode normal\nquit\n' >>"$out/again.script"
-"$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "the replay failed"
+printf 'wait\nexpect tabs 1\nexpect page 12\nexpect mode normal\nquit\n' >"$out/checks.script"
+REPLAY_CHECKS=$out/checks.script "$root/scripts/replay.sh" "$record" "$app" >"$out/log" 2>&1 || fail "the replay failed"
+grep -q 'left out' "$out/log" && fail "part of a genuine recording was left out"
 
 # --- a recording may end with a key held, as after a crash, and hold notes
 grep ' open ' "$record" >"$out/held.script"
@@ -123,8 +123,52 @@ printf 'wait\ntext %s\nwait\nkey Return\nwait\nexpect tabs 1\nquit\n' "$out/docs
 record=$(ls "$out"/home/state/pagemoth/replay-*.script)
 grep -q ' open .*notes.pdf' "$record" || fail "what the finder opened is not in the recording"
 grep -v ' open ' "$record" >"$out/again.script"
-printf 'wait\nexpect tabs 0\nquit\n' >>"$out/again.script"
-"$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "a replay opened a file of the reader's own"
+printf 'wait\nexpect tabs 0\nquit\n' >"$out/checks.script"
+REPLAY_CHECKS=$out/checks.script "$root/scripts/replay.sh" "$out/again.script" "$app" >"$out/log" 2>&1 || fail "a replay opened a file of the reader's own"
+
+# --- a recording from someone else cannot do what a test script can, nor get at
+# the reader's own file by writing its line differently
+cp "$out/docs/notes.pdf" "$out/mine.pdf"
+cp "$out/mine.pdf" "$out/mine.before"
+for hostile in "drop $out/mine.pdf
+spoil" "shot $out/stolen.bmp" "record $out/mine.pdf" " at 0.100 open $out/mine.pdf
+at 0.500 kd 11 104 0 0" "at 0.100  open $out/mine.pdf"; do
+	printf '%s\n' "$hostile" >"$out/hostile.script"
+	"$root/scripts/replay.sh" "$out/hostile.script" "$app" >"$out/log" 2>&1 || true
+	cmp -s "$out/mine.pdf" "$out/mine.before" || fail "a recording changed a file of the reader's: $hostile"
+	[ ! -e "$out/stolen.bmp" ] || fail "a recording wrote a file"
+done
+printf 'spoil\n' >"$out/hostile.script"
+(cd "$out" && eval "$wrap \"\$app\" --replay hostile.script") >"$out/log" 2>&1 && fail "--replay ran a test command"
+
+# --- started with last time's tabs, the mark that guards against a crash loop
+# stays until the page in front has been drawn: drawing it may be what crashes
+if [ "$(uname -s)" = Linux ]; then
+	"$python" -I - "$out/heavy.pdf" <<'PY'
+import sys, zlib
+# one page of very many long strokes: seconds of drawing
+ink = zlib.compress(b"".join(b"%d 0 m %d 792 l S\n" % (i % 612, 611 - i % 612) for i in range(400000)))
+objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(ink) + ink + b"\nendstream"]
+out, at = bytearray(b"%PDF-1.4\n"), []
+for n, o in enumerate(objs):
+    at.append(len(out))
+    out += b"%d 0 obj\n" % (n + 1) + o + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+out += b"trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % x
+open(sys.argv[1], "wb").write(out)
+PY
+	rm -rf "$out/heavy"
+	mkdir -p "$out/heavy/state/pagemoth" "$out/heavy/config"
+	printf '#front 0\n#open %s\n' "$out/heavy.pdf" >"$out/heavy/state/pagemoth/history"
+	(
+		export HOME="$out/heavy" XDG_STATE_HOME="$out/heavy/state" XDG_CONFIG_HOME="$out/heavy/config"
+		cd "$out"
+		eval "$wrap sh -c '\"\$0\" --foreground >/dev/null 2>&1 & p=\$!; sleep 2; [ -e heavy/state/pagemoth/history.restoring ]; r=\$?; kill -9 \$p; exit \$r' \"\$app\""
+	) >"$out/log" 2>&1 || fail "the mark of restoring was lifted before the page was drawn"
+fi
 
 # --- a folder of documents: the unreadable one is named, the rest pass
 mkdir "$out/folder"

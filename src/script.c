@@ -48,13 +48,15 @@ static char pending[PATH_CAP + 64]; /* a recorded line whose time has not come *
 /* Playing a recording: only its own lines open documents, so that nothing typed
  * or clicked again can reach the reader's own files, and nothing leaves. */
 static bool recorded, opening_recorded, lingered;
+static bool only_recorded; /* --replay: the file is someone else's */
 static double leave_at; /* quit then, whatever is still going on */
 static double film_next; /* script time of the next frame to keep */
 static struct { float x0, y0, x1, y1; double t0, secs; bool on; } glide;
 
-bool script_open(const char *path)
+bool script_open(const char *path, bool replaying)
 {
 	script = fopen(path, "r");
+	only_recorded = recorded = replaying;
 	return script != NULL;
 }
 
@@ -213,6 +215,12 @@ static void expect(char *args)
 		char size[32];
 		SDL_snprintf(size, sizeof size, "%dx%d", vw, vh);
 		if (strcmp(value, size)) fail("window is", size);
+		return;
+	}
+	if (!strcmp(what, "thumb")) { /* "3-wide": the shape of the picture the sheet holds */
+		int n = atoi(value), tw = 0, th = 0;
+		const char *shape = !pages_thumb_size(n - 1, &tw, &th) ? "missing" : tw > th ? "wide" : "tall";
+		if (!strstr(value, shape)) fail("thumbnail is", shape);
 		return;
 	}
 	if (!strcmp(what, "page")) got = d && d->placed ? view_page(d) + 1 : 0;
@@ -500,11 +508,17 @@ static bool take_line(void)
 		return false;
 	}
 	line_no++;
+	if (only_recorded && !strchr(line, '\n') && !feof(script)) { /* its tail would pass for another line */
+		for (int c; (c = fgetc(script)) != EOF && c != '\n';) {}
+		fail("line too long", "");
+		return false;
+	}
 	line[strcspn(line, "\r\n")] = 0;
 	char *s = line + strspn(line, " \t");
 	if (!strncmp(s, "at ", 3)) { SDL_strlcpy(pending, s + 3, sizeof pending); recorded = true; return true; }
 	if (!*s || *s == '#') return recorded; /* a note in a recording stops nothing */
-	run(s);
+	if (only_recorded) fail("not part of a recording", s);
+	else run(s);
 	return false;
 }
 

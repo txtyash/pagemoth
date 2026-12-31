@@ -3,6 +3,17 @@
 #open docs/book.pdf docs/notes.pdf
 wait
 expect npages 12
+# a view turned on its side turns the pictures too
+key r
+wait
+key S-T
+wait
+expect thumb 1-wide
+key Escape
+key r
+key r
+key r
+wait
 key S-T
 wait
 expect mode pages

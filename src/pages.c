@@ -1,14 +1,17 @@
 /* The sheet of page pictures: find a page by its look, and turn, drop, move,
- * add or save pages. The pictures are drawn here, a few a frame, and dropped
- * when the sheet goes away. */
+ * add or save pages. The workers draw the pictures, and they are dropped when
+ * the sheet goes away. */
 #include "pagemoth.h"
 #include <math.h>
 #include <stdlib.h>
 
 #define KEPT 160 /* pictures held at once */
 
-typedef struct { int page; unsigned tex; uint64_t used; } Thumb;
+typedef struct { int page; unsigned tex; int w, h; uint64_t used; } Thumb;
 static Thumb thumbs[KEPT];
+/* pictures on screen that are not here yet, and at what scale */
+static struct { int page; float scale; } missing[KEPT];
+static int nmissing, shown_rot;
 static int sel, cols = 1, rows_seen = 1;
 static float scroll, scroll_to, cell_h = 1, view_h;
 static uint64_t frame;
@@ -24,6 +27,7 @@ Rect pages_bounds(void) { return bounds; }
 
 void pages_forget(void)
 {
+	nmissing = 0;
 	for (int i = 0; i < KEPT; i++) if (thumbs[i].tex) { gfx_tex_free(thumbs[i].tex); thumbs[i] = (Thumb){0}; }
 	shown_doc = NULL;
 }
@@ -47,44 +51,35 @@ static Thumb *find(int page)
 	return NULL;
 }
 
-/* One page as a picture that fits maxw by maxh; false when the document is busy. */
-static bool draw_thumb(Doc *d, int page, float maxw, float maxh)
+int pages_wants(const Doc *d, Want *out, int cap)
 {
+	if (app.mode != MODE_PAGES || d != shown_doc || d->rot != shown_rot) return 0;
+	int n = 0;
+	for (int i = 0; i < nmissing && n < cap; i++)
+		if (missing[i].page < d->npages && !find(missing[i].page))
+			out[n++] = (Want){WANT_THUMB, (Doc *)d, missing[i].page, missing[i].scale, d->rot, 0, 0};
+	return n;
+}
+
+void pages_take(const Msg *m)
+{
+	if (app.mode != MODE_PAGES || m->doc != shown_doc || m->rot != shown_rot || find(m->page)) return;
+	bool asked = false; /* not one drawn for a size the sheet no longer has */
+	for (int i = 0; i < nmissing; i++) asked |= missing[i].page == m->page && missing[i].scale == m->scale;
+	if (!asked) return;
 	Thumb *t = &thumbs[0];
 	for (int i = 1; i < KEPT; i++) if (thumbs[i].used < t->used) t = &thumbs[i];
-	if (t->used == frame) return true; /* every slot is on screen */
-	if (!SDL_TryLockMutex(d->lock)) return false;
-	fz_page *pg = NULL; fz_pixmap *pix = NULL;
-	uint8_t *rgba = NULL;
-	int w = 0, h = 0;
-	fz_var(pg); fz_var(pix); fz_var(rgba);
-	fz_try(main_ctx) {
-		pg = fz_load_page(main_ctx, d->fz, page);
-		fz_rect r = fz_bound_page(main_ctx, pg);
-		float k = MIN(maxw / MAX(r.x1 - r.x0, 1.f), maxh / MAX(r.y1 - r.y0, 1.f));
-		pix = fz_new_pixmap_from_page(main_ctx, pg, fz_scale(k, k), fz_device_rgb(main_ctx), 0);
-		w = fz_pixmap_width(main_ctx, pix); h = fz_pixmap_height(main_ctx, pix);
-		const uint8_t *s = fz_pixmap_samples(main_ctx, pix);
-		int stride = fz_pixmap_stride(main_ctx, pix);
-		rgba = xrealloc(NULL, (size_t)w * (size_t)h * 4);
-		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++) {
-				const uint8_t *from = s + (size_t)y * (size_t)stride + (size_t)x * 3;
-				uint8_t *to = rgba + ((size_t)y * (size_t)w + (size_t)x) * 4;
-				to[0] = from[0]; to[1] = from[1]; to[2] = from[2]; to[3] = 255;
-			}
-	}
-	fz_always(main_ctx) { fz_drop_pixmap(main_ctx, pix); fz_drop_page(main_ctx, pg); }
-	fz_catch(main_ctx) { fz_ignore_error(main_ctx); free(rgba); rgba = NULL; }
-	SDL_UnlockMutex(d->lock);
+	if (t->used == frame) return; /* every slot is on screen */
 	if (t->tex) gfx_tex_free(t->tex);
-	*t = (Thumb){.page = page, .used = frame};
-	if (!rgba) { w = h = 1; } /* a blank stands for a broken page */
-	t->tex = gfx_tex_new(w, h);
-	static const uint8_t white[4] = {255, 255, 255, 255};
-	gfx_tex_upload(t->tex, w, h, rgba ? rgba : white);
-	free(rgba);
-	return true;
+	*t = (Thumb){.page = m->page, .tex = gfx_tex_new(m->w, m->h), .w = m->w, .h = m->h, .used = frame};
+	gfx_tex_upload(t->tex, m->w, m->h, m->px);
+}
+
+bool pages_thumb_size(int page, int *w, int *h)
+{
+	const Thumb *t = find(page);
+	if (t) { *w = t->w; *h = t->h; }
+	return t != NULL;
 }
 
 static void act_thumb(int page)
@@ -144,7 +139,7 @@ void pages_draw(float a, bool *busy)
 	rows_seen = MAX(1, (int)(view_h / cell_h));
 	int nrows = (d->npages + cols - 1) / cols;
 	float max = MAX(0, nrows * cell_h - view_h);
-	if (shown_doc != d || cell_w_px != cw) { pages_forget(); shown_doc = d; cell_w_px = cw; }
+	if (shown_doc != d || cell_w_px != cw || shown_rot != d->rot) { pages_forget(); shown_doc = d; cell_w_px = cw; shown_rot = d->rot; }
 	sel = pages_selected();
 	if (follow) {
 		float top = (float)(sel / cols) * cell_h;
@@ -155,7 +150,9 @@ void pages_draw(float a, bool *busy)
 	scroll_to = CLAMP(scroll_to, 0, max);
 	if (scroll < 0) scroll = scroll_to;
 	gfx_clip(&in);
-	int drawn = 0;
+	int was = nmissing;
+	bool changed = false;
+	nmissing = 0;
 	int first = MAX(0, (int)(scroll / cell_h)) * cols;
 	for (int i = first; i < d->npages; i++) {
 		float x = in.x0 + (float)(i % cols) * cw, y = in.y0 + (float)(i / cols) * cell_h - scroll;
@@ -163,15 +160,22 @@ void pages_draw(float a, bool *busy)
 		Rect cell = {x + 4 * u, y + 4 * u, x + cw - 4 * u, y + cell_h - 4 * u};
 		if (i == sel) gfx_rect(cell, 10 * u, with_alpha(theme.accent, .22f * a));
 		else if (app.mouse_in && rect_has(cell, app.mouse_x, app.mouse_y) && rect_has(in, app.mouse_x, app.mouse_y)) gfx_rect(cell, 10 * u, with_alpha(theme.text, .07f * a));
-		float pw = d->pages[i].w, ph = d->pages[i].h, maxw = cw - 20 * u, maxh = cell_h - label - 16 * u;
+		bool side = d->rot & 1;
+		float pw = side ? d->pages[i].h : d->pages[i].w, ph = side ? d->pages[i].w : d->pages[i].h, maxw = cw - 20 * u, maxh = cell_h - label - 16 * u;
 		float k = MIN(maxw / MAX(pw, 1), maxh / MAX(ph, 1));
 		float tw = floorf(pw * k), th = floorf(ph * k), tx = floorf(x + (cw - tw) / 2), ty = floorf(y + 8 * u + (maxh - th) / 2);
 		Rect page = {tx, ty, tx + tw, ty + th};
 		gfx_shadow(page, 2 * u, 8 * u, with_alpha(0x000000ff, .22f * a));
 		Thumb *t = find(i);
-		if (!t && drawn < 2 && draw_thumb(d, i, maxw, maxh)) { t = find(i); drawn++; }
 		if (t) { t->used = frame; gfx_page_tex(t->tex, page, 1, 1, 0, a); }
-		else { gfx_paper(page, a); *busy = true; }
+		else {
+			gfx_paper(page, a);
+			if (nmissing < KEPT) {
+				changed |= nmissing >= was || missing[nmissing].page != i || missing[nmissing].scale != k;
+				missing[nmissing].page = i;
+				missing[nmissing++].scale = k;
+			}
+		}
 		SDL_snprintf(text, sizeof text, "%d", i + 1);
 		float nw = gfx_text_width(FONT_REGULAR, 11 * u, text);
 		gfx_text(FONT_REGULAR, 11 * u, floorf(x + (cw - nw) / 2), floorf(y + cell_h - 9 * u), with_alpha(theme.dim, a), text);
@@ -182,6 +186,8 @@ void pages_draw(float a, bool *busy)
 		}
 	}
 	gfx_clip(NULL);
+	/* one more frame, so that the workers are asked for what is now missing */
+	if (changed || nmissing != was) *busy = true;
 
 	/* foot: what can be done to the chosen page */
 	gfx_rect((Rect){b.x0 + 14 * u, in.y1, b.x1 - 14 * u, in.y1 + u}, 0, with_alpha(theme.border, a));

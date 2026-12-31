@@ -220,7 +220,8 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 		/* all that stands in the row: two pages across are read as one */
 		int row = d->pages[current_page(d)].row, from = d->rows[row], to = d->rows[row + 1];
 		for (int page = from; page < to; page++)
-			if (!d->pages[page].text) return "the page's text is not ready yet";
+			/* a page too damaged to be drawn is never read: it has no text */
+			if (!d->pages[page].text && d->pages[page].state != ST_FAILED) return "the page's text is not ready yet";
 		if (!strcmp(name, "text")) {
 			fz_buffer *b = NULL;
 			fz_var(b);
@@ -228,7 +229,7 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 				b = fz_new_buffer(ctx, 4096);
 				for (int page = from; page < to; page++) {
 					const PageText *t = d->pages[page].text;
-					for (int i = 0; i < t->n; i++) {
+					for (int i = 0; t && i < t->n; i++) {
 						fz_append_rune(ctx, b, (int)t->ch[i].cp);
 						if (t->ch[i].eol) fz_append_byte(ctx, b, '\n');
 					}
@@ -240,7 +241,7 @@ static const char *act(fz_context *ctx, fz_pool *pool, fz_json *reply, const cha
 			return NULL;
 		}
 		int page = from, first = 0, last = 0;
-		while (page < to && !remote_find(d->pages[page].text, arg, &first, &last)) page++;
+		while (page < to && !(d->pages[page].text && remote_find(d->pages[page].text, arg, &first, &last))) page++;
 		if (page == to) return "not found on this page";
 		if (app.mode == MODE_FINDER) ui_find_close();
 		app_cancel_mode();

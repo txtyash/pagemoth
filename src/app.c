@@ -432,6 +432,7 @@ void app_message(Msg *m)
 	}
 	case MSG_TILE: view_tile(m, app.now); break;
 	case MSG_TEXT: doc_take_text(m); break;
+	case MSG_THUMB: pages_take(m); break;
 	case MSG_HITS:
 		if (m->gen != app.search_gen) break;
 		free(d->pages[m->page].hits);

@@ -26,10 +26,15 @@ n=0
 : >"$work/replay.script"
 : >"$work/copies"
 while IFS= read -r line || [ -n "$line" ]; do
+	# Only what record-input writes goes on, spaced as it writes it: a recording
+	# may come from anyone, and must not get past the copying below.
 	case $line in
-	"at "*) event=${line#at * } ;;
-	*) event="" ;;
+	"at "*) time=${line#at }; time=${time%% *}; event=${line#"at $time "} ;;
+	"#"*) continue ;;
+	*) time="" event="" ;;
 	esac
+	case $time in "" | *[!0-9.]*) echo "replay: left out: $line" >&2; continue ;; esac
+	case $event in "$line" | " "* | "	"*) echo "replay: left out: $line" >&2; continue ;; esac
 	case $event in
 	"open "*)
 		at=${line%% open *}
@@ -62,14 +67,21 @@ if [ -f "$config" ]; then
 	grep -v -E '^[[:space:]]*(record-input|remote-control|editor|search_dir)[[:space:]]*=' "$config" >"$work/home/config/pagemoth/config" || true
 fi
 
+# the tests end a replay with checks of their own, which only --script runs
+play=--replay
+if [ -n "${REPLAY_CHECKS:-}" ]; then
+	cat "$REPLAY_CHECKS" >>"$work/replay.script"
+	play=--script
+fi
+
 export HOME="$work/home" XDG_STATE_HOME="$work/home/state" XDG_CONFIG_HOME="$work/home/config"
 export PATH="$work/bin:$PATH"
 cd "$work"
 status=0
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || ! command -v xvfb-run >/dev/null 2>&1; then
-	"$app" --script replay.script || status=$?
+	"$app" "$play" replay.script || status=$?
 else
-	LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1920x1200x24' "$app" --script replay.script || status=$?
+	LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1920x1200x24' "$app" "$play" replay.script || status=$?
 fi
 if [ $status -eq 0 ]; then echo "replay: played to the end"; else echo "replay: ended with status $status"; fi
 exit $status

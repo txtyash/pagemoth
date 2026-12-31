@@ -527,6 +527,7 @@ void view_wants(Doc *d)
 		}
 	n = want_tiles(d, d->tx, d->ty, 0, vh, w, n, CAP - 128);
 	if (d->s == d->ts && fabs(d->y - d->ty) * d->s > 8) n = want_tiles(d, d->x, d->y, 0, vh, w, n, CAP - 128);
+	n += pages_wants(d, w + n, CAP - 64 - n);
 	for (int i = d->rows[first]; i < d->rows[last + 1] && n < CAP - 64; i++)
 		if (d->pages[i].state == ST_READY && !d->pages[i].text) w[n++] = (Want){WANT_TEXT, d, i, 0, 0, 0, 0};
 	if (d->s == d->ts) {

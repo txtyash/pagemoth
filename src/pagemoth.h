@@ -407,7 +407,7 @@ typedef struct Doc {
 	bool pdf;          /* it can be marked and filled in */
 } Doc;
 
-enum { MSG_OPENED, MSG_OPEN_FAILED, MSG_LOCKED, MSG_TOC, MSG_PAGE, MSG_TILE, MSG_TEXT, MSG_HITS, MSG_SEARCH_END, MSG_FILES };
+enum { MSG_OPENED, MSG_OPEN_FAILED, MSG_LOCKED, MSG_TOC, MSG_PAGE, MSG_TILE, MSG_TEXT, MSG_HITS, MSG_SEARCH_END, MSG_FILES, MSG_THUMB };
 typedef struct Msg {
 	struct Msg *next;
 	int type;
@@ -426,7 +426,7 @@ typedef struct Msg {
 } Msg;
 
 typedef struct { int kind; Doc *doc; int page; float scale; int rot, tx, ty; } Want;
-enum { WANT_PAGE, WANT_TILE, WANT_TEXT };
+enum { WANT_PAGE, WANT_TILE, WANT_TEXT, WANT_THUMB };
 
 extern fz_context *main_ctx;
 bool work_init(void);
@@ -480,6 +480,9 @@ bool synctex_forward(fz_context *ctx, const char *pdf, const char *file, int lin
 /* ---- pages.c: the sheet of page pictures ---- */
 void pages_open(bool peek); /* a peek: shown while the pointer rests on it */
 bool pages_peeking(void);
+int pages_wants(const Doc *d, Want *out, int cap); /* pictures the sheet is missing */
+void pages_take(const Msg *m);
+bool pages_thumb_size(int page, int *w, int *h); /* of the picture held */
 void pages_pin(void);
 Rect pages_bounds(void);
 void pages_draw(float alpha, bool *busy);
@@ -539,7 +542,7 @@ void sel_range(const Doc *d, TextPos *lo, TextPos *hi);
 bool sel_motion(Doc *d, TextPos *p, char motion, int count);
 
 /* ---- script.c: driving the program for tests and screenshots ---- */
-bool script_open(const char *path);
+bool script_open(const char *path, bool replaying);
 bool script_active(void);
 bool script_replaying(void); /* a recording is being played */
 bool script_may_open(void); /* false while a recording's input is played */

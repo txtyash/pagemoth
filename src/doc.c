@@ -93,9 +93,9 @@ Msg *work_next(int max_uploads, int *uploads)
 	SDL_SetAtomicInt(&woken, 0);
 	SDL_LockMutex(q.m);
 	Msg *m = q.head;
-	if (m && (m->type == MSG_TILE || m->type == MSG_PAGE) && *uploads >= max_uploads) m = NULL;
+	if (m && (m->type == MSG_TILE || m->type == MSG_PAGE || m->type == MSG_THUMB) && *uploads >= max_uploads) m = NULL;
 	if (m) {
-		if (m->type == MSG_TILE || m->type == MSG_PAGE) ++*uploads;
+		if (m->type == MSG_TILE || m->type == MSG_PAGE || m->type == MSG_THUMB) ++*uploads;
 		q.head = m->next;
 		if (!q.head) q.tail = NULL;
 		m->next = NULL;
@@ -124,7 +124,8 @@ bool work_pending(void)
 static bool same(const Want *a, const Want *b)
 {
 	return a->kind == b->kind && a->doc == b->doc && a->page == b->page &&
-		(a->kind != WANT_TILE || (a->scale == b->scale && a->rot == b->rot && a->tx == b->tx && a->ty == b->ty));
+		(a->kind != WANT_TILE || (a->scale == b->scale && a->rot == b->rot && a->tx == b->tx && a->ty == b->ty)) &&
+		(a->kind != WANT_THUMB || (a->scale == b->scale && a->rot == b->rot));
 }
 
 void work_want(const Want *w, int n)
@@ -137,7 +138,7 @@ void work_want(const Want *w, int n)
 		for (int j = 0; j < nworkers; j++)
 			if (q.jobs[j].active && !cancelled(&q.jobs[j].cookie) && same(&q.jobs[j].w, &w[i])) { keep[j] = true; busy = true; }
 		for (Msg *m = q.head; m && !busy; m = m->next) {
-			int kind = m->type == MSG_PAGE ? WANT_PAGE : m->type == MSG_TILE ? WANT_TILE : m->type == MSG_TEXT ? WANT_TEXT : -1;
+			int kind = m->type == MSG_PAGE ? WANT_PAGE : m->type == MSG_TILE ? WANT_TILE : m->type == MSG_TEXT ? WANT_TEXT : m->type == MSG_THUMB ? WANT_THUMB : -1;
 			busy = same(&(Want){kind, m->doc, m->page, m->scale, m->rot, m->tx, m->ty}, &w[i]);
 		}
 		if (!busy) VEC_PUSH(q.wants, q.nwants, q.cwants, w[i]);
@@ -594,10 +595,43 @@ static void do_tile(fz_context *ctx, const Want *w, fz_display_list *list, const
 	post(m);
 }
 
+/* A small picture of a whole page, turned as the reader has it, for the sheet. */
+static void do_thumb(fz_context *ctx, const Want *w, fz_display_list *list, fz_cookie *cookie)
+{
+	const Page *p = &w->doc->pages[w->page];
+	fz_display_list *made = NULL; fz_page *pg = NULL;
+	fz_var(made); fz_var(pg);
+	if (!list) {
+		SDL_LockMutex(w->doc->lock);
+		fz_try(ctx) {
+			pg = fz_load_page(ctx, w->doc->fz, w->page);
+			made = fz_new_display_list_from_page(ctx, pg);
+		}
+		fz_always(ctx) fz_drop_page(ctx, pg);
+		fz_catch(ctx) fz_ignore_error(ctx);
+		SDL_UnlockMutex(w->doc->lock);
+		list = made;
+	}
+	bool side = w->rot & 1, ok = false;
+	int pw = MAX(1, (int)ceilf((side ? p->h : p->w) * w->scale - .05f)), ph = MAX(1, (int)ceilf((side ? p->w : p->h) * w->scale - .05f));
+	uint8_t *px = list ? raster(ctx, list, page_matrix(p, w->scale, w->rot), (fz_irect){0, 0, pw, ph}, cookie, NULL, 0, &ok) : NULL;
+	fz_drop_display_list(ctx, made);
+	if (cancelled(cookie)) { free(px); return; }
+	if (!px) { /* a blank stands for a broken page */
+		px = xrealloc(NULL, 4);
+		memset(px, 255, 4);
+		pw = ph = 1;
+	}
+	Msg *m = msg_new(MSG_THUMB, w->doc, w->page);
+	m->px = px; m->w = pw; m->h = ph;
+	m->scale = w->scale; m->rot = w->rot;
+	post(m);
+}
+
 static bool page_running(const Doc *d)
 {
 	for (int j = 0; j < nworkers; j++)
-		if (q.jobs[j].active && q.jobs[j].w.kind == WANT_PAGE && q.jobs[j].w.doc == d) return true;
+		if (q.jobs[j].active && (q.jobs[j].w.kind == WANT_PAGE || q.jobs[j].w.kind == WANT_THUMB) && q.jobs[j].w.doc == d) return true;
 	return false;
 }
 
@@ -615,10 +649,10 @@ static int SDLCALL worker(void *arg)
 	SDL_LockMutex(q.m);
 	while (!q.quit) {
 		int i = 0;
-		while (i < q.nwants && ((q.wants[i].kind == WANT_PAGE && page_running(q.wants[i].doc)) ||
+		while (i < q.nwants && (((q.wants[i].kind == WANT_PAGE || q.wants[i].kind == WANT_THUMB) && page_running(q.wants[i].doc)) ||
 			/* reading a picture takes seconds: the other workers keep drawing */
 			(q.wants[i].kind == WANT_TEXT && SDL_GetAtomicInt(&recognising) && text_running()) ||
-			(q.wants[i].kind != WANT_PAGE && !q.wants[i].doc->pages[q.wants[i].page].list))) i++;
+			((q.wants[i].kind == WANT_TILE || q.wants[i].kind == WANT_TEXT) && !q.wants[i].doc->pages[q.wants[i].page].list))) i++;
 		if (i == q.nwants) { SDL_WaitCondition(q.cv, q.m); continue; }
 		Want w = q.wants[i];
 		memmove(q.wants + i, q.wants + i + 1, (size_t)(--q.nwants - i) * sizeof w);
@@ -628,7 +662,7 @@ static int SDLCALL worker(void *arg)
 		doc_ref(w.doc);
 		Page *p = &w.doc->pages[w.page];
 		fz_display_list *list = NULL; Rect *photos = NULL; int np = 0;
-		if (w.kind != WANT_PAGE) {
+		if (w.kind != WANT_PAGE && (w.kind != WANT_THUMB || p->list)) {
 			list = fz_keep_display_list(ctx, p->list);
 			np = p->nphotos;
 			if (np) { photos = xrealloc(NULL, (size_t)np * sizeof *photos); memcpy(photos, p->photos, (size_t)np * sizeof *photos); }
@@ -637,6 +671,7 @@ static int SDLCALL worker(void *arg)
 
 		if (w.kind == WANT_PAGE) do_page(ctx, w.doc, w.page, &job->cookie);
 		else if (w.kind == WANT_TILE) do_tile(ctx, &w, list, photos, np, &job->cookie);
+		else if (w.kind == WANT_THUMB) do_thumb(ctx, &w, list, &job->cookie);
 		else { Msg *m = msg_new(MSG_TEXT, w.doc, w.page); m->text = extract_list(ctx, list, p); post(m); }
 		fz_drop_display_list(ctx, list);
 		free(photos);
@@ -644,7 +679,7 @@ static int SDLCALL worker(void *arg)
 		SDL_LockMutex(q.m);
 		job->active = false;
 		if (cancelled(&job->cookie)) wake(); /* only now can it be asked for again */
-		if (w.kind == WANT_PAGE) SDL_BroadcastCondition(q.cv); /* the document is free again */
+		if (w.kind == WANT_PAGE || w.kind == WANT_THUMB) SDL_BroadcastCondition(q.cv); /* the document is free again */
 		SDL_UnlockMutex(q.m);
 		doc_unref(w.doc, ctx);
 		SDL_LockMutex(q.m);

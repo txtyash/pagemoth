@@ -27,6 +27,12 @@ Open one window per file instead of tabs.
 \fB\-f\fR, \fB\-\-foreground\fR
 Stay attached to the terminal.
 .TP
+\fB\-\-replay\fR \fIfile\fR
+Play a recording made with \fIrecord\-input\fR, and nothing else that a test
+script could do.
+It acts on the real files and printer: play a recording from someone else with
+\fBscripts/replay.sh\fR, which plays it on copies.
+.TP
 \fB\-\-remote\fR
 Let \fB\-\-command\fR and \fB\-\-mcp\fR drive this window, over a socket on this
 computer that only you can use (also \fIremote\-control\fR in the config file).
