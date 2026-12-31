@@ -19,7 +19,6 @@ const Tool tools[] = {
 	{"present", "Present", "present", ICON_PRESENT, 2},
 	{"print", "Print", "print", ICON_PRINT, 2},
 	{"rotate", "Rotate", "rotate", ICON_ROTATE, 2},
-	{"mute", "Page sounds (book style)", "mute", ICON_SOUND, 2},
 	{"colours", "Theme colours", "next-colours", ICON_COLOURS, 10},
 	{"move-bar", "Move the bar", "move-bar", ICON_DOCK, 10},
 	{"style", "Style", "next-style", ICON_BRUSH, 10},
@@ -102,7 +101,8 @@ static bool parse(Bar *b, const char *list, bool bar)
 		/* minus and plus were buttons of their own once: they are the zoom button */
 		if (!strcmp(name, "zoom-out") || !strcmp(name, "zoom-in")) SDL_strlcpy(name, "zoom", sizeof name);
 		int t = n < sizeof name ? tool_find(name) : -1;
-		if (t < 0) all = false;
+		if (!strcmp(name, "mute")) ; /* a button that is gone, with the style it was for */
+		else if (t < 0) all = false;
 		else if (bar_index(b, t) < 0) bar_add(b, t, zone, -1);
 		p += n;
 	}
@@ -134,18 +134,12 @@ void bar_format(const Bar *b, char *out, size_t cap)
 	}
 }
 
-void bar_upgrade(char *list, size_t cap, bool menu)
+void menu_upgrade(char *list, size_t cap)
 {
+	static const char *const parts[] = {"colours", "move-bar", "style", "help", "tutorial", "about"};
 	Bar b;
-	if (menu) {
-		static const char *const parts[] = {"colours", "move-bar", "style", "help", "tutorial", "about"};
-		menu_parse(&b, list);
-		for (int i = 0; i < COUNT(parts); i++)
-			if (bar_index(&b, tool_find(parts[i])) < 0) bar_add(&b, tool_find(parts[i]), ZONE_START, -1);
-	} else {
-		/* the mute button stood by the far end of its own accord */
-		bar_parse(&b, list);
-		if (bar_index(&b, tool_find("mute")) < 0) bar_add(&b, tool_find("mute"), ZONE_END, -1);
-	}
+	menu_parse(&b, list);
+	for (int i = 0; i < COUNT(parts); i++)
+		if (bar_index(&b, tool_find(parts[i])) < 0) bar_add(&b, tool_find(parts[i]), ZONE_START, -1);
 	bar_format(&b, list, cap);
 }

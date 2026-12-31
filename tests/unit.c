@@ -185,7 +185,7 @@ static void test_config(void)
 	int fd = mkstemp(path);
 	FILE *f = fdopen(fd, "w");
 	fputs("# comment\ntheme = dark\nscroll_speed=2.5\ndark_bg = #102030\nkeep_images = no\nbogus = 1\nfit = sideways\n"
-		"map H previous-tab\nunmap q\nmap <C-x> nonsense\nmap g half-down\nsearch_dir = ~/papers\n", f);
+		"map H previous-tab\nmap m mute\nmap b style-book\nstyle = book\nsound = no\nunmap q\nmap <C-x> nonsense\nmap g half-down\nsearch_dir = ~/papers\n", f);
 	fclose(f);
 	binds_default();
 	int before = nbinds;
@@ -266,15 +266,14 @@ static void test_choices(void)
 	hist_save();
 	hist_load();
 	CHECK(hist_ui_bar == BAR_RIGHT && !strcmp(hist_ui_theme, "rose"));
-	/* the style and the mute button are choices too */
-	CHECK(!*hist_ui_style && hist_ui_sound == -1);
-	SDL_strlcpy(hist_ui_style, "book", sizeof hist_ui_style);
-	hist_ui_sound = 0;
+	/* the style is a choice too */
+	CHECK(!*hist_ui_style);
+	SDL_strlcpy(hist_ui_style, "ukiyo-e", sizeof hist_ui_style);
 	hist_touch("/tmp/one.pdf");
 	hist_save();
-	*hist_ui_style = 0; hist_ui_sound = -1;
+	*hist_ui_style = 0;
 	hist_load();
-	CHECK(!strcmp(hist_ui_style, "book") && hist_ui_sound == 0);
+	CHECK(!strcmp(hist_ui_style, "ukiyo-e"));
 	CHECK(style_find("ukiyo-e") == STYLE_UKIYOE && style_find("marble") < 0);
 	remove(file);
 	SDL_strlcat(file, ".lock", sizeof file);
@@ -880,14 +879,14 @@ static void test_tour(void)
 	}
 	Bar b;
 	char list[320];
-	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 3);
+	CHECK(bar_parse(&b, BAR_DEFAULT) && b.n == 2);
 	bar_add(&b, tool_find("search"), ZONE_START, 0);
 	bar_add(&b, tool_find("search"), ZONE_START, 1); /* moves, never doubles */
 	bar_add(&b, tool_find("open"), ZONE_MIDDLE, -1);
 	bar_add(&b, tool_find("print"), ZONE_END, 0);
 	bar_format(&b, list, sizeof list);
-	CHECK(!strcmp(list, "zoom,search|open|print,mute,page"));
-	CHECK(bar_place(&b, tool_find("page")) == 2 && bar_place(&b, tool_find("open")) == 0 && bar_place(&b, tool_find("fit")) < 0);
+	CHECK(!strcmp(list, "zoom,search|open|print,page"));
+	CHECK(bar_place(&b, tool_find("page")) == 1 && bar_place(&b, tool_find("open")) == 0 && bar_place(&b, tool_find("fit")) < 0);
 	Bar again;
 	char same[320];
 	CHECK(bar_parse(&again, list));
@@ -912,14 +911,14 @@ static void test_tour(void)
 	CHECK(menu_parse(&b, "open,zoom-out,zoom,zoom-in,page") && b.n == 3);
 	/* lists saved before that get the parts that were always there */
 	char old[320] = "search,open";
-	bar_upgrade(old, sizeof old, true);
+	menu_upgrade(old, sizeof old);
 	CHECK(!strcmp(old, "search,open,colours,move-bar,style,help,tutorial,about||"));
 	SDL_strlcpy(old, "none", sizeof old);
-	bar_upgrade(old, sizeof old, true);
+	menu_upgrade(old, sizeof old);
 	CHECK(menu_parse(&b, old) && b.n == 6);
-	SDL_strlcpy(old, "zoom-out,zoom,zoom-in,page", sizeof old);
-	bar_upgrade(old, sizeof old, false);
-	CHECK(!strcmp(old, "zoom||mute,page"));
+	/* the mute button went with the style it was for: lists that name it still read */
+	CHECK(bar_parse(&b, "zoom||mute,page") && b.n == 2 && tool_find("mute") < 0);
+	CHECK(style_find("book") < 0 && !cmd_find("style-book") && !cmd_find("mute"));
 	for (int i = 0; i < ntools; i++) CHECK(cmd_find(tools[i].command) && tool_find(tools[i].name) == i);
 	/* names from before still say what they meant */
 	CHECK(theme_find("gruvbox") == theme_find("gruvbox-dark") && theme_find("gruvbox-auto") % THEME_MODES == THEME_AUTO);

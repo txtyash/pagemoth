@@ -33,7 +33,7 @@ add any without being asked.
     src/tutor.c     the steps of the tour
     src/dict.c      the built-in dictionary
     src/cheer.c     the celebration at the end of a book
-    src/style.c     the looks beside glass: the print, the book and its turning leaves
+    src/style.c     the looks beside glass: the print
     src/remote.c    --command and --mcp: a window driven from outside
     src/record.c    record-input: what is done, written down to be played again
     src/platform.c  the only file with OS-specific code

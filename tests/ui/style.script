@@ -1,4 +1,4 @@
-# The other looks: a woodblock print, and a book on a desk whose leaves turn.
+# The other look: a woodblock print.
 #window 1100 750
 #open docs/book.pdf
 wait
@@ -18,55 +18,13 @@ cmd theme-dark
 sleep 600
 wait
 shot ukiyo-e-night.bmp
-cmd style-book
-wait
-move 0.5 0.99
-wait
-expect button mute
-shot book-night.bmp
 cmd theme-light
 sleep 600
 wait
-shot book.bmp
-# the book leans away, and a word is still picked where it is seen: the title of
-# the cover, far enough up the page that the flat layout has other text there
-click 0.579 0.175
-click 0.579 0.175
-expect selection 0-6
-key Escape
-wait
-# the cover stands alone; a turn brings the next two
-expect page 1
-key j
-sleep 250
-shot turning.bmp
-wait
-expect page 2
-key Space
-wait
-expect page 4
-key k
-sleep 300
-shot turning-back.bmp
-wait
-expect page 2
-press mute
-wait
-move 0.5 0.99
-wait
-press mute
-wait
-# a swipe turns it too
-drag 0.7 0.5 0.3 0.5
-wait
-# a file reloaded in the book still remembers how it was laid out before
-cmd reload
-wait
-expect fit page
-# and leaving the book brings back the way it was
+shot ukiyo-e-day.bmp
+# the style that is gone leaves no command behind, and glass comes back
 cmd style-glass
 wait
-expect fit width
 expect no-button mute
 key j
 wait

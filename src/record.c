@@ -74,7 +74,6 @@ void rec_start(void)
 	put("setup theme %s", theme_name(app.theme));
 	put("setup style %s", style_names[app.style]);
 	put("setup bar %d", app.bar);
-	put("setup sound %d", cfg.sound);
 	bar_format(&app.buttons, list, sizeof list);
 	put("setup buttons %s", list);
 	bar_format(&app.menu_buttons, list, sizeof list);

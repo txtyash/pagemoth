@@ -229,8 +229,8 @@ static void remember(Doc *d)
 	Pos at = view_pos(d);
 	HistEntry *e = hist_touch(d->path);
 	e->page = at.page; e->yfrac = at.yfrac; e->npages = d->npages;
-	e->x = (float)d->tx; e->zoom = (float)((book_fit_untouched(d) ? d->plain_ts : d->ts) / view_zoom100());
-	e->fit = book_fit_untouched(d) ? d->plain_fit : d->fit; e->rot = d->rot; e->spread = book_spread_untouched(d) ? d->plain_spread : d->spread;
+	e->x = (float)d->tx; e->zoom = (float)(d->ts / view_zoom100());
+	e->fit = d->fit; e->rot = d->rot; e->spread = d->spread;
 	e->read = d->reading.read;
 	if (d->title && strcmp(d->title, e->title)) { free(e->title); e->title = xstrdup(d->title); }
 	for (int i = 0; i < 26; i++) { e->marks[i].page = d->marks[i].page; e->marks[i].yfrac = d->marks[i].yfrac; }
@@ -346,8 +346,6 @@ static void swap_reloaded(Doc *n)
 	for (int i = 0; i < app.ndocs; i++) {
 		if (app.docs[i] != old) continue;
 		n->fit = old->fit; n->rot = old->rot; n->spread = old->spread;
-		n->dressed = old->dressed; n->book_spread = old->book_spread;
-		n->plain_fit = old->plain_fit; n->plain_spread = old->plain_spread; n->plain_ts = old->plain_ts;
 		n->reading = old->reading;
 		if (old->placed) {
 			n->start = view_pos(old); n->has_start = true;
@@ -463,16 +461,16 @@ void app_message(Msg *m)
 #define APP (void)n; (void)c
 static float line_px(void) { return 70 * dpi / cfg.ui_scale * cfg.scroll_speed; }
 
-static void c_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_scroll(d, 0, (double)line_px() * N, false); show_pill(); }
-static void c_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_scroll(d, 0, -(double)line_px() * N, false); show_pill(); }
-static void c_left(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); return; } view_scroll(d, -(double)line_px() * N, 0, false); }
-static void c_right(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); return; } view_scroll(d, (double)line_px() * N, 0, false); }
-static void c_half_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
-static void c_half_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
-static void c_full_down(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }
-static void c_full_up(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } if (d->fit == FIT_PAGE) view_step_page(d, -N); else view_scroll(d, 0, -vh * .92 * N, false); show_pill(); }
-static void c_next_page(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, N); show_pill(); return; } view_step_page(d, N); show_pill(); }
-static void c_prev_page(int n, char c) { DOC; if (book_turns(d)) { book_turn(d, -N); show_pill(); return; } view_step_page(d, -N); show_pill(); }
+static void c_down(int n, char c) { DOC; view_scroll(d, 0, (double)line_px() * N, false); show_pill(); }
+static void c_up(int n, char c) { DOC; view_scroll(d, 0, -(double)line_px() * N, false); show_pill(); }
+static void c_left(int n, char c) { DOC; view_scroll(d, -(double)line_px() * N, 0, false); }
+static void c_right(int n, char c) { DOC; view_scroll(d, (double)line_px() * N, 0, false); }
+static void c_half_down(int n, char c) { DOC; view_scroll(d, 0, vh * .5 * N, false); show_pill(); }
+static void c_half_up(int n, char c) { DOC; view_scroll(d, 0, -vh * .5 * N, false); show_pill(); }
+static void c_full_down(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, N); else view_scroll(d, 0, vh * .92 * N, false); show_pill(); }
+static void c_full_up(int n, char c) { DOC; if (d->fit == FIT_PAGE) view_step_page(d, -N); else view_scroll(d, 0, -vh * .92 * N, false); show_pill(); }
+static void c_next_page(int n, char c) { DOC; view_step_page(d, N); show_pill(); }
+static void c_prev_page(int n, char c) { DOC; view_step_page(d, -N); show_pill(); }
 static void c_left_edge(int n, char c) { DOC; view_scroll(d, -1e7, 0, false); }
 static void c_right_edge(int n, char c) { DOC; view_scroll(d, 1e7, 0, false); }
 
@@ -512,7 +510,7 @@ static void section(int dir)
 	if (!d->ntoc) { app_toast("This document has no contents list"); return; }
 	double best = 0; bool found = false;
 	for (int i = 0; i < d->ntoc; i++) {
-		double y = book_turns(d) ? toc_y(d, i) : MIN(toc_y(d, i), view_max_y(d));
+		double y = MIN(toc_y(d, i), view_max_y(d));
 		if (dir > 0 ? y > d->ty + 3 && (!found || y < best) : y < d->ty - 3 && (!found || y > best)) { best = y; found = true; }
 	}
 	if (found) { view_push_jump(d); view_goto_y(d, best); show_pill(); }
@@ -720,7 +718,6 @@ static void set_style(int style)
 	app.style = style;
 	SDL_strlcpy(hist_ui_style, style_names[style], sizeof hist_ui_style);
 	for (int i = 0; i < app.ndocs; i++) {
-		book_dress(app.docs[i], style == STYLE_BOOK);
 		view_resize(app.docs[i]);
 		if (app.docs[i]->placed && app.docs[i]->fit != FIT_NONE) view_fit(app.docs[i], app.docs[i]->fit);
 	}
@@ -729,15 +726,7 @@ static void set_style(int style)
 }
 static void c_style_glass(int n, char c) { APP; set_style(STYLE_GLASS); }
 static void c_style_ukiyoe(int n, char c) { APP; set_style(STYLE_UKIYOE); }
-static void c_style_book(int n, char c) { APP; set_style(STYLE_BOOK); }
 static void c_next_style(int n, char c) { APP; set_style((app.style + 1) % STYLES); }
-static void c_mute(int n, char c)
-{
-	APP;
-	cfg.sound = !cfg.sound;
-	hist_ui_sound = cfg.sound;
-	app_toast(cfg.sound ? "Pages can be heard turning" : "Muted");
-}
 static void c_dictionary(int n, char c)
 {
 	APP;
@@ -1469,7 +1458,7 @@ static void c_edit_source(int n, char c)
 	TextPos lo, hi;
 	if (d->has_sel) sel_range(d, &lo, &hi);
 	if (d->has_sel && d->pages[lo.page].text && lo.ch < d->pages[lo.page].text->n) { /* where the selection starts */
-		Rect r = view_on_screen(d, lo.page, char_rect(d->pages[lo.page].text, lo.ch));
+		Rect r = view_to_px(d, lo.page, char_rect(d->pages[lo.page].text, lo.ch));
 		x = (r.x0 + r.x1) / 2; y = (r.y0 + r.y1) / 2;
 	}
 	source_at(d, x, y);
@@ -1676,8 +1665,6 @@ const Command commands[] = {
 	{"edit-toolbar", "Components: what the bar and the menu hold", c_edit_toolbar, G_VIEW, true},
 	{"style-glass", "Style: liquid glass", c_style_glass, G_VIEW, true},
 	{"style-ukiyo-e", "Style: ukiyo-e, a woodblock print", c_style_ukiyoe, G_VIEW, true},
-	{"style-book", "Style: a book on a desk", c_style_book, G_VIEW, true},
-	{"mute", "Sound of turning pages, on or off", c_mute, G_VIEW, true},
 	{"celebrate", "Celebrate, as finishing a book does", c_celebrate, G_VIEW, true},
 	{"dictionary", "Show or hide the meanings of selected words", c_dictionary, G_VIEW, true},
 	{"wiktionary", "Look the selected word up on Wiktionary", c_wiktionary, G_FIND, true},
@@ -2047,7 +2034,7 @@ static void drag_page(Doc *d, float x, float y)
 	double dt = CLAMP(app.now - ptr.last, .004, .1), v = (ptr.y - y) / dt;
 	ptr.vel = app.now - ptr.last > .1 ? v * .5 : ptr.vel * .6 + v * .4;
 	ptr.last = app.now;
-	if (!book_turns(d)) view_scroll(d, ptr.x - x, ptr.y - y, true); /* a book's leaves are turned, below */
+	view_scroll(d, ptr.x - x, ptr.y - y, true);
 	ptr.x = x; ptr.y = y;
 	show_pill();
 }
@@ -2242,17 +2229,6 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		return;
 	}
 	if (!d) return;
-	if (ptr.pan_was && book_turns(d)) {
-		/* a swipe turns the leaf; so does a click on the desk, or a tap near an
-		 * edge (a mouse there is for the words) */
-		float by = x - ptr.from_x;
-		int page; float px, py, side = x > vw / 2.f ? 1 : -1;
-		bool turn = fabsf(by) > 50 * dpi;
-		if (turn) side = by < 0 ? 1 : -1;
-		else if (click && !link_at(d, x, y))
-			turn = !view_hit(d, x, y, &page, &px, &py) || (ptr.touch && (x > vw * .84f || x < vw * .16f));
-		if (turn) { book_turn(d, (int)side); app.dirty = true; return; } /* the click is spent */
-	}
 	if (selected) { char *s = sel_copy(d); SDL_SetPrimarySelectionText(s); free(s); }
 	if (click) {
 		int page; float px, py;
@@ -2261,7 +2237,7 @@ static void mouse_up(const SDL_MouseButtonEvent *b, float x, float y)
 		else if (l && view_hit(d, x, y, &page, &px, &py)) follow(d, l, page);
 		else if (ptr.touch) app.bar_until = app.now < app.bar_until ? 0 : app.now + 5; /* a tap shows or hides the toolbar */
 	}
-	ptr.fling = fling && !book_turns(d) && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
+	ptr.fling = fling && cfg.kinetic && cfg.animations && fabs(ptr.vel) > 100 * dpi;
 	if (!ptr.fling) ptr.vel = 0;
 	app.dirty = true;
 	if (!ptr.touch) mouse_move(x, y, false);
@@ -2296,16 +2272,6 @@ static void wheel(const SDL_MouseWheelEvent *w)
 	SDL_Keymod mod = SDL_GetModState();
 	if (mod & MOD_PRIMARY) { zoom_by(pow(1.15, dy), app.mouse_x, app.mouse_y); return; }
 	if (mod & SDL_KMOD_SHIFT && dx == 0) { dx = -dy; dy = 0; }
-	if (book_turns(d)) { /* a notch, or a swipe's worth, turns one leaf */
-		static float turned; static double rested;
-		if (app.now < rested) return;
-		turned += fabsf(dx) > fabsf(dy) ? dx : -dy;
-		if (fabsf(turned) < 1) return;
-		book_turn(d, turned > 0 ? 1 : -1);
-		turned = 0;
-		if (dy != floorf(dy) || dx != floorf(dx)) rested = app.now + .45; /* a touchpad's momentum is one turn */
-		return;
-	}
 	/* Fractions mean a touchpad; keep treating it as one through whole numbers. */
 	if (dy != floorf(dy) || dx != floorf(dx)) ptr.flick_until = app.now + .5;
 	if (app.now < ptr.flick_until) {
@@ -2451,7 +2417,6 @@ bool app_step(double dt)
 {
 	mw_step();
 	print_step();
-	sound_step(); /* first: an audio device is let go whatever is on screen */
 	Doc *d = ready();
 	bool moving = false;
 	float want = is_dark() ? 1 : 0;
@@ -2506,7 +2471,7 @@ double app_deadline(void)
 	 * look a few times a second while the window can be seen. */
 	bool hidden = SDL_GetWindowFlags(app.win) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
 	double t = app.now + (hidden ? 1 : .2);
-	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.zoom_until, app.flash_until, sound_until(), mw_pending() ? app.now + .05 : 0, job.thread ? app.now + .05 : 0};
+	const double list[] = {app.pill_until, app.tabs_until, app.toast_until, app.bar_until, app.zoom_until, app.flash_until, mw_pending() ? app.now + .05 : 0, job.thread ? app.now + .05 : 0};
 	for (int i = 0; i < COUNT(list); i++) if (list[i] > app.now) t = MIN(t, list[i] + .001);
 	Doc *d = cur_doc();
 	if (d && d->state == DOC_OPENING) t = MIN(t, app.now + .1);

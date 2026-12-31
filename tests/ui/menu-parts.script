@@ -65,7 +65,7 @@ sleep 500
 shot side.bmp
 press add-rotate
 sleep 200
-expect buttons zoom,rotate||mute,page
+expect buttons zoom,rotate||page
 press edit-done
 wait
 expect mode normal

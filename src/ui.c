@@ -740,7 +740,7 @@ void ui_hints_build(Doc *d)
 	float off = (float)((d->y - d->ty) * d->s); /* a scroll may still be under way */
 	for (int i = 0; i < d->npages; i++) {
 		const Page *p = &d->pages[i];
-		if (!p->nlinks || view_off_leaf(d, i)) continue;
+		if (!p->nlinks ) continue;
 		for (int j = 0; j < p->nlinks && nhints < k * k; j++) {
 			Rect r = view_to_px(d, i, p->links[j].r);
 			r.y0 += off; r.y1 += off;
@@ -784,7 +784,7 @@ static void draw_hints(const Doc *d)
 		char up[4] = {0};
 		for (int j = 0; hints[i].label[j]; j++) up[j] = (char)(hints[i].label[j] - 32);
 		float w = gfx_text_width(FONT_BOLD, size, up) + 8 * u, h = 17 * u;
-		Rect at = view_on_screen(d, hints[i].in, hints[i].link.r);
+		Rect at = view_to_px(d, hints[i].in, hints[i].link.r);
 		float x = CLAMP(at.x0 - 4 * u, 2 * u, vw - w - 2 * u), y = CLAMP(at.y0 - h * .55f, 2 * u, vh - h - 2 * u);
 		Rect r = {x, y, x + w, y + h};
 		w_glass(r, 7 * u, 1, GLASS_ACCENT);
@@ -916,11 +916,10 @@ static void draw_help(void)
 
 static bool vertical(void) { return app.bar == BAR_LEFT || app.bar == BAR_RIGHT; }
 static float reserved(void) { return cfg.toolbar == TOOLBAR_NEVER || app.fullscreen ? 0 : 62 * dpi; }
-/* A book leaves desk around it, and a print its scenery beside the page. */
+/* A print leaves its scenery beside the page. */
 static float surround(bool sideways)
 {
 	if (app.present || app.style == STYLE_GLASS) return 0;
-	if (app.style == STYLE_BOOK) return floorf(30 * dpi);
 	return sideways ? floorf(vw * .11f) : 0;
 }
 float ui_inset_top(void) { return (!app.present && app.bar == BAR_TOP ? reserved() : 0) + surround(false); }
@@ -958,6 +957,21 @@ bool ui_menu_open(void) { return menu.pinned || menu.hover; }
 static double wiggle_until;
 void ui_wiggle(void) { wiggle_until = app.now + 8; }
 bool ui_wiggling(void) { return app.mode == MODE_TOOLBAR && cfg.animations && app.now < wiggle_until; }
+/* While the bar is rearranged, each component on it and in the menu rocks as
+ * the icons of a phone do: about its own middle, a few degrees, none in step
+ * with the next. The wide ones turn less, so that no corner travels far. */
+static int danced, dancing;
+int ui_jiggling(void) { return danced; }
+static void jiggle(Rect r, int seat)
+{
+	if (!ui_wiggling()) return;
+	float fade = (float)MIN(1, wiggle_until - app.now), half = MAX(r.x1 - r.x0, r.y1 - r.y0) / 2;
+	float most = MIN(.075f, 1.7f * u / MAX(half, 1)), t = (float)app.now * (23 + (float)(seat % 3) * 1.7f) + (float)seat * 2.4f;
+	gfx_spin(sinf(t) * most * fade, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, sinf(t * 1.31f + 1) * .6f * u * fade);
+	dancing++;
+}
+static void still_again(void) { gfx_spin(0, 0, 0, 0); }
+
 static uint64_t cut; /* a bit for each tool there was no room for */
 bool ui_bar_cut(const char *tool) { int t = tool_find(tool); return t >= 0 && t < 64 && (cut >> t & 1); }
 
@@ -1172,7 +1186,7 @@ static void toggle_menu_tool(int tool)
 static bool tool_usable(int tool, const Doc *d)
 {
 	const char *n = tools[tool].name;
-	static const char *const always[] = {"open", "more", "theme", "fullscreen", "page", "mute", "colours", "move-bar", "style", "help", "tutorial", "about"};
+	static const char *const always[] = {"open", "more", "theme", "fullscreen", "page", "colours", "move-bar", "style", "help", "tutorial", "about"};
 	for (int i = 0; i < COUNT(always); i++) if (!strcmp(n, always[i])) return true;
 	if (!d || !d->placed) return false;
 	if (!strcmp(n, "contents")) return d->ntoc > 0;
@@ -1190,20 +1204,18 @@ static int tool_picture(int tool)
 {
 	const char *n = tools[tool].name;
 	if (!strcmp(n, "theme")) return theme_icon();
-	if (!strcmp(n, "mute")) return cfg.sound ? ICON_SOUND : ICON_MUTE;
 	return tools[tool].icon;
 }
 
-/* The picture of a tool, dancing while the bar is rearranged. */
-static void tool_face(int tool, Rect r, const Doc *d, float a, int seat)
+/* The picture of a tool, as it stands for it while the bar is rearranged. */
+static void tool_face(int tool, Rect r, const Doc *d, float a)
 {
 	float cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-	float turn = ui_wiggling() ? (float)(sin(app.now * 14 + seat * 1.9) * MIN(1, wiggle_until - app.now)) * .11f : 0;
-	if (tools[tool].icon >= 0) { w_icon_turned(tool_picture(tool), cx, cy, 20 * u, turn, with_alpha(theme.text, a)); return; }
+	if (tools[tool].icon >= 0) { w_icon(tool_picture(tool), cx, cy, 20 * u, with_alpha(theme.text, a)); return; }
 	char s[24];
 	if (!strcmp(tools[tool].name, "zoom")) SDL_snprintf(s, sizeof s, "%d%%", d && d->placed ? (int)(d->ts / view_zoom100() * 100 + .5) : 100);
 	else SDL_strlcpy(s, "1/9", sizeof s);
-	gfx_text(FONT_BOLD, 12 * u, floorf(cx - gfx_text_width(FONT_BOLD, 12 * u, s) / 2 + turn * 8 * u), floorf(cy + 12 * u * .36f), with_alpha(theme.text, a), s);
+	gfx_text(FONT_BOLD, 12 * u, floorf(cx - gfx_text_width(FONT_BOLD, 12 * u, s) / 2), floorf(cy + 12 * u * .36f), with_alpha(theme.text, a), s);
 }
 
 /* A round minus at a button's corner, as phones have it. */
@@ -1265,7 +1277,7 @@ static void zoom_button(Rect r, const Doc *d, float a, int place)
 static void tool_button(int tool, Rect r, const Doc *d, float a, int place)
 {
 	const Tool *t = &tools[tool];
-	if (!tool_usable(tool, d)) { tool_face(tool, r, d, .4f * a, 0); return; }
+	if (!tool_usable(tool, d)) { tool_face(tool, r, d, .4f * a); return; }
 	if (!strcmp(t->name, "zoom")) zoom_button(r, d, a, place);
 	else if (!strcmp(t->name, "page")) {
 		char text[48];
@@ -1284,10 +1296,12 @@ static void bar_button(int tool, Rect r, const Doc *d, float a)
 		item_rects[i] = r; item_tools[i] = tool;
 		char name[32];
 		SDL_snprintf(name, sizeof name, "item-%s", t->name);
+		jiggle(r, i);
 		gfx_rect(r, (r.y1 - r.y0) / 2, with_alpha(theme.text, .07f * a));
-		if (!(drag.on && drag.moved && drag.tool == tool)) tool_face(tool, r, d, a, i);
+		if (!(drag.on && drag.moved && drag.tool == tool)) tool_face(tool, r, d, a);
 		w_area(name, r, act_nothing, tool);
 		badge_rects[i] = badge("remove", tool, r, a, act_remove);
+		still_again();
 		return;
 	}
 	tool_button(tool, r, d, a, 0);
@@ -1440,6 +1454,7 @@ static void page_pill(float o, float from, float to, const Doc *d, float a)
 	SDL_snprintf(num, sizeof num, "%d", at + 1);
 	SDL_snprintf(count, sizeof count, "%d", npages);
 	Rect p = along(o, from, to);
+	if (editing) jiggle(p, nitems_shown);
 	capsule(p, a);
 	if (!editing) peek.chip = p;
 	if (editing) w_area("item-page", rect_grow(p, -pad), act_nothing, 0);
@@ -1452,6 +1467,7 @@ static void page_pill(float o, float from, float to, const Doc *d, float a)
 		int i = nitems_shown++, tool = tool_find("page");
 		item_rects[i] = p; item_tools[i] = tool;
 		badge_rects[i] = badge("remove", tool, p, a, act_remove);
+		still_again();
 	}
 }
 
@@ -1491,8 +1507,6 @@ static void draw_bar(const Doc *d, float a)
 		for (int i = 0; i < app.buttons.n; i++) {
 			int t = app.buttons.item[i];
 			if (app.buttons.zone[i] != zone || t == page) continue;
-			/* only a book makes a sound to turn off */
-			if (!strcmp(tools[t].name, "mute") && app.style != STYLE_BOOK && !editing) continue;
 			float w = !strcmp(tools[t].name, "zoom") ? 2 * BTN : BTN;
 			float need = w + (width[zone] ? 0 : pad * 2 + gap);
 			if (used + need > room) { hidden++; if (t < 64) cut |= 1ull << t; continue; }
@@ -1669,7 +1683,7 @@ static bool menu_block(const char *n, Rect at, float squeeze, float a, float liv
 			gfx_rect(k, u, with_alpha(theme.text, a));
 		}
 	} else if (!strcmp(n, "style")) {
-		static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e", "Book"};
+		static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e"};
 		menu_label(x, y, "Style", a);
 		y += 22 * u * squeeze;
 		Rect pick = {x + 2 * u, y + 2 * u, x + inner - 2 * u, y + 34 * u * squeeze};
@@ -1685,8 +1699,8 @@ static bool menu_block(const char *n, Rect at, float squeeze, float a, float liv
  * would leave the window. */
 static void style_list(float squeeze, float a, float live_a)
 {
-	static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e", "Book"};
-	static const char *const style_commands[STYLES] = {"style-glass", "style-ukiyo-e", "style-book"};
+	static const char *const style_labels[STYLES] = {"Glass", "Ukiyo-e"};
+	static const char *const style_commands[STYLES] = {"style-glass", "style-ukiyo-e"};
 	float tall = STYLES * 34 * u * squeeze + 8 * u, top = style_pick.y0 - 4 * u - tall;
 	if (top < 4 * u) top = style_pick.y1 + 4 * u;
 	Rect list = {style_pick.x0 - 2 * u, top, style_pick.x1 + 2 * u, top + tall};
@@ -1763,6 +1777,7 @@ static void draw_menu(const Doc *d)
 		float cx = floorf((at.x0 + at.x1) / 2), cy = floorf((at.y0 + at.y1) / 2), tall = MIN(BTN, at.y1 - at.y0);
 		float wide = !strcmp(n, "zoom") || !strcmp(n, "page") ? 2 * BTN : BTN;
 		Rect r = {cx - floorf(wide / 2), cy - floorf(tall / 2), cx + floorf(wide / 2), cy + floorf(tall / 2)};
+		if (editing) jiggle(!strcmp(n, "colours") || !strcmp(n, "move-bar") || !strcmp(n, "style") || !strcmp(n, "help") || !strcmp(n, "tutorial") || !strcmp(n, "about") ? at : r, 20 + i);
 		if (menu_block(n, at, squeeze, a, live_a)) { r = at; styled |= !strcmp(n, "style"); }
 		else if (!strcmp(n, "help") || !strcmp(n, "tutorial") || !strcmp(n, "about")) {
 			r = at;
@@ -1773,11 +1788,12 @@ static void draw_menu(const Doc *d)
 		int k = ntray++;
 		tray_rects[k] = r; tray_tools[k] = t;
 		gfx_rect(r, MIN(14 * u, (r.y1 - r.y0) / 2), with_alpha(theme.text, .07f * a));
-		if (!strcmp(n, "zoom") && !(drag.on && drag.moved && drag.from == FROM_MENU && drag.tool == t)) tool_face(t, r, d, a, k);
+		if (!strcmp(n, "zoom") && !(drag.on && drag.moved && drag.from == FROM_MENU && drag.tool == t)) tool_face(t, r, d, a);
 		char name[32];
 		SDL_snprintf(name, sizeof name, "menu-item-%s", n);
 		w_area(name, r, act_nothing, t); /* over what is in it: nothing works while editing */
 		tray_badges[k] = badge("menu-remove", t, r, a, act_menu_remove);
+		still_again();
 	}
 	if (editing && !app.menu_buttons.n) menu_label(x, y, "Drop components here", a);
 
@@ -1831,7 +1847,7 @@ static void draw_edit(const Doc *d)
 		if (bar_index(&app.buttons, i) >= 0 || bar_index(&app.menu_buttons, i) >= 0) gfx_rect(r, (r.y1 - r.y0) / 2, with_alpha(theme.accent, .22f * a));
 		if (i == edit_cursor) gfx_border(r, (r.y1 - r.y0) / 2, 1.6f * u, with_alpha(theme.accent, a));
 		if (app.mouse_in && rect_has(r, app.mouse_x, app.mouse_y)) hover = i;
-		if (!(drag.on && drag.moved && drag.from == FROM_ALL && drag.tool == i)) tool_face(i, r, d, a, i);
+		if (!(drag.on && drag.moved && drag.from == FROM_ALL && drag.tool == i)) tool_face(i, r, d, a);
 		char name[32];
 		SDL_snprintf(name, sizeof name, "add-%s", tools[i].name);
 		w_area(name, r, act_nothing, i);
@@ -2128,7 +2144,7 @@ static void draw_copy(Doc *d, double now, bool *busy)
 	float x = (vw - w) / 2, y = EDGE;
 	Rect r = {x, y, x + w, y};
 	if (t && d->sel_b.ch < t->n) {
-		r = view_on_screen(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+		r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
 		x = (r.x0 + r.x1 - w) / 2;
 		y = r.y0 - h - 8 * u;
 		if (y < EDGE) y = r.y1 + 8 * u;
@@ -2258,7 +2274,7 @@ static void draw_caret(Doc *d)
 	if (app.mode != MODE_VISUAL || !d->has_sel) return;
 	const PageText *t = d->pages[d->sel_b.page].text;
 	if (!t || d->sel_b.ch >= t->n) return;
-	Rect r = view_on_screen(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
+	Rect r = view_to_px(d, d->sel_b.page, char_rect(t, d->sel_b.ch));
 	gfx_border(rect_grow(r, 1.5f * u), 2.5f * u, MAX(1.5f, 1.7f * u), theme.accent);
 }
 
@@ -2408,11 +2424,10 @@ void ui_draw(double now, bool *busy)
 		draw_copy(d, now, busy);
 		draw_search(d);
 		if (now < app.flash_until && d == app.flash_doc && app.flash_page < d->npages) {
-			book_lean(d, true);
 			gfx_rect(rect_grow(view_to_px(d, app.flash_page, app.flash), 3 * u), 4 * u, with_alpha(theme.accent, .3f));
-			gfx_tilt(0, 0);
 		}
 	}
+	dancing = 0;
 	if (a_tool > .01f) draw_bar(d, a_tool); else ntab_rects = 0;
 	below = tour_end; /* what else is read up there moves down */
 	if (a_link > .01f && app.hover_uri[0]) {
@@ -2435,10 +2450,11 @@ void ui_draw(double now, bool *busy)
 		gfx_backdrop(20 * u, 3);
 		draw_edit(d);
 	} else ncells = ntray = 0;
+	danced = dancing;
 	if (app.mode == MODE_TOOLBAR && drag.on && drag.moved) {
 		Rect r = {app.mouse_x - BTN / 2, app.mouse_y - BTN / 2, app.mouse_x + BTN / 2, app.mouse_y + BTN / 2};
 		w_glass(r, BTN / 2, 1, GLASS_BAR);
-		tool_face(drag.tool, r, d, 1, 0);
+		tool_face(drag.tool, r, d, 1);
 	}
 	if (app.mode == MODE_PAGES && a_pages > .01f) {
 		gfx_backdrop(20 * u, 3);

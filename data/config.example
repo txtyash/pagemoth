@@ -35,11 +35,9 @@ record-input = no
 # Started without naming a file, open the tabs that were open last time.
 restore = yes
 
-# How the application is dressed: glass, ukiyo-e (a woodblock print) or book (an
-# open book on a desk). The menu's choice is remembered and wins.
+# How the application is dressed: glass or ukiyo-e (a woodblock print). The
+# menu's choice is remembered and wins.
 style = glass
-# The rustle of a page turning in the book style.
-sound = yes
 
 # Reading a book slowly to its last page is celebrated, briefly.
 celebrations = yes
@@ -51,12 +49,12 @@ bar = bottom
 # What the bar holds: left, middle and right, with "|" between them. The pencil in
 # the menu changes this too, and counts over it. Names: open, contents, search,
 # back, more, previous-page, next-page, fit, theme, fullscreen, zoom, thumbnails,
-# present, print, rotate, mute, colours, move-bar, style, help, tutorial, about,
+# present, print, rotate, colours, move-bar, style, help, tutorial, about,
 # page. "none" leaves only the menu button and the tabs.
-# buttons = zoom||mute,page
+# buttons = zoom||page
 
 # What the menu holds, in order; the same names. A list here that names none of
-# mute, colours, move-bar, style, help, tutorial or about is given them.
+# colours, move-bar, style, help, tutorial or about is given them.
 # menu = open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen,colours,move-bar,style,help,tutorial,about
 
 # "yes" keeps the system's own title bar on the window.

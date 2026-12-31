@@ -191,7 +191,6 @@ int main(int argc, char **argv)
 	/* what was last chosen in the menu, unless the command line says otherwise */
 	app.theme = theme_arg < 0 && theme_find(hist_ui_theme) >= 0 ? theme_find(hist_ui_theme) : cfg.theme;
 	app.style = style_find(hist_ui_style) >= 0 ? style_find(hist_ui_style) : cfg.style;
-	if (hist_ui_sound >= 0) cfg.sound = hist_ui_sound;
 	app.bar = hist_ui_bar >= 0 ? hist_ui_bar : cfg.bar;
 	bar_parse(&app.buttons, *hist_ui_toolbar ? hist_ui_toolbar : cfg.buttons ? cfg.buttons : BAR_DEFAULT);
 	menu_parse(&app.menu_buttons, *hist_ui_menu ? hist_ui_menu : cfg.menu ? cfg.menu : MENU_DEFAULT);
@@ -273,11 +272,8 @@ int main(int argc, char **argv)
 		gfx_begin(vw, vh, app.present ? 0x000000ff : theme.canvas, app.dark, cfg.keep_images, light ? light->paper : cfg.paper,
 			dark ? dark->paper : cfg.dark_bg, dark ? dark->fg : cfg.dark_fg);
 		Doc *doc = cur_doc();
-		if (app.style == STYLE_BOOK && doc && !app.present) { book_dress(doc, true); book_draw(doc, app.now, &busy); }
-		else {
-			if (app.style == STYLE_UKIYOE && !app.present) gfx_scene(0, vw, vh, 0, 0);
-			if (doc) view_draw(doc, app.now, &busy);
-		}
+		if (app.style == STYLE_UKIYOE && !app.present) gfx_scene(vw, vh);
+		if (doc) view_draw(doc, app.now, &busy);
 		ui_draw(app.now, &busy);
 		gfx_end();
 		script_frame();
@@ -299,7 +295,6 @@ int main(int argc, char **argv)
 	view_quit();
 	ui_quit();
 	gfx_quit();
-	book_quit();
 	mw_quit();
 	dict_quit(); /* before the contexts its thread cloned from go */
 	work_quit();

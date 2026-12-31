@@ -82,32 +82,19 @@ double view_row_top(const Doc *d, int row)
 	return d->fit == FIT_PAGE ? top - (vh / d->ts - inset(d) - below(d) - h) / 2 : top;
 }
 
-/* The row whose place on screen covers the middle of the view. */
-static int middle_row(const Doc *d) { return row_at(d, d->ty + inset(d) + (vh / d->ts - inset(d) - below(d)) / 2); }
-
 double view_min_y(const Doc *d) { return -inset(d); }
 double view_max_y(const Doc *d) { return MAX(view_min_y(d), d->total_h - vh / d->ts + below(d)); }
 double view_anchor_y(const Doc *d, int page, float below)
 {
-	if (book_turns(d)) return view_row_top(d, d->pages[page].row); /* the whole leaf or none of it */
 	return d->pages[page].ly + below - inset(d);
 }
-
-bool view_off_leaf(const Doc *d, int page) { return book_turns(d) && d->pages[page].row != d->at_row; }
 
 static void clamp_target(Doc *d)
 {
 	if (app.present) return; /* a page is centred wherever it is */
-	if (book_turns(d)) {
-		d->at_row = middle_row(d);
-		d->ty = view_row_top(d, d->at_row);
-		d->tx = 0;
-		return;
-	}
 	double view_height = vh / d->ts;
 	if (d->total_h <= view_height - inset(d) - below(d)) d->ty = (d->total_h - view_height - inset(d) + below(d)) / 2;
 	else d->ty = CLAMP(d->ty, view_min_y(d), view_max_y(d));
-	d->at_row = middle_row(d); /* kept in every style: a book opens at it */
 	double w = row_width(d, row_at(d, d->ty + view_height * .4)), room = (w - vw / d->ts) / 2;
 	if (room <= .5 / d->ts) d->tx = 0;
 	else d->tx = CLAMP(d->tx, -room, room);
@@ -117,7 +104,6 @@ static void settle(Doc *d) { d->s = d->ts; d->x = d->tx; d->y = d->ty; d->vx = d
 
 Pos view_pos(const Doc *d)
 {
-	if (book_turns(d)) return (Pos){view_page(d), 0};
 	int page = d->fit == FIT_PAGE ? view_page(d) : d->rows[row_at(d, d->ty + inset(d) + .5)];
 	float w, h;
 	page_size(d, page, &w, &h);
@@ -126,7 +112,6 @@ Pos view_pos(const Doc *d)
 
 int view_page(const Doc *d)
 {
-	if (book_turns(d)) return d->rows[CLAMP(d->at_row, 0, d->nrows - 1)];
 	if (d->ty >= view_max_y(d) - .5 && d->ty > view_min_y(d) + .5) return d->rows[d->nrows - 1];
 	return d->rows[row_at(d, d->ty + vh / d->ts * .4)];
 }
@@ -197,7 +182,6 @@ void view_fit(Doc *d, int fit)
 	int row = d->pages[view_page(d)].row; /* before the fit changes what that means */
 	d->fit = fit;
 	if (fit == FIT_NONE) return;
-	d->at_row = row;
 	d->ts = limit_scale(fit_scale(d, fit, row, &cx));
 	d->tx = cx;
 	d->anchor_x = vw / 2.f;
@@ -218,9 +202,7 @@ void view_place(Doc *d)
 	d->ty = pos_y(d, at);
 	d->inset = ui_inset_top();
 	clamp_target(d);
-	d->at_row = row;
 	d->placed = true;
-	if (book_turns(d)) d->ty = view_row_top(d, row);
 	settle(d);
 }
 
@@ -259,7 +241,6 @@ void view_resize(Doc *d)
 	page_size(d, at.page, &w, &h);
 	at.yfrac += (float)((d->inset - ui_inset_top()) / d->ts / h);
 	d->inset = ui_inset_top();
-	book_refit(d);
 	double cx, x = d->tx;
 	if (d->fit != FIT_NONE) { d->ts = limit_scale(fit_scale(d, d->fit, d->pages[at.page].row, &cx)); x = cx; }
 	d->ty = pos_y(d, at);
@@ -309,7 +290,6 @@ void view_stop(Doc *d) { d->tx = d->x; d->ty = d->y; d->vx = d->vy = 0; }
 
 void view_scroll(Doc *d, double dx, double dy, bool direct)
 {
-	if (book_turns(d)) return; /* its leaves are turned, never slid */
 	double ox = d->tx, oy = d->ty;
 	d->tx += dx / d->ts;
 	d->ty += dy / d->ts;
@@ -381,7 +361,6 @@ void view_step_page(Doc *d, int n)
 
 void view_reveal(Doc *d, int page, Rect r)
 {
-	if (book_turns(d)) { view_goto_y(d, view_row_top(d, d->pages[page].row)); return; }
 	r = rotate_rect(d, page, r);
 	const Page *p = &d->pages[page];
 	double y0 = p->ly + r.y0, y1 = p->ly + r.y1, h = vh / d->ts - inset(d) - below(d), top = d->ty + inset(d);
@@ -428,20 +407,10 @@ Rect view_to_px(const Doc *d, int page, Rect r)
 	return (Rect){o.x0 + r.x0 * s, o.y0 + r.y0 * s, o.x0 + r.x1 * s, o.y0 + r.y1 * s};
 }
 
-Rect view_on_screen(const Doc *d, int page, Rect r)
-{
-	r = view_to_px(d, page, r);
-	float x0 = r.x0, y0 = r.y0, x1 = r.x1, y1 = r.y1;
-	book_warp(d, &x0, &y0);
-	book_warp(d, &x1, &y1);
-	return (Rect){x0, y0, x1, y1};
-}
-
 bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y)
 {
 	if (!d->placed) return false;
-	book_unwarp(d, &px, &py);
-	int row = book_turns(d) ? d->at_row : row_at(d, d->y + py / d->s), best = d->rows[row];
+	int row = row_at(d, d->y + py / d->s), best = d->rows[row];
 	if (d->rows[row + 1] - best == 2 && (px - vw / 2.) / d->s + d->x > 0) best++;
 	Rect r = view_page_rect(d, best);
 	const Page *p = &d->pages[best];
@@ -641,7 +610,6 @@ static void draw_marks(Doc *d, int page)
 	}
 }
 
-int view_only_row = -1;
 
 void view_draw(Doc *d, double now, bool *busy)
 {
@@ -653,7 +621,6 @@ void view_draw(Doc *d, double now, bool *busy)
 		if ((d->pages[d->rows[row]].ly - d->y - GAP * 4) * d->s > vh && row > first) break;
 		for (int i = d->rows[row]; i < d->rows[row + 1]; i++) {
 			if (app.present && i != app.present_page) continue;
-			if (view_only_row >= 0 && row != view_only_row) continue;
 			Page *p = &d->pages[i];
 			Rect r = view_page_rect(d, i);
 			if (r.y0 >= vh || r.y1 <= 0 || r.x0 >= vw || r.x1 <= 0) continue;

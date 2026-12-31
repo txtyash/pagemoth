@@ -246,7 +246,7 @@ down
 up
 glide 0.62 0.45
 sleep 1300
-# dressed as a woodblock print, or as a book on a desk
+# dressed as a woodblock print
 glide menu
 sleep 700
 glide style
@@ -258,14 +258,6 @@ down
 up
 glide 0.62 0.45
 sleep 2000
-cmd style-book
-sleep 1400
-key j
-sleep 1400
-key j
-sleep 1400
-key k
-sleep 1400
 cmd theme-dark
 sleep 2200
 cmd theme-light

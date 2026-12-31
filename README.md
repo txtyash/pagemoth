@@ -37,9 +37,7 @@ you are already looking, and all of it fades away again.
   definition, pronunciation and word origin, falling back to the built-in one.
 - **The end of a book.** Read one through, page by page, and the last page is
   celebrated: confetti, fireworks, balloons, petals or a flight of moths.
-- **Three styles.** Liquid glass, an ukiyo-e woodblock print, or an open book on
-  a desk, seen as from a chair, whose leaves turn with a rustle, lit by a lamp by day and the moon by
-  night. A button mutes it.
+- **Two styles.** Liquid glass, or an ukiyo-e woodblock print.
 - **It remembers.** Each file reopens where you left it, with its zoom, rotation and marks,
   and starting Pagemoth on its own opens last time's tabs again (`restore = no` to stop that).
 - **Reloads** a file when it changes, which suits LaTeX, and survives half-written ones.

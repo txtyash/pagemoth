@@ -156,7 +156,6 @@ typedef struct {
 	bool restore; /* start with last time's tabs when no file is named */ /* show the meaning of a selected word */
 	bool celebrations; /* when a book has been read to its end */
 	int style;    /* STYLE_GLASS and so on, or as last chosen */
-	bool sound;   /* of pages turning */
 	char *buttons; /* what the bar holds: tool names, comma separated */
 	char *menu;    /* and what the menu does */
 	char *print_paper; /* what lp is told to print on; NULL: the printer's own */
@@ -176,11 +175,11 @@ extern const int ntools;
 enum { ZONE_START, ZONE_MIDDLE, ZONE_END, ZONES };
 /* indices into tools, zone by zone and in order within each */
 typedef struct { int n, item[BAR_MAX]; unsigned char zone[BAR_MAX]; } Bar;
-#define BAR_DEFAULT "zoom||mute,page"
+#define BAR_DEFAULT "zoom||page"
 #define MENU_DEFAULT "open,contents,search,back,more,previous-page,next-page,fit,theme,fullscreen,colours,move-bar,style,help,tutorial,about"
 int tool_find(const char *name);
 /* a list saved before every part of the menu was a component: give it them */
-void bar_upgrade(char *list, size_t cap, bool menu);
+void menu_upgrade(char *list, size_t cap);
 int bar_index(const Bar *b, int tool);      /* -1 when not on the bar */
 int bar_place(const Bar *b, int tool);      /* how many come before it in its zone; -1 */
 void bar_add(Bar *b, int tool, int zone, int at); /* moves it when already there; at < 0: the end */
@@ -279,7 +278,6 @@ extern int hist_win_w, hist_win_h;
 extern int hist_ui_bar;
 extern char hist_ui_theme[24];
 extern char hist_ui_style[24];
-extern int hist_ui_sound; /* -1 when never chosen */
 extern char hist_ui_printer[128]; /* "" until one is chosen */
 extern int hist_ui_webster; /* 0 when turned off in favour of the built-in one */
 extern char hist_ui_toolbar[320], hist_ui_menu[320];
@@ -397,8 +395,6 @@ typedef struct Doc {
 
 	/* search */
 	int hits_total; bool searching;
-	int at_row; /* the row a book lies open at */
-	int book_spread; bool dressed; int plain_fit, plain_spread; double plain_ts; /* laid out as a book, and how before */
 	Reading reading;
 	int cur_page, cur_hit; /* active hit; cur_page < 0 when none */
 	/* selection */
@@ -502,8 +498,6 @@ void view_place(Doc *d); /* first placement after opening */
 void view_resize(Doc *d);
 bool view_step(Doc *d, double dt); /* true while moving */
 void view_draw(Doc *d, double now, bool *busy);
-bool view_off_leaf(const Doc *d, int page); /* a page of a book that is not open */
-extern int view_only_row; /* draw just this row of pages; -1 for all that show */
 void view_wants(Doc *d);
 void view_forget(Doc *d); /* drop cached tiles */
 void view_tile(const Msg *m, double now);
@@ -523,7 +517,6 @@ void view_stop(Doc *d);
 double view_zoom100(void);           /* pixels per point at 100% */
 Rect view_page_rect(const Doc *d, int page); /* pixels, now */
 Rect view_to_px(const Doc *d, int page, Rect r); /* page space to pixels */
-Rect view_on_screen(const Doc *d, int page, Rect r); /* and where a leaning book shows it */
 bool view_hit(const Doc *d, float px, float py, int *page, float *x, float *y); /* nearest page */
 double view_min_y(const Doc *d);
 double view_max_y(const Doc *d);
@@ -643,42 +636,19 @@ void app_end_present(void); /* before anything that would leave it behind */
 void app_forward(const char *pdf, const char *file, int line);
 bool app_forward_send(const char *pdf, const char *file, int line); /* to a window that has it; false: none does */
 
-void gfx_tilt(float by, float at);
-void gfx_warp(float by, float at, float *x, float *y);
-void gfx_unwarp(float by, float at, float *x, float *y);
-void gfx_leaves(Rect r, int side, Color paper); /* page edges: side 1 right, -1 left, 0 below */
-void gfx_aged(Rect r, int spine, int page);     /* wear, multiplied over a page */
-void gfx_scene(int kind, int w, int h, float by, float at); /* 0 woodblock, 1 desk */
-void gfx_light(int w, int h);           /* lamp or moon over the desk */
+void gfx_spin(float angle, float x, float y, float dy); /* all zero: straight again */
+void gfx_scene(int w, int h); /* the woodblock print behind the page */
 void gfx_washi(Rect r, float radius, Color paper, float opacity);
-void gfx_snapshot(unsigned *tex, int *tw, int *th);
-void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right);
 
 /* ---- style.c: how the application is dressed ---- */
-enum { STYLE_GLASS, STYLE_UKIYOE, STYLE_BOOK, STYLES };
+enum { STYLE_GLASS, STYLE_UKIYOE, STYLES };
 extern const char *const style_names[STYLES];
 int style_find(const char *name);
-bool book_turns(const Doc *d);       /* pages are turned, not scrolled */
-void book_turn(Doc *d, int by);      /* a leaf, or a spread */
-void book_dress(Doc *d, bool on);    /* two pages across, or back to as it was */
-bool book_fit_untouched(const Doc *d);    /* fit and zoom still the book's choice */
-bool book_spread_untouched(const Doc *d); /* one page or two likewise */
-void book_refit(Doc *d);             /* one page or two, as the window now is */
-void book_draw(Doc *d, double now, bool *busy);
-bool book_turning(void);
-/* The open book leans away: from the flat layout to what is seen, and back. */
-void book_warp(const Doc *d, float *x, float *y);
-void book_unwarp(const Doc *d, float *x, float *y);
-void book_lean(const Doc *d, bool on); /* draw what follows on the pages */
-void book_quit(void);
-void sound_turn(void);
-void sound_step(void);
-double sound_until(void); /* 0 when silent */
 
 /* ---- widgets.c: glass, icons and buttons ---- */
 typedef void (*Action)(int arg);
 enum { ICON_OPEN, ICON_CONTENTS, ICON_BACK, ICON_PREV, ICON_NEXT, ICON_UP, ICON_DOWN, ICON_MINUS, ICON_PLUS,
-	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE, ICON_SOUND, ICON_MUTE,
+	ICON_FIT, ICON_SEARCH, ICON_THEME, ICON_FULLSCREEN, ICON_MORE, ICON_CLOSE, ICON_MENU, ICON_MAXIMIZE, ICON_PENCIL, ICON_PAGES, ICON_PRESENT, ICON_PRINT, ICON_ROTATE,
 	ICON_SUN, ICON_MOON, ICON_COLOURS, ICON_DOCK, ICON_BRUSH, ICON_HELP, ICON_TOUR, ICON_ABOUT, ICON_COUNT };
 enum { GLASS_BAR, GLASS_SHEET, GLASS_ACCENT };
 void w_begin(void);                 /* forget last frame's buttons */
@@ -717,6 +687,7 @@ bool ui_find_has(const char *text); /* a row of the list holds it */
 typedef void (*Answer)(const char *text, int choice); /* choice is -1 for typed text */
 void ui_ask(const char *hint, const char *value, Answer done);
 void ui_ask_secret(const char *hint, Answer done); /* typed as dots, and forgotten */
+int ui_jiggling(void); /* tests: how many components danced in the last frame */
 int ui_webster_logo(void); /* tests: its size as last drawn, or 0 */
 int ui_webster(void); /* tests: MW_..., as the definition panel last had it */ /* a line of text */
 void ui_choose(const char *hint, char *const *options, int n, Answer done);

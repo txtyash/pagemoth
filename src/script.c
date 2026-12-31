@@ -249,6 +249,7 @@ static void expect(char *args)
 	else if (!strcmp(what, "tour")) got = app.tour;
 	else if (!strcmp(what, "celebrating")) got = cheer_on();
 	else if (!strcmp(what, "webster")) got = ui_webster();
+	else if (!strcmp(what, "jiggling")) got = ui_jiggling();
 	else if (!strcmp(what, "webster-logo")) got = ui_webster_logo();
 	else if (!strcmp(what, "read")) got = d ? d->reading.read : 0;
 	else if (!strcmp(what, "buttons") || !strcmp(what, "menu-buttons")) {
@@ -357,7 +358,7 @@ static void replay(char *what)
 		else if (!strcmp(args, "style") && style_find(value) >= 0) app.style = style_find(value);
 		else if (!strcmp(args, "tab")) app_focus(CLAMP(atoi(value), 0, MAX(app.ndocs - 1, 0)));
 		else if (!strcmp(args, "bar")) app.bar = CLAMP(atoi(value), 0, 3);
-		else if (!strcmp(args, "sound")) cfg.sound = atoi(value) != 0;
+		else if (!strcmp(args, "sound")) ; /* in recordings made while there were page sounds */
 		else if (!strcmp(args, "buttons")) bar_parse(&app.buttons, value);
 		else if (!strcmp(args, "menu")) menu_parse(&app.menu_buttons, value);
 		app.dirty = true;
@@ -545,7 +546,7 @@ void script_step(bool busy)
 	static bool replaying;
 	if (replaying) { replaying = take_line(); return; }
 	/* a few quiet frames: events handled, workers idle, fades finished */
-	settled = (!busy || cheer_on() || book_turning()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations and turning leaves are looked at as they go */
+	settled = (!busy || cheer_on()) && app_idle() && !work_busy() ? settled + 1 : 0; /* celebrations are looked at as they go */
 	if (settled < 4) return;
 	settled = 2; /* software renderers draw slowly: waste few frames */
 	if (*shot_path) return; /* taken by script_frame first */

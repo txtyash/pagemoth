@@ -32,7 +32,7 @@ static struct {
 } gl;
 
 typedef struct { float x, y, u, v; uint8_t c[4]; float p[4], mode; } Vert;
-enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP, M_IMAGE, M_SCENE, M_LIGHT, M_WASHI, M_SNAP, M_LEAVES, M_AGED };
+enum { M_FILL, M_GLYPH, M_PAGE, M_PAPER, M_BORDER, M_SHADOW, M_GLASS, M_DOWN, M_UP, M_IMAGE, M_SCENE, M_WASHI, M_SNAP };
 #define LEVELS 3 /* the backdrop is blurred at 1/2, 1/4 and 1/8 size */
 #define BATCH 6144
 
@@ -51,12 +51,9 @@ static int nbatch, view_h, blend_mode;
 
 static const char *const vs_src =
 	"in vec2 a_pos; in vec2 a_uv; in vec4 a_col; in vec4 a_p; in float a_mode;\n"
-	"uniform vec2 u_view; uniform float u_tilt, u_pivot; out vec2 v_uv; out vec4 v_col; out vec4 v_p; out float v_mode;\n"
+	"uniform vec2 u_view; out vec2 v_uv; out vec4 v_col; out vec4 v_p; out float v_mode;\n"
 	"void main() { v_uv = a_uv; v_col = a_col; v_p = a_p; v_mode = a_mode;\n"
-	/* a surface leaning away from the eye: things shrink towards the top, and
-	 * w keeps textures true across it (gfx_warp is the same sum) */
-	"  float w = 1.0 + u_tilt * (u_pivot - a_pos.y) / u_view.y;\n"
-	"  gl_Position = vec4((a_pos.x - 0.5 * u_view.x) * 2.0 / u_view.x, w - 2.0 * (u_pivot * w + a_pos.y - u_pivot) / u_view.y, 0.0, w); }\n";
+	"  gl_Position = vec4(a_pos.x * 2.0 / u_view.x - 1.0, 1.0 - a_pos.y * 2.0 / u_view.y, 0.0, 1.0); }\n";
 
 /* Dark pages: luma is inverted while the colour difference is kept, so a blue
  * link stays blue and a red curve stays red, and black-on-white maps exactly
@@ -104,23 +101,6 @@ static const char *const fs_src =
 	"float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n"
 	"float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);\n"
 	"  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }\n"
-	/* where the light falls on the desk: a lamp up and to the left, or the
-	 * moon through a window of four panes */
-	"float lamp(vec2 t) { return exp(-2.2 * dot((t - vec2(0.2, 0.05)) * vec2(1.0, 0.8), (t - vec2(0.2, 0.05)) * vec2(1.0, 0.8))); }\n"
-	"float moon(vec2 t) { vec2 q = vec2(t.x - 0.42 * t.y - 0.12, t.y - 0.08) / vec2(0.5, 0.8);\n"
-	"  float in_ = smoothstep(0.0, 0.03, q.x) * smoothstep(0.0, 0.03, 1.0 - q.x) * smoothstep(0.0, 0.03, q.y) * smoothstep(0.0, 0.03, 1.0 - q.y);\n"
-	"  float bars = smoothstep(0.012, 0.04, abs(q.x - 0.5)) * smoothstep(0.008, 0.028, abs(q.y - 0.46));\n"
-	"  return in_ * bars; }\n"
-	/* wood: long planks, their grain drawn out along them */
-	"vec3 wood(vec2 p, float k) {\n"
-	"  float plank = floor(p.y / (170.0 * k)); vec2 g = vec2(p.x / (240.0 * k) + hash(vec2(plank, 3.0)) * 7.0, p.y / (170.0 * k));\n"
-	"  float warp = noise(g * vec2(2.0, 3.0)) * 2.5;\n"
-	"  float ring = 0.5 + 0.5 * sin((g.y * 30.0 + warp * 3.5 + noise(g * vec2(1.0, 7.0)) * 3.0));\n"
-	"  float fine = noise(p / (k * vec2(36.0, 1.6)));\n"
-	"  vec3 c = mix(vec3(0.33, 0.21, 0.13), vec3(0.50, 0.34, 0.21), ring * 0.45 + fine * 0.55);\n"
-	"  c *= 0.9 + 0.2 * hash(vec2(plank, 1.0));\n"
-	"  c *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 2.0 * k, abs(fract(p.y / (170.0 * k)) * 170.0 * k - 1.0)));\n"
-	"  return c; }\n"
 	/* seigaiha: scales of concentric rings, each row overlapping the one behind */
 	"float waves(vec2 p, float r) {\n"
 	"  float row = floor(p.y / (r * 0.5));\n"
@@ -130,13 +110,8 @@ static const char *const fs_src =
 	"    float d = length(p - vec2(x, y));\n"
 	"    if (d < r) return step(0.55, fract(d / r * 3.6)); }\n"
 	"  return 0.0; }\n"
-	"vec3 scene(vec2 p, vec2 size, float k, int kind) {\n"
+	"vec3 scene(vec2 p, vec2 size, float k) {\n"
 	"  vec2 t = p / size; float grain = noise(p / (1.5 * k)) - 0.5;\n"
-	"  if (kind == 1) {\n"
-	"    vec3 w = wood(p, k);\n"
-	"    vec3 day = w * (0.55 + 0.75 * lamp(t)) * mix(vec3(1.0), vec3(1.12, 1.0, 0.82), lamp(t));\n"
-	"    vec3 night = w * vec3(0.24, 0.30, 0.48) + moon(t) * (w * 0.30 + vec3(0.04, 0.07, 0.15));\n"
-	"    return mix(day, night, u_dark) + grain * 0.02; }\n"
 	/* woodblock: washi, a sky that fades down from the top, waves, a sun or moon */
 	"  vec3 paper = mix(vec3(0.91, 0.86, 0.74), vec3(0.075, 0.10, 0.18), u_dark);\n"
 	"  vec3 ink = mix(vec3(0.13, 0.25, 0.43), vec3(0.45, 0.58, 0.76), u_dark);\n"
@@ -147,13 +122,6 @@ static const char *const fs_src =
 	"  vec3 sun = mix(vec3(0.78, 0.26, 0.17), vec3(0.93, 0.90, 0.78), u_dark);\n"
 	"  c = mix(c, sun, clamp(0.5 - disc, 0.0, 1.0) * 0.92);\n"
 	"  return c + grain * 0.05 + (noise(p / (k * vec2(40.0, 2.0))) - 0.5) * 0.03; }\n"
-	/* over the desk and what lies on it: the light has a colour and a shape */
-	"vec4 light(vec2 p, vec2 size) {\n"
-	"  vec2 t = p / size;\n"
-	"  float l = lamp(t), m = moon(t);\n"
-	"  vec4 day = vec4(mix(vec3(0.10, 0.05, 0.0), vec3(1.0, 0.72, 0.38), l), mix(0.22 * (1.0 - l), 0.09, l));\n"
-	"  vec4 night = vec4(mix(vec3(0.0, 0.01, 0.05), vec3(0.45, 0.60, 1.0), m), mix(0.14, 0.055, m));\n"
-	"  return mix(day, night, u_dark); }\n"
 	/* a panel of hand-made paper with a woodblock's two ink rules */
 	"vec4 washi(vec2 p, vec2 b, float r, vec4 col, float a) {\n"
 	"  float d = box(p, b, r);\n"
@@ -163,44 +131,6 @@ static const char *const fs_src =
 	"  float line = clamp(1.6 - abs(d + 1.4 + wob), 0.0, 1.0) + 0.55 * clamp(1.0 - abs(d + 5.0 + wob), 0.0, 1.0);\n"
 	"  c = mix(c, ink, clamp(line, 0.0, 1.0) * 0.85);\n"
 	"  return vec4(c, clamp(0.5 - d, 0.0, 1.0) * a); }\n"
-	/* the leaves of a book seen edge on: sheet upon sheet, none quite level
-	 * with the next. side: the stack reaches right (1), left (-1) or down (0) */
-	"vec4 leaves(vec2 p, vec2 size, float side, float u, vec3 paper) {\n"
-	"  float deep = side == 0.0 ? size.y : size.x, run = side == 0.0 ? size.x : size.y;\n"
-	"  float in_ = side > 0.5 ? p.x : side < -0.5 ? size.x - p.x : p.y, along = side == 0.0 ? p.x : p.y;\n"
-	"  float t = in_ / deep;\n"
-	"  float wander = (noise(vec2(along / (70.0 * u), side * 7.0 + 3.0)) - 0.5) * 1.6 * u;\n"
-	"  float sheet = (in_ + wander) / (1.9 * u), which = floor(sheet), f = fract(sheet);\n"
-	"  float end = (hash(vec2(which, side + 4.0)) * 3.2 + noise(vec2(along, which) / (6.0 * u)) * 1.2) * u;\n"
-	"  if (along < end || run - along < end) return vec4(0.0);\n"
-	"  float ragged = deep - (noise(vec2(along / (11.0 * u), side * 3.0)) * 2.6 + hash(vec2(floor(along / (3.0 * u)), side)) * 0.8) * u;\n"
-	"  if (in_ > ragged) return vec4(0.0);\n"
-	"  float tone = 0.80 + 0.28 * hash(vec2(which, 11.0 + side)) + 0.10 * (noise(vec2(along / (30.0 * u), which)) - 0.5);\n"
-	"  vec3 c = paper * tone * (1.0 - 0.30 * smoothstep(0.45, 0.0, f) * (0.4 + 0.6 * hash(vec2(which, 2.0))));\n"
-	"  c *= 1.0 - 0.34 * t * t;\n" /* the block is rounded */
-	"  c *= 1.0 - 0.22 * exp(-in_ / (2.5 * u));\n" /* the top page shades them */
-	"  c *= mix(vec3(1.0), vec3(1.0, 0.93, 0.78), noise(vec2(along / (90.0 * u), in_ / (8.0 * u))));\n"
-	"  return vec4(c, 1.0); }\n"
-	/* what years do to a page, to be multiplied over it: grain and mottle,
-	 * browned margins, foxing, and the bend of the paper into the spine */
-	"vec3 aged(vec2 p, vec2 size, float u, float spine, float seed) {\n"
-	"  vec2 at = p / u + seed * vec2(131.0, 71.0);\n"
-	"  vec3 c = vec3(0.985, 0.958, 0.895);\n"
-	"  c *= 0.955 + 0.05 * noise(at / 1.3) + 0.03 * noise(at * vec2(0.6, 0.07));\n"
-	"  c *= 0.95 + 0.07 * noise(at / 75.0) + 0.03 * noise(at / 17.0);\n"
-	"  float e = min(min(p.x, size.x - p.x), min(p.y, size.y - p.y)) / u;\n"
-	"  float old = smoothstep(16.0 + 30.0 * noise(at / 34.0), 0.0, e);\n"
-	"  c *= mix(vec3(1.0), vec3(0.87, 0.77, 0.56), old * (0.32 + 0.34 * noise(at / 9.0)));\n"
-	"  vec2 cell = floor(at / 46.0), in_ = fract(at / 46.0) * 46.0;\n"
-	"  if (hash(cell) > 0.86) {\n"
-	"    vec2 mid = 8.0 + 30.0 * vec2(hash(cell + 1.7), hash(cell + 9.2));\n"
-	"    float r = 0.7 + 3.0 * pow(hash(cell + 4.1), 3.0), d = length(in_ - mid) + (noise(at / 1.7) - 0.5) * 2.0;\n"
-	"    c *= mix(vec3(1.0), vec3(0.72, 0.54, 0.36), 0.55 * smoothstep(r, r * 0.3, d)); }\n"
-	"  float t = (spine < 0.0 ? p.x : size.x - p.x) / size.x;\n"
-	"  c *= 1.0 - 0.36 * exp(-t * 26.0) - 0.13 * exp(-t * 6.0);\n"
-	"  c *= 1.0 - 0.05 * smoothstep(0.55, 1.0, t);\n" /* and falls away at the far side */
-	"  c *= 1.0 + 0.035 * exp(-pow((t - 0.17) * 9.0, 2.0));\n"
-	"  return clamp(c, 0.0, 1.0); }\n"
 	"#endif\n"
 	/* dual Kawase blur, one step down or up the chain */
 	"vec4 down(vec2 t) { return (texture(u_tex, v_uv) * 4.0 + texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t)\n"
@@ -210,10 +140,7 @@ static const char *const fs_src =
 	"  + 2.0 * (texture(u_tex, v_uv - t) + texture(u_tex, v_uv + t) + texture(u_tex, v_uv + vec2(t.x, -t.y)) + texture(u_tex, v_uv - vec2(t.x, -t.y)))) / 12.0; }\n"
 	"void main() { int m = int(v_mode + 0.5); vec4 c = v_col;\n"
 	"#ifdef SCENERY\n"
-	"  if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z, int(v_p.w + 0.5)), 1.0);\n"
-	"  else if (m == 11) c = light(v_uv, v_p.xy);\n"
-	"  else if (m == 14) c = leaves(v_uv, v_p.xy, v_p.z, v_p.w, v_col.rgb);\n"
-	"  else if (m == 15) c = vec4(mix(aged(v_uv, v_p.xy, abs(v_p.z), sign(v_p.z), v_p.w), vec3(1.0), 0.45 * u_dark), 1.0);\n"
+	"  if (m == 10) c = vec4(scene(v_uv, v_p.xy, v_p.z), 1.0);\n"
 	"  else c = washi(v_uv, v_p.xy, v_p.z, v_col, v_p.w);\n"
 	"#elif defined(PIECE)\n"
 	"  c = vec4(texture(u_tex, v_uv).rgb * v_col.rgb, v_col.a);\n"
@@ -278,41 +205,6 @@ static void bind(GLuint tex)
 	bound = tex;
 }
 
-static float tilt, pivot;
-static GLint u_tilt[3], u_pivot[3];
-
-static void send_tilt(void)
-{
-	gl.Uniform1f(u_tilt[in_use], tilt);
-	gl.Uniform1f(u_pivot[in_use], pivot);
-}
-
-/* What is drawn from here on lies on a surface leaning away from the eye, the
- * line at `at` staying its size. 0: flat again. */
-void gfx_tilt(float by, float at)
-{
-	flush();
-	tilt = by; pivot = at;
-	send_tilt();
-}
-
-/* Where a point of the flat picture is seen when tilted, and back. */
-void gfx_warp(float by, float at, float *x, float *y)
-{
-	float w = 1 + by * (at - *y) / (float)view_h;
-	if (w < .1f) return;
-	*x = (float)view_w / 2 + (*x - (float)view_w / 2) / w;
-	*y = at + (*y - at) / w;
-}
-
-void gfx_unwarp(float by, float at, float *x, float *y)
-{
-	float d = *y - at, k = 1 + by * d / (float)view_h;
-	if (k < .1f) return;
-	*x = (float)view_w / 2 + (*x - (float)view_w / 2) / k;
-	*y = at + d / k;
-}
-
 /* Switches programs, carrying over what each is told per frame. */
 static void use(int want)
 {
@@ -321,15 +213,34 @@ static void use(int want)
 	in_use = want;
 	gl.UseProgram(want == P_SCENERY ? scenery : want == P_PIECE ? piece : prog);
 	gl.Uniform2f(want == P_SCENERY ? sc.view : want == P_PIECE ? piece_view : u_view, (float)view_w, (float)view_h);
-	send_tilt();
 	if (want == P_PIECE) return;
 	gl.Uniform2f(want == P_SCENERY ? sc.screen : u_screen, (float)view_w, (float)view_h);
 	gl.Uniform1f(want == P_SCENERY ? sc.dark : u_dark, frame_dark);
 }
 
+/* What is drawn while this stands is turned about a point, and lifted by dy. */
+static struct { bool on; float c, s, x, y, dy; } spin;
+
+void gfx_spin(float angle, float x, float y, float dy)
+{
+	spin.on = angle != 0 || dy != 0;
+	spin.c = cosf(angle); spin.s = sinf(angle);
+	spin.x = x; spin.y = y; spin.dy = dy;
+}
+
+static void add(Vert v)
+{
+	if (spin.on) {
+		float x = v.x - spin.x, y = v.y - spin.y;
+		v.x = spin.x + x * spin.c - y * spin.s;
+		v.y = spin.y + x * spin.s + y * spin.c + spin.dy;
+	}
+	batch[nbatch++] = v;
+}
+
 static void quad(Rect r, float u0, float v0, float u1, float v1, Color c, const float p[4], int mode)
 {
-	use(mode == M_SCENE || mode == M_LIGHT || mode == M_WASHI || mode == M_LEAVES || mode == M_AGED ? P_SCENERY : P_MAIN);
+	use(mode == M_SCENE || mode == M_WASHI ? P_SCENERY : P_MAIN);
 	if (nbatch + 6 > BATCH) flush();
 	Vert a = {.c = {(uint8_t)(c >> 24), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}, .mode = (float)mode};
 	memcpy(a.p, p, sizeof a.p);
@@ -339,7 +250,7 @@ static void quad(Rect r, float u0, float v0, float u1, float v1, Color c, const 
 	q[0].u = q[2].u = u0; q[1].u = q[3].u = u1;
 	q[0].v = q[1].v = v0; q[2].v = q[3].v = v1;
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
-	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
+	for (int i = 0; i < 6; i++) add(q[order[i]]);
 }
 
 static GLuint shader(GLenum type, const char *head, const char *which, const char *src, const char **error)
@@ -409,11 +320,6 @@ bool gfx_init(SDL_Window *win, fz_context *ctx, const char **error)
 	u_screen = gl.GetUniformLocation(prog, "u_screen");
 	u_lens = gl.GetUniformLocation(prog, "u_lens");
 	gl.Uniform1i(gl.GetUniformLocation(prog, "u_back"), 1);
-	const GLuint programs[3] = {prog, scenery, piece}; /* P_MAIN, P_SCENERY, P_PIECE */
-	for (int i = 0; i < 3; i++) {
-		u_tilt[i] = gl.GetUniformLocation(programs[i], "u_tilt");
-		u_pivot[i] = gl.GetUniformLocation(programs[i], "u_pivot");
-	}
 
 	gl.GenVertexArrays(1, &vao);
 	gl.BindVertexArray(vao);
@@ -547,24 +453,7 @@ void gfx_line(float x0, float y0, float x1, float y1, float width, Color c)
 		q[i].x = cx + ux * u - uy * v; q[i].y = cy + uy * u + ux * v;
 	}
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
-	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
-}
-
-void gfx_light(int w, int h)
-{
-	quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, 0, 0}, M_LIGHT);
-}
-
-void gfx_leaves(Rect r, int side, Color paper)
-{
-	float w = r.x1 - r.x0, h = r.y1 - r.y0;
-	if (w > 0 && h > 0) quad(r, 0, 0, w, h, paper, (float[4]){w, h, (float)side, dpi}, M_LEAVES);
-}
-
-void gfx_aged(Rect r, int spine, int page)
-{
-	float w = r.x1 - r.x0, h = r.y1 - r.y0;
-	if (w > 0 && h > 0) quad(r, 0, 0, w, h, 0xffffffff, (float[4]){w, h, dpi * (spine < 0 ? -1.f : 1.f), (float)(page % 89)}, M_AGED);
+	for (int i = 0; i < 6; i++) add(q[order[i]]);
 }
 
 void gfx_washi(Rect r, float radius, Color paper, float opacity)
@@ -575,48 +464,28 @@ void gfx_washi(Rect r, float radius, Color paper, float opacity)
 	quad(rect_grow(r, 1), -hw - 1, -hh - 1, hw + 1, hh + 1, paper, p, M_WASHI);
 }
 
-/* What has been drawn so far this frame, kept as a picture. */
-void gfx_snapshot(unsigned *tex, int *tw, int *th)
-{
-	flush();
-	if (!*tex || *tw != view_w || *th != view_h) {
-		if (*tex) gfx_tex_free(*tex);
-		*tex = gfx_tex_new(view_w, view_h);
-		*tw = view_w; *th = view_h;
-	}
-	bind(*tex);
-	gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, view_w, view_h);
-}
-
-/* A piece of a snapshot: `from` is where it was on screen, xy the four corners
- * it now has (top left, top right, bottom left, bottom right), shade how lit. */
-void gfx_piece(unsigned tex, Rect from, const float xy[8], float shade_left, float shade_right)
+/* A picture the size of the window, as a framebuffer holds it: rows from the
+ * bottom up. */
+static void picture(unsigned tex)
 {
 	use(P_PIECE);
 	bind(tex);
 	if (nbatch + 6 > BATCH) flush();
 	Vert q[4];
-	for (int i = 0; i < 4; i++) {
-		float s = CLAMP(i & 1 ? shade_right : shade_left, 0.f, 1.f);
-		uint8_t k = (uint8_t)(s * 255);
-		q[i] = (Vert){.x = xy[2 * i], .y = xy[2 * i + 1], .u = (i & 1 ? from.x1 : from.x0) / (float)view_w,
-			.v = 1 - (i & 2 ? from.y1 : from.y0) / (float)view_h, .c = {k, k, k, 255}, .mode = M_SNAP};
-	}
+	for (int i = 0; i < 4; i++)
+		q[i] = (Vert){.x = i & 1 ? (float)view_w : 0, .y = i & 2 ? (float)view_h : 0, .u = i & 1 ? 1 : 0, .v = i & 2 ? 0 : 1,
+			.c = {255, 255, 255, 255}, .mode = M_SNAP};
 	static const int order[6] = {0, 1, 2, 2, 1, 3};
-	for (int i = 0; i < 6; i++) batch[nbatch++] = q[order[i]];
+	for (int i = 0; i < 6; i++) add(q[order[i]]);
 }
 
-/* The backdrop only changes with the window, the style and the theme, so it is
- * painted once and kept. It must be the first thing drawn in a frame. */
-static struct { unsigned tex, fbo; int w, h, tw, th, kind; float dark, by; } kept;
+/* The backdrop only changes with the window and the theme, so it is painted
+ * once and kept. It must be the first thing drawn in a frame. */
+static struct { unsigned tex, fbo; int w, h, tw, th; float dark; } kept;
 
-/* A leaning backdrop is painted larger than the window, so that its far end
- * still reaches the corners. */
-void gfx_scene(int kind, int w, int h, float by, float at)
+void gfx_scene(int w, int h)
 {
-	Rect all = {0, 0, (float)w, (float)h};
-	float xy[8] = {0, 0, (float)w, 0, 0, (float)h, (float)w, (float)h};
-	if (!(kept.tex && kept.kind == kind && kept.w == w && kept.h == h && kept.dark == frame_dark && kept.by == by)) {
+	if (!(kept.tex && kept.w == w && kept.h == h && kept.dark == frame_dark)) {
 		flush();
 		if (!kept.tex || kept.tw != view_w || kept.th != view_h) {
 			if (kept.tex) gfx_tex_free(kept.tex);
@@ -628,17 +497,13 @@ void gfx_scene(int kind, int w, int h, float by, float at)
 		gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, kept.tex, 0);
 		bool own = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 		if (!own) gl.BindFramebuffer(GL_FRAMEBUFFER, 0); /* then it is painted anew each time */
-		gfx_tilt(by, at);
-		float x = by > 0 ? (float)w * .25f : 0, y = by > 0 ? (float)h * .35f : 0;
-		quad((Rect){-x, -y, (float)w + x, (float)h + y}, -x, -y, (float)w + x, (float)h + y, 0xffffffff, (float[4]){(float)w, (float)h, dpi, (float)kind}, M_SCENE);
-		gfx_tilt(0, 0);
+		quad((Rect){0, 0, (float)w, (float)h}, 0, 0, (float)w, (float)h, 0xffffffff, (float[4]){(float)w, (float)h, dpi, 0}, M_SCENE);
 		if (!own) { kept.w = 0; return; }
 		flush();
 		gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-		kept.kind = kind; kept.w = w; kept.h = h; kept.dark = frame_dark;
-		kept.by = by;
+		kept.w = w; kept.h = h; kept.dark = frame_dark;
 	}
-	gfx_piece(kept.tex, all, xy, 1, 1);
+	picture(kept.tex);
 }
 
 void gfx_read(uint8_t *rgba)
@@ -665,8 +530,6 @@ void gfx_begin(int w, int h, Color clear, float dark, bool keep, Color paper, Co
 {
 	use(P_MAIN);
 	view_h = h; view_w = w;
-	tilt = pivot = 0;
-	send_tilt();
 	frame_dark = dark;
 	gl.Viewport(0, 0, w, h);
 	gl.Uniform2f(u_screen, (float)w, (float)h);

@@ -5,7 +5,7 @@
 
 Config cfg = {
 	.theme = THEME_AUTO, .restore = true, .default_fit = FIT_WIDTH, .bar = BAR_BOTTOM,
-	.keep_images = true, .dictionary = true, .celebrations = true, .sound = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
+	.keep_images = true, .dictionary = true, .celebrations = true, .animations = true, .kinetic = true, .watch = true, .transparency = true,
 	.scroll_speed = 1, .ui_scale = 1,
 	.paper = 0xffffffff, .dark_bg = 0x1a1b1eff, .dark_fg = 0xdcdad5ff, .accent = 0xe2583eff,
 };
@@ -89,16 +89,15 @@ static bool to_float(const char *v, float lo, float hi, float *out)
 
 /* A list that names none of the components that came after it was written for
  * a menu that always had them, and gets them. */
-static char *old_list(const char *v, bool menu)
+static char *old_list(const char *v)
 {
-	static const char *const newer[] = {"mute", "colours", "move-bar", "style", "help", "tutorial", "about"};
+	static const char *const newer[] = {"colours", "move-bar", "style", "help", "tutorial", "about"};
 	Bar b;
-	if (menu) menu_parse(&b, v);
-	else bar_parse(&b, v);
+	menu_parse(&b, v);
 	for (int i = 0; i < COUNT(newer); i++) if (bar_index(&b, tool_find(newer[i])) >= 0) return xstrdup(v);
 	char list[320];
 	SDL_strlcpy(list, v, sizeof list);
-	bar_upgrade(list, sizeof list, menu);
+	menu_upgrade(list, sizeof list);
 	return xstrdup(list);
 }
 
@@ -140,8 +139,9 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "record-input")) return to_bool(v, &cfg.record);
 	if (!strcmp(k, "restore")) return to_bool(v, &cfg.restore);
 	if (!strcmp(k, "celebrations")) return to_bool(v, &cfg.celebrations);
-	if (!strcmp(k, "sound")) return to_bool(v, &cfg.sound);
+	if (!strcmp(k, "sound")) return true; /* of the book style, which is gone */
 	if (!strcmp(k, "style")) {
+		if (!strcmp(v, "book")) return true; /* a style that is gone: glass */
 		if (style_find(v) < 0) return false;
 		cfg.style = style_find(v);
 		return true;
@@ -149,13 +149,13 @@ static bool set(const char *k, char *v)
 	if (!strcmp(k, "buttons")) {
 		Bar b;
 		if (!bar_parse(&b, v)) return false;
-		free(cfg.buttons); cfg.buttons = old_list(v, false);
+		free(cfg.buttons); cfg.buttons = xstrdup(v);
 		return true;
 	}
 	if (!strcmp(k, "menu")) {
 		Bar b;
 		if (!menu_parse(&b, v)) return false;
-		free(cfg.menu); cfg.menu = old_list(v, true);
+		free(cfg.menu); cfg.menu = old_list(v);
 		return true;
 	}
 	if (!strcmp(k, "print-paper")) { /* a name lp knows: A4, Letter, ... */
@@ -206,7 +206,8 @@ void config_load(const char *path)
 			cmd = trim(cmd);
 			if (un) { if (!bind_remove(keys)) complain(line, "nothing is mapped to", keys); continue; }
 			const char *err = bind_error(keys, cmd);
-			if (err) complain(line, err, *cmd ? cmd : keys);
+			/* a key bound to what went with the book style is left unbound, quietly */
+			if (err && strcmp(cmd, "mute") && strcmp(cmd, "style-book")) complain(line, err, *cmd ? cmd : keys);
 			continue;
 		}
 		char *eq = strchr(s, '=');
